@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -50,6 +51,7 @@ class PageRecord:
     recognized_text: str | None
     content_hash: str
     starred: bool = False  # the writer drew a five-pointed star on the page
+    stars: tuple[tuple[int, int, int, int], ...] = ()  # each star's box, in page pixels
 
     @property
     def folder(self) -> str:
@@ -74,6 +76,14 @@ class PageRecord:
         return f"{self.notebook_file_id}:{self.page_id}"
 
 
+_TASK = re.compile(r"^[-*]\s+\[( |x|X)\]\s*(.*)$")
+
+
+def _plain(text: str) -> str:
+    """Drop inline Markdown markers (bold, italics, underline, strike, star) for plain fields."""
+    return re.sub(r"\*\*|~~|</?u>|\*|⭐", "", text).strip()
+
+
 @dataclass(frozen=True)
 class Transcript:
     markdown: str
@@ -81,11 +91,32 @@ class Transcript:
     model: str | None = None
 
     @property
+    def highlights(self) -> list[str]:
+        """Passages the writer starred (the transcriber starts them with ⭐)."""
+        out = []
+        for line in self.markdown.splitlines():
+            s = re.sub(r"^\s*(?:[-*•]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|#+\s+)?", "", line)
+            if s.startswith("⭐"):
+                out.append(_plain(s.lstrip("⭐").strip()))
+        return [h for h in out if h]
+
+    @property
+    def tasks(self) -> list[tuple[str, bool]]:
+        """Checkboxes as (text, done), in page order."""
+        out = []
+        for line in self.markdown.splitlines():
+            if m := _TASK.match(line.strip()):
+                text = _plain(m.group(2).strip())
+                if text:
+                    out.append((text, m.group(1).lower() == "x"))
+        return out
+
+    @property
     def title(self) -> str | None:
         for line in self.markdown.splitlines():
             s = line.strip()
             if s.startswith("#"):
-                return s.lstrip("#").strip() or None
+                return _plain(s.lstrip("#")) or None
         return None
 
 
@@ -96,6 +127,7 @@ class RunSummary:
     retagged: int = 0  # only Notion columns changed (keywords, folder, star); no re-transcription
     skipped: int = 0
     conflicts: int = 0
+    tasks: int = 0  # new rows in the Tasks database
     errors: int = 0
     files_skipped: int = 0
     details: list[str] = field(default_factory=list)

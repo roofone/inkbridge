@@ -42,6 +42,7 @@ class FakePublisher:
         self._clock = itertools.count(1)
         self.calls: list[str] = []
         self.notebooks: dict[str, dict] = {}
+        self.tasks: dict[str, dict] = {}
 
     def _tick(self) -> str:
         return f"2026-11-28T00:{next(self._clock):02d}:00.000Z"
@@ -94,6 +95,21 @@ class FakePublisher:
             last_edited=self._tick(),
         )
         return self.pages[pid]["last_edited"]
+
+    def create_task(self, task_id, text, done, source_page, notebook_name):
+        self.calls.append("create_task")
+        tid = f"task-{next(self._ids)}"
+        self.tasks[tid] = {"id": task_id, "text": text, "done": done, "source": source_page}
+        return tid
+
+    def set_task_done(self, tid, done):
+        self.calls.append("set_task_done")
+        self.tasks[tid]["done"] = done
+
+    def reformat_blocks(self, pid):
+        self.calls.append("reformat")
+        self.pages[pid]["last_edited"] = self._tick()
+        return True
 
     def user_edits(self, pid):
         self.pages[pid]["last_edited"] = self._tick()

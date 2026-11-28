@@ -52,3 +52,15 @@ def test_tag_hash_ignores_ink_but_tracks_tags(notebook_v1, notebook_v2):
     moved = parse_notebook(notebook_v1.data, "Projects/Meetings.note").pages[1]
     assert a.content_hash == moved.content_hash
     assert a.meta_hash != moved.meta_hash
+
+
+def test_star_boxes():
+    from types import SimpleNamespace
+
+    from inkbridge.adapters.supernote.parser import _star_boxes
+
+    page = SimpleNamespace(
+        metadata=SimpleNamespace(five_star=["1100,1700,1150,1650,1200,1700,1180,1760,1120,1760,0"])
+    )
+    assert _star_boxes(page) == ((1100, 1650, 1200, 1760),)
+    assert _star_boxes(SimpleNamespace(metadata=SimpleNamespace(five_star=["junk"]))) == ()
