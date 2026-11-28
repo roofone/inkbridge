@@ -64,7 +64,7 @@ class Settings:
     drive_folder_id: str | None = None
     google_credentials: str | None = None
     modified_after: float | None = None
-    poll_seconds: int = 120
+    poll_seconds: int = 1800
     notify_url: str | None = None
     http_port: int = 0
 
@@ -93,7 +93,7 @@ class Settings:
                 or None
             ),
             modified_after=_date(os.getenv("INKBRIDGE_MODIFIED_AFTER")),
-            poll_seconds=int(os.getenv("INKBRIDGE_POLL_SECONDS", "120")),
+            poll_seconds=int(os.getenv("INKBRIDGE_POLL_SECONDS", "1800")),
             notify_url=os.getenv("INKBRIDGE_NOTIFY_URL") or None,
             http_port=int(os.getenv("INKBRIDGE_HTTP_PORT", "0")),
         )
