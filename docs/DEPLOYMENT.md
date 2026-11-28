@@ -192,10 +192,21 @@ Each synced page gets these columns, filled from the tablet:
 | Notebook (select) | The notebook's name |
 | Starred (checkbox) | A five-pointed star drawn on the page |
 | Page title | The first heading you marked (lasso, **Heading**), else the first written heading |
+| Highlights (text) | Passages next to a hand-drawn star |
 
 Adding a keyword, drawing a star, or moving a notebook updates these columns on the next poll
 without transcribing the page again. Commas in keywords become spaces (Notion doesn't allow
 them in tags). If you edited a page in Notion, InkBridge leaves it alone and logs a conflict.
+
+### Stars, checkboxes and emphasis
+
+- **Stars.** A five-pointed star drawn on a page ticks **Starred**. The passage beside it starts
+  with ⭐ in the transcript and is copied to the page's **Highlights** column.
+- **Checkboxes.** A hand-drawn square becomes a to-do on the page and a row in the **Tasks**
+  database (created next to the pages database, like Notebooks), linked to its page. Ticking the
+  box on the tablet ticks **Done**. Ticking it in Notion is never undone by a sync, and deleting
+  a checkbox on the tablet leaves its row alone.
+- **Emphasis.** Underlined and heavy/boxed words show as underline and bold in Notion.
 
 ### Notebooks database
 

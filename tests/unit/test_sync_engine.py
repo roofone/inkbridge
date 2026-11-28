@@ -280,3 +280,62 @@ def test_pages_from_before_notebooks_get_linked(source_dir, publisher, transcrib
     assert transcriber.calls == 2
     nb_id = next(iter(publisher.notebooks))
     assert {p["notebook"] for p in publisher.pages.values()} == {nb_id}
+
+
+# --- checkboxes -> Tasks database ---------------------------------------------------
+
+
+class ScriptedTranscriber:
+    def __init__(self, markdown):
+        self.markdown = markdown
+
+    def transcribe(self, page, png):
+        from inkbridge.models import Transcript
+
+        return Transcript(markdown=self.markdown if page.page_index == 0 else "", source="test")
+
+
+def test_checkboxes_become_tasks_once(source_dir, publisher, notebook_v2):
+    tr = ScriptedTranscriber("# Weekly\n\n- [ ] Email Dana\n- [ ] Ship parser\n- [x] Book room")
+    engine = _engine(source_dir, publisher, tr)
+    summary = engine.run()
+    assert summary.tasks == 3
+    page_one = next(pid for pid, p in publisher.pages.items() if p["text"].startswith("# Weekly"))
+    assert sorted((t["text"], t["done"]) for t in publisher.tasks.values()) == [
+        ("Book room", True), ("Email Dana", False), ("Ship parser", False)
+    ]
+    assert {t["source"] for t in publisher.tasks.values()} == {page_one}
+
+    # Page edited on the tablet: Dana ticked, one new task. No duplicates.
+    tr.markdown = "# Weekly\n\n- [x] Email Dana.\n- [ ] Ship parser\n- [x] Book room\n- [ ] Demo"
+    notebook_v2.write_to(source_dir / "Work" / "Meetings.note")
+    summary = engine.run()
+    assert summary.tasks == 1 and len(publisher.tasks) == 4
+    dana = next(t for t in publisher.tasks.values() if t["text"] == "Email Dana")
+    assert dana["done"] is True
+    assert publisher.calls.count("set_task_done") == 1
+
+
+def test_no_tasks_database_keeps_syncing(source_dir, publisher):
+    publisher.create_task = lambda *a: None
+    tr = ScriptedTranscriber("- [ ] Something")
+    summary = _engine(source_dir, publisher, tr).run()
+    assert (summary.created, summary.tasks, summary.errors) == (2, 0, 0)
+
+
+def test_existing_pages_are_reformatted_once(source_dir, publisher, transcriber):
+    engine = _engine(source_dir, publisher, transcriber)
+    engine.state.set_meta(format_version="1")  # first run: nothing published yet
+    engine.run()
+    engine.state.set_meta(format_version=None)
+    pages = list(publisher.pages)
+    publisher.user_edits(pages[0])  # edited in Notion: must be left alone
+
+    engine.run()
+    assert publisher.calls.count("reformat") == 1
+    # Our own reformat isn't mistaken for a user edit later.
+    engine.state.db.execute("UPDATE pages SET meta_hash = 'x'")
+    engine.state.db.execute("UPDATE files SET meta_version = 0")
+    summary = engine.run()
+    assert summary.conflicts == 1 and summary.retagged == 1
+    assert publisher.calls.count("reformat") == 1
