@@ -378,11 +378,43 @@ service account (read-only) when it creates it, so it can see the tablet's `.mar
 files. If it can't tell, it always makes a new version rather than risk overwriting your
 handwriting.
 
-Each PDF records which Notion block sits where on each page, so Phase 4 can turn your
-handwritten notes back into suggested Notion edits.
+Each PDF records which Notion block sits where on each page, so your handwriting can come
+back as proposed edits (section 9).
 
 Check a page's look without sending it: `inkbridge pdf <page link> --out page.pdf` on any
 machine with `NOTION_TOKEN` set.
+
+## 9. Annotations back to Notion (Phase 4)
+
+Write on a PDF InkBridge sent, and the change comes back to Notion as a proposal you approve.
+On by default when sending is set up; it needs nothing new beyond the service account key
+(already there) and `anthropic_api_key`. Turn it off with the `annotations` option.
+
+1. On the tablet, open a PDF from Document → InkBridge and write on it: strike out words and
+   write the new ones above, tick boxes, cross out a whole line, write in the margin, or use
+   the Notes page at the end. Close the document and let the tablet sync.
+2. On the next poll (or `POST /annotations` on the status port, or `inkbridge annotations`),
+   InkBridge reads the tablet's `.mark` file, finds the ink added since last time, and asks
+   Claude what each mark means.
+3. Each mark becomes a row in **Proposed edits**, a database InkBridge creates next to your
+   synced-pages database. The row shows the printed text, the proposed text, and a picture of
+   your handwriting on the line.
+4. Set **Status** to **Apply** or **Dismiss**. You can fix the Proposed text (or switch Change,
+   e.g. Note → Add text) before you pick Apply. InkBridge makes the change on its next poll
+   and sets the row to **Applied**.
+
+| Mark on the PDF | Proposed change |
+| --- | --- |
+| Words struck out, new words written in or above | Replace text (rest of the block kept, formatting too) |
+| Whole line or block crossed out | Delete block (restorable from page history) |
+| Box ticked / tick struck out | Tick / Untick the to-do |
+| Arrow or insertion with new text | Add text after the block |
+| Margin note, question, Notes page writing | Note; Apply adds it as a paragraph after the block (or at the end of the page) |
+
+If the block was edited in Notion after the PDF was printed, Apply leaves the page alone and
+sets the row to **Conflict**. The PDF and the `.mark` are only ever read. `/status` shows an
+`annotations` section with the database link, counts per status, and errors.
+`inkbridge annotations --dry-run` prints what would be proposed without writing anything.
 
 ## Alternative: a VPS with docker compose
 
