@@ -33,3 +33,22 @@ def test_render_png(notebook_v1):
     from PIL import Image
 
     assert Image.open(BytesIO(png)).size == (parsed.notebook.width, parsed.notebook.height)
+
+
+def test_star_and_folder(notebook_v1):
+    from types import SimpleNamespace
+
+    from inkbridge.adapters.supernote.parser import _has_star
+
+    parsed = parse_notebook(notebook_v1.data, "Work/Meetings.note")
+    assert parsed.pages[0].starred is False
+    assert parsed.pages[0].folder == "Work"
+    assert _has_star(SimpleNamespace(metadata=SimpleNamespace(five_star=["1,2,3,4,5,6,7,8,9,10,0"])))
+    assert not _has_star(SimpleNamespace())
+
+
+def test_tag_hash_ignores_ink_but_tracks_tags(notebook_v1, notebook_v2):
+    a = parse_notebook(notebook_v1.data, "Work/Meetings.note").pages[1]
+    moved = parse_notebook(notebook_v1.data, "Projects/Meetings.note").pages[1]
+    assert a.content_hash == moved.content_hash
+    assert a.meta_hash != moved.meta_hash

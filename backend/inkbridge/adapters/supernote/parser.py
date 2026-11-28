@@ -33,6 +33,14 @@ def _page_hash(page, recognized: str | None) -> str:
     return h.hexdigest()
 
 
+def _has_star(page) -> bool:
+    """Supernote records a hand-drawn five-pointed star as FIVESTAR page metadata."""
+    try:
+        return bool(page.metadata.five_star)
+    except Exception:  # noqa: BLE001 - older firmware without the field
+        return False
+
+
 def _recognized_text(conv: TextConverter, index: int) -> str | None:
     try:
         text = conv.convert(index)
@@ -61,9 +69,10 @@ def parse_notebook(data: bytes, rel_path: str) -> ParsedNotebook:
                 headings=tuple(
                     Heading(level=t.heading_level, rect=tuple(t.rect)) for t in page.titles
                 ),
-                keywords=tuple(k.keyword for k in page.keywords if k.keyword),
+                keywords=tuple(dict.fromkeys(k.keyword.strip() for k in page.keywords if k.keyword and k.keyword.strip())),
                 recognized_text=recognized,
                 content_hash=_page_hash(page, recognized),
+                starred=_has_star(page),
             )
         )
     return ParsedNotebook(notebook=nb, file_id=file_id, name=name, rel_path=rel_path, pages=pages)
