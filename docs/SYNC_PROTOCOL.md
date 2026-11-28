@@ -17,7 +17,8 @@ A page is re-processed only when the hash changes. Unchanged pages cost nothing:
 transcription, no Notion call.
 
 `meta_hash` covers what the tablet knows *about* a page rather than its ink: notebook name,
-folder, keywords, and whether a five-pointed star was drawn. These can change without the ink
+folder, keywords, whether a five-pointed star was drawn, and the page's row in the Notebooks
+database. These can change without the ink
 changing (moving a notebook, adding a keyword), so they are tracked separately and written to
 Notion's tag columns alone, without rendering or transcribing (`retagged` in run counts).
 
@@ -25,7 +26,8 @@ Notion's tag columns alone, without rendering or transcribing (`retagged` in run
 
 Before reading a notebook, the engine compares the source's file fingerprint (Drive
 `md5Checksum`, or size + mtime for a local folder) with the `files` table. If that exact version
-was fully synced, the file is skipped without downloading. If it failed, it is skipped until its
+was fully synced under the same path, the file is skipped without downloading (Drive keeps the
+md5 when a notebook is renamed or moved, so the path is compared too). If it failed, it is skipped until its
 `retry_at` (5 min, doubling to 6 h). A file is marked synced only when every changed page
 succeeded and no page was deferred by `INKBRIDGE_PAGE_LIMIT`. Each synced file also records
 `meta_version`; when a release adds a tag column (`META_VERSION` in `storage/state.py`), files

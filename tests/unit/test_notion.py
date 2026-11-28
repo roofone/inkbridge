@@ -121,3 +121,72 @@ def test_update_tags_leaves_title_and_body_alone():
     assert name == "update"
     assert set(kwargs["properties"]) == {"Notebook", "Keywords", "Folder", "Starred"}
     assert c.blocks.children.log == [] and c.file_uploads.log == []
+
+
+def _client_with_parent(relation=None):
+    c = _client()
+    props = {"Name": {"type": "title"}}
+    if relation:
+        props["Notebook page"] = {"type": "relation", "relation": {"data_source_id": relation}}
+    sources = {
+        "ds": {"properties": props, "parent": {"type": "database_id", "database_id": "db"}},
+        "nbds": {"properties": {"Title": {"type": "title"}}},
+    }
+    c.data_sources.responses["retrieve"] = lambda data_source_id: sources[data_source_id]
+    c.databases = Recorder(
+        retrieve={"parent": {"type": "page_id", "page_id": "parentpage"}},
+        create={"id": "nbdb", "data_sources": [{"id": "nbds"}]},
+    )
+    return c
+
+
+def test_creates_notebooks_database_next_to_pages():
+    c = _client_with_parent()
+    pub = NotionPublisher(c, "ds")
+    pub.ensure_schema()
+    assert pub.notebooks_data_source_id == "nbds"
+    name, kwargs = c.databases.log[-1]
+    assert name == "create" and kwargs["parent"] == {"type": "page_id", "page_id": "parentpage"}
+    rel = c.data_sources.log[-1][1]["properties"]["Notebook page"]["relation"]
+    assert rel["data_source_id"] == "nbds"
+    assert rel["dual_property"] == {"synced_property_name": "Pages"}
+
+
+def test_reuses_linked_notebooks_database():
+    c = _client_with_parent(relation="nbds")
+    pub = NotionPublisher(c, "ds")
+    pub.ensure_schema()
+    assert pub.notebooks_data_source_id == "nbds"
+    assert not [x for x in c.databases.log if x[0] == "create"]
+
+    c.data_sources.responses["query"] = {"results": []}
+    c.pages.responses["create"] = {"id": "nbrow"}
+    assert pub.upsert_notebook("F1", "Meetings", "Work", "Work/Meetings.note") == "nbrow"
+    props = c.pages.log[-1][1]["properties"]
+    assert props["Title"]["title"][0]["text"]["content"] == "Meetings"
+    assert props["Folder"] == {"select": {"name": "Work"}}
+
+    pub.create(PAGE, Transcript("", "none"), b"png", notebook="nbrow")
+    page_props = [x for x in c.pages.log if x[0] == "create"][-1][1]["properties"]
+    assert page_props["Notebook page"] == {"relation": [{"id": "nbrow"}]}
+
+
+def test_known_notebook_row_is_updated_in_place():
+    c = _client_with_parent(relation="nbds")
+    pub = NotionPublisher(c, "ds")
+    pub.ensure_schema()
+    c.pages.responses["retrieve"] = {"last_edited_time": "T1", "in_trash": False}
+    assert pub.upsert_notebook("F1", "Renamed", "", "Renamed.note", known_id="nbrow") == "nbrow"
+    name, kwargs = c.pages.log[-1]
+    assert name == "update" and kwargs["properties"]["Folder"] == {"select": None}
+
+
+def test_no_notebooks_database_when_parent_is_not_a_page():
+    c = _client()  # data source without a parent page
+    pub = NotionPublisher(c, "ds")
+    pub.ensure_schema()
+    assert pub.notebooks_data_source_id is None
+    assert pub.upsert_notebook("F1", "n", "", "n.note") is None
+    pub.create(PAGE, Transcript("", "none"), b"png")
+    created = [kw for name, kw in c.pages.log if name == "create"][-1]
+    assert "Notebook page" not in created["properties"]
