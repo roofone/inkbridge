@@ -54,6 +54,32 @@ CREATE TABLE IF NOT EXISTS notebooks (
     meta_hash      TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sent_pages (
+    notion_page_id     TEXT PRIMARY KEY,
+    title              TEXT NOT NULL,
+    via                TEXT NOT NULL,
+    status             TEXT NOT NULL,          -- active | removed | released
+    drive_file_id      TEXT,
+    file_name          TEXT,
+    version            INTEGER NOT NULL DEFAULT 0,
+    content_hash       TEXT,
+    notion_last_edited TEXT,
+    sent_at            TEXT,
+    last_error         TEXT,
+    updated_at         TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sent_files (
+    drive_file_id  TEXT PRIMARY KEY,
+    notion_page_id TEXT NOT NULL,
+    file_name      TEXT NOT NULL,
+    version        INTEGER NOT NULL,
+    content_hash   TEXT NOT NULL,
+    notion_edited  TEXT NOT NULL,
+    pdf_pages      INTEGER NOT NULL,
+    page_map       TEXT NOT NULL,              -- JSON {pdf page: [[block id, y pt], ...]}
+    snapshot       TEXT NOT NULL,              -- JSON [[block id, type, text], ...]
+    sent_at        TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -97,6 +123,21 @@ class FileState:
     retry_at: str | None
     meta_version: int = 0
     rel_path: str = ""
+
+
+@dataclass(frozen=True)
+class SentPage:
+    notion_page_id: str
+    title: str
+    via: str
+    status: str
+    drive_file_id: str | None
+    file_name: str | None
+    version: int
+    content_hash: str | None
+    notion_last_edited: str | None
+    sent_at: str | None
+    last_error: str | None
 
 
 class StateStore:
@@ -282,6 +323,55 @@ class StateStore:
             " ORDER BY updated_at DESC"
         ).fetchall()
         return [dict(r) for r in rows]
+
+    # --- Notion -> Supernote (Phase 3) ---------------------------------------------
+    _SENT_COLS = (
+        "notion_page_id, title, via, status, drive_file_id, file_name, version, content_hash,"
+        " notion_last_edited, sent_at, last_error"
+    )
+
+    def get_sent(self, notion_page_id: str) -> SentPage | None:
+        row = self.db.execute(
+            f"SELECT {self._SENT_COLS} FROM sent_pages WHERE notion_page_id = ?",
+            (notion_page_id,),
+        ).fetchone()
+        return SentPage(**dict(row)) if row else None
+
+    def sent_pages(self, status: str | None = None) -> list[SentPage]:
+        q = f"SELECT {self._SENT_COLS} FROM sent_pages"
+        args: tuple = ()
+        if status:
+            q, args = q + " WHERE status = ?", (status,)
+        return [SentPage(**dict(r)) for r in self.db.execute(q + " ORDER BY updated_at DESC", args)]
+
+    def save_sent(self, p: SentPage) -> None:
+        values = (*(getattr(p, c.strip()) for c in self._SENT_COLS.split(",")), _now())
+        self.db.execute(
+            f"INSERT OR REPLACE INTO sent_pages ({self._SENT_COLS}, updated_at)"
+            f" VALUES ({','.join('?' * len(values))})",
+            values,
+        )
+        self.db.commit()
+
+    def record_file(
+        self, drive_file_id: str, notion_page_id: str, file_name: str, version: int,
+        content_hash: str, notion_edited: str, pdf_pages: int, page_map: dict, snapshot: list,
+    ) -> None:
+        """Keep every version's block map: older, annotated copies stay on the tablet."""
+        import json
+
+        self.db.execute(
+            "INSERT OR REPLACE INTO sent_files VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (drive_file_id, notion_page_id, file_name, version, content_hash, notion_edited,
+             pdf_pages, json.dumps(page_map), json.dumps(snapshot), _now()),
+        )
+        self.db.commit()
+
+    def sent_file(self, drive_file_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM sent_files WHERE drive_file_id = ?", (drive_file_id,)
+        ).fetchone()
+        return dict(row) if row else None
 
     # --- status -------------------------------------------------------------------
     def set_meta(self, **values: str | None) -> None:

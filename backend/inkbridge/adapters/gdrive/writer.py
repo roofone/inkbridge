@@ -1,0 +1,291 @@
+"""Write PDFs to Google Drive for the tablet to pick up (Phase 3). See ADR 0007.
+
+Why not the service account? Since 2025 service accounts have no Drive storage of their own,
+so they can't create files in a personal (gmail.com) My Drive, even in a folder shared with
+them as Editor ("Service Accounts do not have storage quota"). Files must be created as the
+user, so writing uses OAuth with the narrowest Drive scope, `drive.file`: InkBridge sees and
+changes only the files and folder it created, nothing else in the Drive.
+
+`drive.file` can't create files inside a folder it didn't make (like Supernote/Document), so
+InkBridge creates its own "InkBridge" folder once and the user drags it into
+Supernote/Document. InkBridge keeps access to it after the move.
+
+The refresh token is stored next to the state DB (never in source or options). With the
+OAuth app "In production" and only the non-sensitive drive.file scope, the token doesn't
+expire after 7 days the way it does for apps left in "Testing".
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import logging
+import os
+import secrets
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse
+
+log = logging.getLogger(__name__)
+
+SCOPE = "https://www.googleapis.com/auth/drive.file"
+API = "https://www.googleapis.com/drive/v3"
+UPLOAD = "https://www.googleapis.com/upload/drive/v3"
+AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
+TOKEN_URI = "https://oauth2.googleapis.com/token"
+FOLDER = "application/vnd.google-apps.folder"
+# Desktop-app OAuth clients accept any loopback redirect. Nothing listens there: the browser
+# shows "can't connect" and the user pastes that address back into InkBridge.
+REDIRECT_URI = "http://127.0.0.1:8765/inkbridge"
+
+
+class DriveAuthError(RuntimeError):
+    """Drive writing isn't connected, or Google revoked the token. Reconnect fixes it."""
+
+
+class DriveWriteError(RuntimeError):
+    pass
+
+
+def load_client(path: str | None, raw: str | None = None) -> dict | None:
+    """OAuth client ID JSON as downloaded from Google Cloud ({"installed": {...}}), or None."""
+    text = None
+    if raw:
+        text = raw.strip()
+        if not text.startswith("{"):
+            text = base64.b64decode(text).decode()
+    elif path and Path(path).is_file():
+        text = Path(path).read_text()
+    if not text:
+        return None
+    data = json.loads(text)
+    client = data.get("installed") or data.get("web") or data
+    if not client.get("client_id") or not client.get("client_secret"):
+        raise ValueError("OAuth client JSON has no client_id/client_secret")
+    return client
+
+
+class TokenStore:
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def load(self) -> dict | None:
+        if not self.path.is_file():
+            return None
+        return json.loads(self.path.read_text())
+
+    def save(self, data: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        tmp.replace(self.path)
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+
+def start_auth(client: dict) -> tuple[str, dict]:
+    """Consent URL plus the PKCE values to keep until the user pastes the result back."""
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+    pending = {"verifier": verifier, "state": secrets.token_urlsafe(16), "at": time.time()}
+    url = AUTH_URI + "?" + urlencode(
+        {
+            "client_id": client["client_id"],
+            "redirect_uri": REDIRECT_URI,
+            "response_type": "code",
+            "scope": SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",  # always return a refresh token
+            "code_challenge": challenge.decode().rstrip("="),
+            "code_challenge_method": "S256",
+            "state": pending["state"],
+        }
+    )
+    return url, pending
+
+
+def parse_pasted(pasted: str, expected_state: str | None) -> str:
+    """The code from the pasted address (or a bare code)."""
+    text = pasted.strip()
+    if "code=" not in text:
+        if text and " " not in text and "/" not in text.split("?")[0][8:]:
+            return text  # a bare code
+        raise ValueError("That isn't the address Google sent you to. It should contain code=")
+    q = parse_qs(urlparse(text).query if "?" in text else text)
+    if q.get("error"):
+        raise ValueError(f"Google said: {q['error'][0]}")
+    if expected_state and q.get("state", [None])[0] != expected_state:
+        raise ValueError("That address is from an older attempt. Start again.")
+    return q["code"][0]
+
+
+def finish_auth(client: dict, code: str, verifier: str, post=None) -> dict:
+    """Exchange the code for a refresh token. Returns what TokenStore saves."""
+    import requests
+
+    resp = (post or requests.post)(
+        client.get("token_uri", TOKEN_URI),
+        data={
+            "code": code,
+            "client_id": client["client_id"],
+            "client_secret": client["client_secret"],
+            "redirect_uri": REDIRECT_URI,
+            "grant_type": "authorization_code",
+            "code_verifier": verifier,
+        },
+        timeout=30,
+    )
+    if resp.status_code != 200:
+        raise DriveAuthError(f"Google refused the code ({resp.status_code}): {resp.text[:200]}")
+    data = resp.json()
+    if not data.get("refresh_token"):
+        raise DriveAuthError("Google returned no refresh token. Remove InkBridge's access at "
+                             "myaccount.google.com/permissions and connect again.")
+    return {"refresh_token": data["refresh_token"], "scope": data.get("scope", SCOPE),
+            "connected_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
+def user_session(client: dict, token: dict):
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2.credentials import Credentials
+
+    creds = Credentials(
+        token=None,
+        refresh_token=token["refresh_token"],
+        token_uri=client.get("token_uri", TOKEN_URI),
+        client_id=client["client_id"],
+        client_secret=client["client_secret"],
+        scopes=[SCOPE],
+    )
+    return AuthorizedSession(creds)
+
+
+class DriveWriter:
+    """Creates and updates InkBridge's own files. `session` is an authorized requests session."""
+
+    def __init__(self, session) -> None:
+        self.session = session
+
+    def _call(self, method: str, url: str, **kw):
+        try:
+            resp = self.session.request(method, url, timeout=120, **kw)
+        except Exception as exc:  # google.auth RefreshError on a revoked token
+            if "invalid_grant" in str(exc) or "RefreshError" in type(exc).__name__:
+                raise DriveAuthError(f"Google Drive access was revoked or expired: {exc}") from exc
+            raise
+        if resp.status_code in (401,):
+            raise DriveAuthError(f"Drive {resp.status_code}: {resp.text[:200]}")
+        return resp
+
+    def _ok(self, resp):
+        if resp.status_code >= 400:
+            err = DriveWriteError(f"Drive {resp.status_code}: {resp.text[:300]}")
+            err.status = resp.status_code
+            raise err
+        return resp.json() if resp.content else {}
+
+    def get(self, file_id: str) -> dict | None:
+        """Metadata, or None when the file is gone (deleted, trashed, or not ours)."""
+        resp = self._call(
+            "GET", f"{API}/files/{file_id}",
+            params={"fields": "id,name,trashed,parents,md5Checksum,webViewLink"},
+        )
+        if resp.status_code == 404:
+            return None
+        meta = self._ok(resp)
+        return None if meta.get("trashed") else meta
+
+    def create_folder(self, name: str) -> dict:
+        return self._ok(
+            self._call(
+                "POST", f"{API}/files",
+                params={"fields": "id,name,webViewLink"},
+                json={"name": name, "mimeType": FOLDER},
+            )
+        )
+
+    def share_read(self, file_id: str, email: str) -> None:
+        """Let the service account see the folder, so it can spot annotation files there."""
+        self._ok(
+            self._call(
+                "POST", f"{API}/files/{file_id}/permissions",
+                params={"sendNotificationEmail": "false"},
+                json={"role": "reader", "type": "user", "emailAddress": email},
+            )
+        )
+
+    def names_in(self, folder_id: str) -> set[str]:
+        """Names of InkBridge's own files in the folder (drive.file sees no others)."""
+        names, token = set(), None
+        while True:
+            params = {
+                "q": f"'{folder_id}' in parents and trashed = false",
+                "fields": "nextPageToken, files(name)",
+                "pageSize": 1000,
+            }
+            if token:
+                params["pageToken"] = token
+            data = self._ok(self._call("GET", f"{API}/files", params=params))
+            names.update(f["name"] for f in data.get("files", []))
+            token = data.get("nextPageToken")
+            if not token:
+                return names
+
+    def upload(self, folder_id: str, name: str, pdf: bytes, props: dict[str, str]) -> dict:
+        meta = {"name": name, "parents": [folder_id], "mimeType": "application/pdf",
+                "appProperties": props}
+        return self._multipart("POST", f"{UPLOAD}/files", meta, pdf)
+
+    def replace(self, file_id: str, pdf: bytes, props: dict[str, str]) -> dict:
+        """New contents, same file (same name and ID, so the tablet sees an update)."""
+        return self._multipart("PATCH", f"{UPLOAD}/files/{file_id}", {"appProperties": props}, pdf)
+
+    def _multipart(self, method: str, url: str, meta: dict, data: bytes) -> dict:
+        boundary = "inkbridge" + secrets.token_hex(8)
+        body = (
+            f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            f"{json.dumps(meta)}\r\n--{boundary}\r\nContent-Type: application/pdf\r\n\r\n"
+        ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
+        return self._ok(
+            self._call(
+                method, url,
+                params={"uploadType": "multipart", "fields": "id,name,md5Checksum"},
+                data=body,
+                headers={"Content-Type": f"multipart/related; boundary={boundary}"},
+            )
+        )
+
+
+def annotation_names(sa_session, folder_id: str) -> set[str] | None:
+    """Every file name in the folder as the service account sees it (the tablet's .mark
+    annotation files included), or None when it can't look (folder not shared with it)."""
+    # Listing an unshared folder returns nothing rather than an error, so ask about it first.
+    probe = sa_session.get(
+        f"{API}/files/{folder_id}", params={"fields": "id", "supportsAllDrives": "true"},
+        timeout=60,
+    )
+    if probe.status_code in (403, 404):
+        return None
+    names, token = set(), None
+    while True:
+        params = {
+            "q": f"'{folder_id}' in parents and trashed = false",
+            "fields": "nextPageToken, files(name)",
+            "pageSize": 1000,
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+        }
+        if token:
+            params["pageToken"] = token
+        resp = sa_session.get(f"{API}/files", params=params, timeout=60)
+        if resp.status_code >= 400:
+            raise DriveWriteError(f"Drive {resp.status_code}: {resp.text[:300]}")
+        data = resp.json()
+        names.update(f["name"] for f in data.get("files", []))
+        token = data.get("nextPageToken")
+        if not token:
+            return names

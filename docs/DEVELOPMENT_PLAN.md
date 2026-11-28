@@ -2,10 +2,10 @@
 
 | Phase | Deliverable | State |
 | --- | --- | --- |
-| 0 | Parse real notebook, transcribe one page, publish to test DB, idempotent reruns | code + tests done; live run waiting on sample file and credentials |
-| 1 | Outbound MVP: watch Drive/Cloud folder, schedule, retries, all pages | next |
-| 2 | Structured metadata: split by heading, stars, checkboxes → tasks, routing rules | |
-| 3 | Notion → Supernote e-ink PDF | |
+| 0 | Parse real notebook, transcribe one page, publish to test DB, idempotent reruns | done |
+| 1 | Outbound MVP: watch Drive/Cloud folder, schedule, retries, all pages | done; running on the HA Green |
+| 2 | Structured metadata: split by heading, stars, checkboxes → tasks, routing rules | tags, stars, folder, Notebooks database done; heading split later |
+| 3 | Notion → Supernote e-ink PDF | built (ADR 0007); needs one-time Google OAuth setup and a device check |
 | 4 | Annotation extraction → proposed Notion edits | |
 | 5 | Native plugin | |
 | 6 | Security, dashboard, docs, hardening | |

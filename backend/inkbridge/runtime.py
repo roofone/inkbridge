@@ -40,3 +40,70 @@ def build_engine(s: Settings, *, source_dir=None, page_limit: int | None = None,
         page_limit=s.page_limit if page_limit is None else page_limit,
         selection=build_selection(s),
     )
+
+
+def service_account_email(s: Settings) -> str | None:
+    """The service account's address, to share InkBridge's Drive folder with it."""
+    import json
+
+    try:
+        if s.google_credentials_json:
+            from inkbridge.adapters.gdrive.source import parse_key
+
+            return parse_key(s.google_credentials_json).get("client_email")
+        if s.google_credentials and Path(s.google_credentials).is_file():
+            return json.loads(Path(s.google_credentials).read_text()).get("client_email")
+    except Exception:  # noqa: BLE001 - only costs in-place updates
+        return None
+    return None
+
+
+def build_drive_writer(s: Settings):
+    """DriveWriter acting as the user (OAuth, drive.file). Raises DriveAuthError with the fix."""
+    from inkbridge.adapters.gdrive.writer import (
+        DriveAuthError,
+        DriveWriter,
+        TokenStore,
+        load_client,
+        user_session,
+    )
+
+    client = load_client(s.google_oauth_client, s.google_oauth_client_json)
+    if not client:
+        raise DriveAuthError(
+            "no Google OAuth client: put google-oauth-client.json in the app's config folder"
+        )
+    token = TokenStore(s.oauth_token_path).load()
+    if not token:
+        raise DriveAuthError("Google Drive isn't connected yet: open the status page's /drive")
+    return DriveWriter(user_session(client, token))
+
+
+def build_outbox(s: Settings, state):
+    from inkbridge.adapters.notion.reader import NotionReader
+    from inkbridge.sync.outbox import Outbox
+
+    sa_names = None
+    if s.google_credentials_json or (s.google_credentials and Path(s.google_credentials).is_file()):
+        from inkbridge.adapters.gdrive.source import DriveSource
+        from inkbridge.adapters.gdrive.writer import annotation_names
+
+        session = DriveSource.from_service_account(
+            s.google_credentials, s.drive_folder_id or "", None, s.google_credentials_json
+        ).session
+
+        def sa_names(folder_id: str):
+            return annotation_names(session, folder_id)
+
+    return Outbox(
+        reader=NotionReader.from_token(s.notion_token),
+        writer=build_drive_writer(s),
+        state=state,
+        data_sources=list(s.send_databases),
+        inbox_page=s.send_inbox_page,
+        folder_name=s.send_folder_name,
+        sa_names=sa_names,
+        sa_email=service_account_email(s),
+        limit=s.send_limit,
+        notes_page=s.send_notes_page,
+    )
