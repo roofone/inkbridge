@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+data/
+*.db
+.pytest_cache/
+.ruff_cache/
+dist/
+# Never commit personal notebooks
+*.note
+!tests/fixtures/*.note

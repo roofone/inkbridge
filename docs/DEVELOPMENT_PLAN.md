@@ -1,0 +1,20 @@
+# Development plan
+
+| Phase | Deliverable | State |
+| --- | --- | --- |
+| 0 | Parse real notebook, transcribe one page, publish to test DB, idempotent reruns | code + tests done; live run waiting on sample file and credentials |
+| 1 | Outbound MVP: watch Drive/Cloud folder, schedule, retries, all pages | next |
+| 2 | Structured metadata: split by heading, stars, checkboxes → tasks, routing rules | |
+| 3 | Notion → Supernote e-ink PDF | |
+| 4 | Annotation extraction → proposed Notion edits | |
+| 5 | Native plugin | |
+| 6 | Security, dashboard, docs, hardening | |
+
+## Phase 0 exit checklist
+
+- [ ] `inkbridge inspect` on a real device notebook shows correct page IDs, headings and keywords
+- [ ] One real page transcribed and published to the test database with its original image
+- [ ] Second `inkbridge sync` reports `skipped` and creates nothing
+- [ ] Editing the page on the tablet updates the same Notion page
+- [ ] Editing the Notion page then the tablet page produces a conflict, not an overwrite
+- [ ] Benchmark against Flowstate on the same pages (spec recommendation)
