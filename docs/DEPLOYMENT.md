@@ -82,11 +82,15 @@ test and make a new one for the Home Assistant box.
 
 You need the **Terminal & SSH** app (already installed on your Green).
 
+Paths below use the current Home Assistant names, `/local_apps` and `/app_configs`. On older
+versions, where apps were called add-ons, the same folders are `/addons` and `/addon_configs`.
+Run `ls /` in the terminal to see which you have.
+
 1. Open **Terminal & SSH** and create a read-only deploy key for this private repo:
 
    ```sh
-   ssh-keygen -t ed25519 -N "" -C ha-inkbridge -f /addons/.inkbridge_deploy_key
-   cat /addons/.inkbridge_deploy_key.pub
+   ssh-keygen -t ed25519 -N "" -C ha-inkbridge -f /local_apps/.inkbridge_deploy_key
+   cat /local_apps/.inkbridge_deploy_key.pub
    ```
 
 2. On GitHub: **roofone/inkbridge → Settings → Deploy keys → Add deploy key**. Paste the
@@ -94,19 +98,19 @@ You need the **Terminal & SSH** app (already installed on your Green).
 3. Back in the terminal, clone the repo where Home Assistant looks for local apps:
 
    ```sh
-   cd /addons
-   GIT_SSH_COMMAND="ssh -i /addons/.inkbridge_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+   cd /local_apps
+   GIT_SSH_COMMAND="ssh -i /local_apps/.inkbridge_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
      git clone git@github.com:roofone/inkbridge.git inkbridge
-   git -C inkbridge config core.sshCommand "ssh -i /addons/.inkbridge_deploy_key -o IdentitiesOnly=yes"
+   git -C inkbridge config core.sshCommand "ssh -i /local_apps/.inkbridge_deploy_key -o IdentitiesOnly=yes"
    ```
 
 4. Put the Google key where the app can read it. Run the first line, paste the whole JSON
    file's contents, then press Enter and Ctrl-D:
 
    ```sh
-   mkdir -p /addon_configs/local_inkbridge
-   cat > /addon_configs/local_inkbridge/google-service-account.json
-   chmod 600 /addon_configs/local_inkbridge/google-service-account.json
+   mkdir -p /app_configs/local_inkbridge
+   cat > /app_configs/local_inkbridge/google-service-account.json
+   chmod 600 /app_configs/local_inkbridge/google-service-account.json
    ```
 
 5. **Settings → Apps → App store** (called Add-ons on older versions) → **⋮ → Check for
@@ -226,7 +230,7 @@ Use the same `webhook_id` in `notify_url`.
 ## 7. Updating
 
 ```sh
-git -C /addons/inkbridge pull
+git -C /local_apps/inkbridge pull
 ```
 
 Then **Settings → Apps → InkBridge → Rebuild**. Sync state lives in the app's `/data` and survives
