@@ -1,0 +1,10 @@
+.git
+.venv
+.env
+data
+samples
+out
+config
+secrets
+**/__pycache__
+*.note

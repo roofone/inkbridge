@@ -1,7 +1,7 @@
 """Source adapters: where .note files come from.
 
-Phase 0 reads a local folder. That folder can be a Google Drive / Dropbox desktop-sync
-folder, a USB export, or a Supernote Partner sync folder. Cloud-API sources come later.
+LocalFolderSource reads a folder on disk (a desktop-sync folder, a USB export).
+DriveSource (adapters/gdrive) reads the Supernote folder in Google Drive over the API.
 """
 
 from __future__ import annotations
@@ -26,10 +26,11 @@ class LocalFolderSource:
                 rel_path=path.relative_to(self.root).as_posix(),
                 size=st.st_size,
                 mtime=st.st_mtime,
+                source_id=path.relative_to(self.root).as_posix(),
+                fingerprint=f"{st.st_size}:{st.st_mtime_ns}",
             )
 
-    @staticmethod
-    def read_bytes(nb: NotebookFile) -> bytes:
+    def read_bytes(self, nb: NotebookFile) -> bytes:
         """Read-only access. InkBridge never opens a notebook for writing."""
         with open(nb.path, "rb") as f:
             return f.read()
