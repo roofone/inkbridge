@@ -41,6 +41,7 @@ class FakePublisher:
         self._ids = itertools.count(1)
         self._clock = itertools.count(1)
         self.calls: list[str] = []
+        self.notebooks: dict[str, dict] = {}
 
     def _tick(self) -> str:
         return f"2026-11-28T00:{next(self._clock):02d}:00.000Z"
@@ -55,10 +56,20 @@ class FakePublisher:
     def last_edited(self, pid):
         return self.pages[pid]["last_edited"]
 
-    def create(self, page, transcript, png):
+    def upsert_notebook(self, file_id, name, folder, rel_path, known_id=None):
+        self.calls.append("upsert_notebook")
+        nid = known_id or next(
+            (k for k, v in self.notebooks.items() if v["file_id"] == file_id), None
+        )
+        nid = nid or f"nb-{next(self._ids)}"
+        self.notebooks[nid] = {"file_id": file_id, "name": name, "folder": folder}
+        return nid
+
+    def create(self, page, transcript, png, notebook=None):
         self.calls.append("create")
         pid = f"notion-{next(self._ids)}"
         self.pages[pid] = {
+            "notebook": notebook,
             "sync_key": page.sync_key,
             "hash": page.content_hash,
             "text": transcript.markdown,
@@ -67,16 +78,18 @@ class FakePublisher:
         }
         return pid, self.pages[pid]["last_edited"]
 
-    def update(self, pid, page, transcript, png):
+    def update(self, pid, page, transcript, png, notebook=None):
         self.calls.append("update")
         self.pages[pid].update(
-            hash=page.content_hash, text=transcript.markdown, last_edited=self._tick()
+            hash=page.content_hash, text=transcript.markdown, notebook=notebook,
+            last_edited=self._tick(),
         )
         return self.pages[pid]["last_edited"]
 
-    def update_tags(self, pid, page):
+    def update_tags(self, pid, page, notebook=None):
         self.calls.append("update_tags")
         self.pages[pid].update(
+            notebook=notebook,
             keywords=page.keywords, folder=page.folder, starred=page.starred,
             last_edited=self._tick(),
         )

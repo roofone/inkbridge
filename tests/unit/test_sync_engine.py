@@ -93,15 +93,15 @@ class FlakyPublisher:
     def __getattr__(self, name):
         return getattr(self.inner, name)
 
-    def create(self, page, transcript, png):
+    def create(self, page, transcript, png, notebook=None):
         if self.fail_times:
             self.fail_times -= 1
             if self.land:  # the write reached Notion but the response was lost
-                self.inner.create(page, transcript, png)
+                self.inner.create(page, transcript, png, notebook)
             err = RuntimeError("service unavailable")
             err.status = self.status
             raise err
-        return self.inner.create(page, transcript, png)
+        return self.inner.create(page, transcript, png, notebook)
 
 
 def _fast(source_dir, publisher, transcriber, db=":memory:"):
@@ -212,3 +212,71 @@ def test_old_state_db_is_migrated(tmp_path):
     state = StateStore(path)
     assert state.get("F:P").meta_hash is None
     assert state.get_file("s").meta_version == 0
+
+
+# --- Notebooks database --------------------------------------------------------------
+
+
+def test_pages_link_to_one_notebook_row(source_dir, publisher, transcriber):
+    engine = _engine(source_dir, publisher, transcriber)
+    engine.run()
+    assert len(publisher.notebooks) == 1
+    nb_id, nb = next(iter(publisher.notebooks.items()))
+    assert (nb["name"], nb["folder"]) == ("Meetings", "Work")
+    assert {p["notebook"] for p in publisher.pages.values()} == {nb_id}
+
+    # Unchanged notebook: no further Notion calls for its row.
+    publisher.calls.clear()
+    engine.state.db.execute("UPDATE files SET fingerprint = 'changed'")
+    engine.run()
+    assert "upsert_notebook" not in publisher.calls
+
+
+class DriveLikeSource:
+    """Stable file ID and md5, like Drive: a move or rename changes only the path."""
+
+    def __init__(self, data: bytes, rel_path: str):
+        self.data, self.rel_path = data, rel_path
+
+    def list_notebooks(self):
+        from inkbridge.models import NotebookFile
+
+        yield NotebookFile(None, self.rel_path, len(self.data), 0.0, "drive-1", "md5-same")
+
+    def read_bytes(self, nb):
+        return self.data
+
+
+def test_drive_move_and_rename_update_notebook_and_pages(notebook_v1, publisher, transcriber):
+    src = DriveLikeSource(notebook_v1.data, "Work/Meetings.note")
+    engine = SyncEngine(src, publisher, transcriber, StateStore(":memory:"))
+    engine.run()
+    nb_id = next(iter(publisher.notebooks))
+
+    src.rel_path = "Personal/Standups.note"
+    summary = engine.run()
+    assert summary.retagged == 2 and transcriber.calls == 2
+    assert publisher.notebooks == {
+        nb_id: {"file_id": notebook_v1.file_id, "name": "Standups", "folder": "Personal"}
+    }
+    assert {p["folder"] for p in publisher.pages.values()} == {"Personal"}
+    assert engine.run().files_skipped == 1
+
+
+def test_pages_from_before_notebooks_get_linked(source_dir, publisher, transcriber):
+    engine = _engine(source_dir, publisher, transcriber)
+    engine.run()
+    for p in publisher.pages.values():
+        p["notebook"] = None
+    # State as the previous release left it: tag hash without a notebook, meta_version 1.
+    rows = engine.state.db.execute("SELECT sync_key FROM pages").fetchall()
+    assert rows
+    engine.state.db.execute("DELETE FROM notebooks")
+    engine.state.db.execute("UPDATE pages SET meta_hash = 'old'")
+    engine.state.db.execute("UPDATE files SET meta_version = 1")
+
+    summary = engine.run()
+    assert (summary.retagged, summary.updated) == (2, 0)
+    assert transcriber.calls == 2
+    nb_id = next(iter(publisher.notebooks))
+    assert {p["notebook"] for p in publisher.pages.values()} == {nb_id}

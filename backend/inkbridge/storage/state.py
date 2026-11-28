@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS files (
     last_error  TEXT,
     updated_at  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notebooks (
+    file_id        TEXT PRIMARY KEY,
+    notion_page_id TEXT NOT NULL,
+    meta_hash      TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -62,7 +68,7 @@ MIGRATIONS = {
 
 # Bump when PageRecord gains a tag column. Files synced under an older version are re-read once
 # (a download and parse, no transcription) so their Notion tag columns get backfilled.
-META_VERSION = 1
+META_VERSION = 2  # 1: Keywords/Folder/Starred. 2: link to the Notebooks database.
 
 # Failed files are retried after BASE * 2**(attempts-1) seconds, capped.
 RETRY_BASE_SECONDS = 300
@@ -90,6 +96,7 @@ class FileState:
     attempts: int
     retry_at: str | None
     meta_version: int = 0
+    rel_path: str = ""
 
 
 class StateStore:
@@ -118,7 +125,14 @@ class StateStore:
         ).fetchone()
         return PageState(**dict(row)) if row else None
 
-    def upsert(self, page, notion_page_id: str, notion_last_edited: str | None, source: str):
+    def upsert(
+        self,
+        page,
+        notion_page_id: str,
+        notion_last_edited: str | None,
+        source: str,
+        tag_hash: str | None = None,
+    ):
         self.db.execute(
             """INSERT INTO pages (sync_key, notebook_file_id, page_id, notebook_rel_path,
                  page_index, content_hash, notion_page_id, notion_last_edited,
@@ -144,17 +158,42 @@ class StateStore:
                 notion_last_edited,
                 source,
                 _now(),
-                page.meta_hash,
+                tag_hash or page.meta_hash,
             ),
         )
         self.db.commit()
 
-    def tags_updated(self, page, notion_last_edited: str | None) -> None:
+    def tags_updated(
+        self, page, notion_last_edited: str | None, tag_hash: str | None = None
+    ) -> None:
         """Record a tag-only Notion write (content and transcript unchanged)."""
         self.db.execute(
             "UPDATE pages SET meta_hash=?, notion_last_edited=?, notebook_rel_path=?, synced_at=?"
             " WHERE sync_key=?",
-            (page.meta_hash, notion_last_edited, page.notebook_rel_path, _now(), page.sync_key),
+            (
+                tag_hash or page.meta_hash,
+                notion_last_edited,
+                page.notebook_rel_path,
+                _now(),
+                page.sync_key,
+            ),
+        )
+        self.db.commit()
+
+    # --- notebooks (rows in the Notion Notebooks database) ---------------------------
+    def get_notebook(self, file_id: str) -> tuple[str, str] | None:
+        """(notion_page_id, meta_hash) of the notebook's Notion row, if InkBridge made one."""
+        row = self.db.execute(
+            "SELECT notion_page_id, meta_hash FROM notebooks WHERE file_id = ?", (file_id,)
+        ).fetchone()
+        return (row["notion_page_id"], row["meta_hash"]) if row else None
+
+    def save_notebook(self, file_id: str, notion_page_id: str, meta_hash: str) -> None:
+        self.db.execute(
+            """INSERT INTO notebooks VALUES (?,?,?,?)
+               ON CONFLICT(file_id) DO UPDATE SET notion_page_id=excluded.notion_page_id,
+                 meta_hash=excluded.meta_hash, updated_at=excluded.updated_at""",
+            (file_id, notion_page_id, meta_hash, _now()),
         )
         self.db.commit()
 
@@ -196,7 +235,8 @@ class StateStore:
     # --- per-file progress (skip unchanged files without downloading them) ------
     def get_file(self, source_id: str) -> FileState | None:
         row = self.db.execute(
-            "SELECT source_id, fingerprint, complete, attempts, retry_at, meta_version FROM files"
+            "SELECT source_id, fingerprint, complete, attempts, retry_at, meta_version, rel_path"
+            " FROM files"
             " WHERE source_id = ?",
             (source_id,),
         ).fetchone()
