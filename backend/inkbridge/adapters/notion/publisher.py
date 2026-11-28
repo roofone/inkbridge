@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Protocol
 
 from inkbridge.models import PageRecord, Transcript
 
 from .blocks import markdown_to_blocks
+
+log = logging.getLogger(__name__)
 
 # Columns InkBridge owns in the destination database.
 SCHEMA = {
@@ -22,15 +25,39 @@ SCHEMA = {
     "Synced at": {"date": {}},
 }
 
+# Relation from each synced page to its row in the Notebooks database, and the name of the
+# matching column InkBridge creates on the Notebooks side.
+NOTEBOOK_RELATION = "Notebook page"
+NOTEBOOK_PAGES = "Pages"
+NOTEBOOKS_TITLE = "Notebooks"
+# Columns of the Notebooks database (one row per .note file). "Name" is its title column.
+NOTEBOOK_SCHEMA = {
+    "Folder": {"select": {}},
+    "Notebook ID": {"rich_text": {}},
+    "Path": {"rich_text": {}},
+}
+
 
 class Publisher(Protocol):
     def find(self, sync_key: str) -> str | None: ...
     def last_edited(self, notion_page_id: str) -> str: ...
-    def create(self, page: PageRecord, transcript: Transcript, png: bytes) -> tuple[str, str]: ...
+    def create(
+        self, page: PageRecord, transcript: Transcript, png: bytes, notebook: str | None = None
+    ) -> tuple[str, str]: ...
     def update(
-        self, notion_page_id: str, page: PageRecord, transcript: Transcript, png: bytes
+        self,
+        notion_page_id: str,
+        page: PageRecord,
+        transcript: Transcript,
+        png: bytes,
+        notebook: str | None = None,
     ) -> str: ...
-    def update_tags(self, notion_page_id: str, page: PageRecord) -> str: ...
+    def update_tags(
+        self, notion_page_id: str, page: PageRecord, notebook: str | None = None
+    ) -> str: ...
+    def upsert_notebook(
+        self, file_id: str, name: str, folder: str, rel_path: str, known_id: str | None = None
+    ) -> str | None: ...
 
 
 def _title(page: PageRecord, transcript: Transcript) -> str:
@@ -52,6 +79,8 @@ class NotionPublisher:
         self.client = client
         self.data_source_id = data_source_id
         self._title_prop: str | None = None
+        self.notebooks_data_source_id: str | None = None
+        self._notebooks_title = "Name"
 
     @classmethod
     def from_token(cls, token: str, data_source_id: str) -> NotionPublisher:
@@ -68,7 +97,96 @@ class NotionPublisher:
         if missing:
             self.client.data_sources.update(data_source_id=self.data_source_id, properties=missing)
         self._title_prop = next(k for k, v in existing.items() if v["type"] == "title")
+        try:
+            self._ensure_notebooks(ds, existing)
+        except Exception as exc:  # noqa: BLE001 - pages still sync, just without the link
+            log.warning("Notebooks database unavailable, pages won't link to it: %s", exc)
+            self.notebooks_data_source_id = None
         return sorted(missing)
+
+    def _ensure_notebooks(self, ds: dict, existing: dict) -> None:
+        """Find or create the Notebooks database next to the pages database.
+
+        The pages database's relation column says where it is, so nothing extra is configured.
+        It is created on the page that holds the pages database the first time.
+        """
+        rel = existing.get(NOTEBOOK_RELATION)
+        if rel and rel.get("type") == "relation":
+            self.notebooks_data_source_id = rel["relation"]["data_source_id"]
+            nb = self.client.data_sources.retrieve(data_source_id=self.notebooks_data_source_id)
+            self._notebooks_title = next(
+                k for k, v in nb["properties"].items() if v["type"] == "title"
+            )
+            missing = {k: v for k, v in NOTEBOOK_SCHEMA.items() if k not in nb["properties"]}
+            if missing:
+                self.client.data_sources.update(
+                    data_source_id=self.notebooks_data_source_id, properties=missing
+                )
+            return
+        parent = ds.get("parent") or {}
+        if parent.get("type") == "database_id":
+            parent = self.client.databases.retrieve(database_id=parent["database_id"])["parent"]
+        if parent.get("type") != "page_id":
+            raise RuntimeError("the pages database isn't inside a page")
+        db = self.client.databases.create(
+            parent={"type": "page_id", "page_id": parent["page_id"]},
+            title=[{"type": "text", "text": {"content": NOTEBOOKS_TITLE}}],
+            icon={"type": "emoji", "emoji": "📓"},
+            initial_data_source={"properties": {"Name": {"title": {}}, **NOTEBOOK_SCHEMA}},
+        )
+        self.notebooks_data_source_id = db["data_sources"][0]["id"]
+        self.client.data_sources.update(
+            data_source_id=self.data_source_id,
+            properties={
+                NOTEBOOK_RELATION: {
+                    "relation": {
+                        "data_source_id": self.notebooks_data_source_id,
+                        "type": "dual_property",
+                        "dual_property": {"synced_property_name": NOTEBOOK_PAGES},
+                    }
+                }
+            },
+        )
+        log.info("created Notebooks database %s", db["id"])
+
+    # --- notebooks ----------------------------------------------------------------
+    def upsert_notebook(
+        self, file_id: str, name: str, folder: str, rel_path: str, known_id: str | None = None
+    ) -> str | None:
+        """Create or update the notebook's row. Returns its page ID, or None if unavailable."""
+        if not self.notebooks_data_source_id:
+            return None
+        folder = _option(folder)
+        props = {
+            self._notebooks_title: {
+                "title": [{"type": "text", "text": {"content": name[:200] or "Untitled"}}]
+            },
+            "Folder": {"select": {"name": folder} if folder else None},
+            "Notebook ID": _text(file_id),
+            "Path": _text(rel_path[:2000]),
+        }
+        notebook_id = known_id
+        if notebook_id:
+            page = self.client.pages.retrieve(page_id=notebook_id)
+            if page.get("in_trash") or page.get("archived"):
+                notebook_id = None
+        if not notebook_id:
+            res = self.client.data_sources.query(
+                data_source_id=self.notebooks_data_source_id,
+                filter={"property": "Notebook ID", "rich_text": {"equals": file_id}},
+                page_size=2,
+            )
+            hits = [r for r in res["results"] if not r.get("in_trash") and not r.get("archived")]
+            notebook_id = hits[0]["id"] if hits else None
+        if notebook_id:
+            self.client.pages.update(page_id=notebook_id, properties=props)
+            return notebook_id
+        created = self.client.pages.create(
+            parent={"type": "data_source_id", "data_source_id": self.notebooks_data_source_id},
+            properties=props,
+            icon={"type": "emoji", "emoji": "📓"},
+        )
+        return created["id"]
 
     @property
     def title_prop(self) -> str:
@@ -97,25 +215,27 @@ class NotionPublisher:
         self.client.file_uploads.send(file_upload_id=up["id"], file=(filename, png, "image/png"))
         return up["id"]
 
-    @staticmethod
-    def _tag_properties(page: PageRecord) -> dict:
+    def _tag_properties(self, page: PageRecord, notebook: str | None = None) -> dict:
         """Columns that come from tablet metadata, not from the ink. Safe to rewrite alone."""
         keywords = list(dict.fromkeys(o for o in map(_option, page.keywords) if o))
         folder = _option(page.folder)
-        return {
+        props = {
             "Notebook": {"select": {"name": _option(page.notebook_name) or "Untitled"}},
             "Keywords": {"multi_select": [{"name": k} for k in keywords]},
             "Folder": {"select": {"name": folder} if folder else None},
             "Starred": {"checkbox": page.starred},
         }
+        if self.notebooks_data_source_id:
+            props[NOTEBOOK_RELATION] = {"relation": [{"id": notebook}] if notebook else []}
+        return props
 
-    def _properties(self, page: PageRecord, transcript: Transcript) -> dict:
+    def _properties(self, page: PageRecord, transcript: Transcript, notebook=None) -> dict:
         return {
             self.title_prop: {
                 "title": [{"type": "text", "text": {"content": _title(page, transcript)}}]
             },
             "Sync key": _text(page.sync_key),
-            **self._tag_properties(page),
+            **self._tag_properties(page, notebook),
             "Page": {"number": page.page_index + 1},
             "Content hash": _text(page.content_hash),
             "Transcription": {"select": {"name": transcript.source}},
@@ -150,29 +270,40 @@ class NotionPublisher:
         for i in range(0, len(children), 100):
             self.client.blocks.children.append(block_id=block_id, children=children[i : i + 100])
 
-    def create(self, page: PageRecord, transcript: Transcript, png: bytes) -> tuple[str, str]:
+    def create(
+        self, page: PageRecord, transcript: Transcript, png: bytes, notebook: str | None = None
+    ) -> tuple[str, str]:
         upload_id = self._upload_png(png, f"{page.page_id}.png")
         children = self._children(page, transcript, upload_id)
         created = self.client.pages.create(
             parent={"type": "data_source_id", "data_source_id": self.data_source_id},
-            properties=self._properties(page, transcript),
+            properties=self._properties(page, transcript, notebook),
             children=children[:100],
         )
         if len(children) > 100:
             self._append(created["id"], children[100:])
         return created["id"], self.last_edited(created["id"])
 
-    def update_tags(self, notion_page_id: str, page: PageRecord) -> str:
+    def update_tags(
+        self, notion_page_id: str, page: PageRecord, notebook: str | None = None
+    ) -> str:
         """Rewrite only the tag columns; title, body and transcript stay as they are."""
-        self.client.pages.update(page_id=notion_page_id, properties=self._tag_properties(page))
+        self.client.pages.update(
+            page_id=notion_page_id, properties=self._tag_properties(page, notebook)
+        )
         return self.last_edited(notion_page_id)
 
     def update(
-        self, notion_page_id: str, page: PageRecord, transcript: Transcript, png: bytes
+        self,
+        notion_page_id: str,
+        page: PageRecord,
+        transcript: Transcript,
+        png: bytes,
+        notebook: str | None = None,
     ) -> str:
         upload_id = self._upload_png(png, f"{page.page_id}.png")
         self.client.pages.update(
-            page_id=notion_page_id, properties=self._properties(page, transcript)
+            page_id=notion_page_id, properties=self._properties(page, transcript, notebook)
         )
         # Collect first, then delete, so pagination cursors stay valid.
         old_ids: list[str] = []
