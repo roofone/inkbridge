@@ -1,0 +1,16 @@
+# For a VPS or any Docker host. On Home Assistant OS, use the local app instead
+# (config.yaml in this folder); see docs/DEPLOYMENT.md.
+services:
+  inkbridge:
+    build: .
+    image: inkbridge:local
+    restart: unless-stopped
+    env_file: .env            # NOTION_TOKEN, NOTION_DATA_SOURCE_ID, INKBRIDGE_* (never commit)
+    volumes:
+      - ./data:/data          # sync state; back this up
+      - ./config:/config:ro   # google-service-account.json
+    ports:
+      - "127.0.0.1:8765:8080" # status page, localhost only (no auth). Use an SSH tunnel.
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

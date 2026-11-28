@@ -1,0 +1,38 @@
+# Home Assistant local app (add-on) manifest. Clone this repo into /addons/inkbridge on the
+# HA box and it appears under Local apps. See docs/DEPLOYMENT.md.
+name: InkBridge
+version: "0.1.0"
+slug: inkbridge
+description: Sync Supernote notebooks from Google Drive to Notion
+url: https://github.com/roofone/inkbridge
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+init: false
+# /config inside the app = /addon_configs/local_inkbridge on the host (holds the Google key).
+map:
+  - addon_config:ro
+ports:
+  8080/tcp: 8765
+ports_description:
+  8080/tcp: Status page (/status, /health). LAN only, no login.
+options:
+  notion_token: ""
+  notion_data_source_id: ""
+  anthropic_api_key: ""
+  drive_folder_id: ""
+  modified_after: ""
+  notify_url: ""
+  poll_seconds: 120
+  transcriber: auto
+schema:
+  notion_token: password?
+  notion_data_source_id: str?
+  anthropic_api_key: password?
+  drive_folder_id: str?
+  modified_after: str?
+  notify_url: str?
+  poll_seconds: int(60,3600)
+  transcriber: list(auto|claude|native|off)
