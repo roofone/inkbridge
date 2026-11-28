@@ -11,12 +11,12 @@ database, and shows that reruns create no duplicates.
 
 | Step | Status |
 | --- | --- |
-| Parse `.note` (page IDs, marked headings, keywords, tablet-recognized text) | done, tested on synthetic notebooks |
+| Parse `.note` (page IDs, marked headings, keywords, tablet-recognized text) | done; synthetic tests + a real A5 X2 Manta notebook |
 | Render a page to PNG | done |
 | Transcribe a page (tablet text first, then Claude vision) | done, live run pending API key |
 | Publish to a Notion database (properties + transcript + original image) | done, live run pending token |
 | Idempotent reruns, edit detection, Notion-side conflict guard | done, tested |
-| Real device notebook | **pending a sample file** |
+| Real device notebook | parsed and rendered: A5 X2 Manta sample (2 pages) |
 | Notion → Supernote PDF (kickoff step 7) | Phase 3 |
 
 ## Quick start

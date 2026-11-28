@@ -12,7 +12,9 @@
 
 ## Phase 0 exit checklist
 
-- [ ] `inkbridge inspect` on a real device notebook shows correct page IDs, headings and keywords
+- [x] `inkbridge inspect` and `render` on a real device notebook (2026-11-28: A5 X2 Manta,
+  file version SN_FILE_VER_20230015, 1920×2560, 2 pages; FILE_ID and PAGEIDs present; renders match the device)
+- [ ] Same with a notebook that uses marked headings and keywords (the first sample had none)
 - [ ] One real page transcribed and published to the test database with its original image
 - [ ] Second `inkbridge sync` reports `skipped` and creates nothing
 - [ ] Editing the page on the tablet updates the same Notion page
