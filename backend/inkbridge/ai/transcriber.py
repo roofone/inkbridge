@@ -39,15 +39,24 @@ def build_prompt(page: PageRecord) -> str:
     """
     prompt = PROMPT
     if page.headings:
+        level = "of that level (level 1 = #, level 2 = ##)"
+        if page.split:
+            level = "of level 1 (#), whatever its level on the tablet"
         lines = [
             f"- level {h.level}: box {_box(h.rect)}"
             for h in sorted(page.headings, key=lambda h: (h.rect[1], h.rect[0]))
         ]
         prompt += (
             "\n\nThe writer marked these areas as headings on the tablet (pixel boxes on this"
-            " image, top to bottom). Make the text inside each one a Markdown heading of that"
-            " level (level 1 = #, level 2 = ##), and use the first one as the page's first line:\n"
+            " image, top to bottom). Make the text inside each one a Markdown heading " + level
+            + ", and use the first one as the page's first line:\n"
             + "\n".join(lines)
+        )
+    if page.split:
+        prompt += (
+            "\n\nThis notebook is split into one record per marked heading. Use a level-1"
+            " heading (#) only for the marked areas listed above, and ## or lower for any"
+            " other titles. If no areas are listed, use no # heading at all."
         )
     if page.stars:
         lines = [f"- star at {_box(r)}" for r in sorted(page.stars, key=lambda r: (r[1], r[0]))]

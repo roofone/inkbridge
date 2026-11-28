@@ -87,6 +87,13 @@ CREATE TABLE IF NOT EXISTS tasks (
     done           INTEGER NOT NULL,
     updated_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS transcripts (
+    sync_key     TEXT PRIMARY KEY,
+    content_hash TEXT NOT NULL,
+    markdown     TEXT NOT NULL,
+    source       TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mark_files (
     drive_file_id  TEXT PRIMARY KEY,           -- the PDF this annotation file belongs to
     mark_file_id   TEXT,
@@ -270,6 +277,35 @@ class StateStore:
             (file_id, notion_page_id, meta_hash, _now()),
         )
         self.db.commit()
+
+    # --- page transcripts (kept for notebooks split by heading) -----------------------
+    def get_transcript(self, sync_key: str, content_hash: str) -> tuple[str, str] | None:
+        """(markdown, source) if this exact page version was transcribed before."""
+        row = self.db.execute(
+            "SELECT markdown, source FROM transcripts WHERE sync_key = ? AND content_hash = ?",
+            (sync_key, content_hash),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def save_transcript(self, sync_key: str, content_hash: str, markdown: str, source: str):
+        self.db.execute(
+            """INSERT INTO transcripts VALUES (?,?,?,?,?)
+               ON CONFLICT(sync_key) DO UPDATE SET content_hash=excluded.content_hash,
+                 markdown=excluded.markdown, source=excluded.source,
+                 updated_at=excluded.updated_at""",
+            (sync_key, content_hash, markdown, source, _now()),
+        )
+        self.db.commit()
+
+    def delete_page(self, sync_key: str) -> None:
+        self.db.execute("DELETE FROM pages WHERE sync_key = ?", (sync_key,))
+        self.db.commit()
+
+    def keys_for_file(self, file_id: str) -> list[str]:
+        rows = self.db.execute(
+            "SELECT sync_key FROM pages WHERE notebook_file_id = ?", (file_id,)
+        ).fetchall()
+        return [r[0] for r in rows]
 
     # --- tasks (rows in the Notion Tasks database) ------------------------------------
     def get_tasks(self, sync_key: str) -> dict[str, tuple[str, bool]]:

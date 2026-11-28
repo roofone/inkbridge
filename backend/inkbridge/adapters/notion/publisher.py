@@ -52,6 +52,7 @@ NOTEBOOK_SCHEMA = {
 class Publisher(Protocol):
     def find(self, sync_key: str) -> str | None: ...
     def last_edited(self, notion_page_id: str) -> str: ...
+    def trash(self, notion_page_id: str) -> None: ...
     def create(
         self, page: PageRecord, transcript: Transcript, png: bytes, notebook: str | None = None
     ) -> tuple[str, str]: ...
@@ -294,6 +295,9 @@ class NotionPublisher:
         hits = [r for r in res["results"] if not r.get("in_trash") and not r.get("archived")]
         return hits[0]["id"] if hits else None
 
+    def trash(self, notion_page_id: str) -> None:
+        self.client.pages.update(page_id=notion_page_id, in_trash=True)
+
     def last_edited(self, notion_page_id: str) -> str:
         return self.client.pages.retrieve(page_id=notion_page_id)["last_edited_time"]
 
@@ -333,7 +337,16 @@ class NotionPublisher:
             "Synced at": {"date": {"start": datetime.now(UTC).isoformat()}},
         }
 
-    def _children(self, page: PageRecord, transcript: Transcript, upload_id: str) -> list[dict]:
+    def _uploads(self, page: PageRecord, png) -> list[str]:
+        """Upload the page image, or every page image of a heading section (png is a list)."""
+        pngs = png if isinstance(png, list) else [png]
+        name = page.page_id.replace("#", "-")
+        return [
+            self._upload_png(p, f"{name}-{i + 1}.png" if len(pngs) > 1 else f"{name}.png")
+            for i, p in enumerate(pngs)
+        ]
+
+    def _children(self, page: PageRecord, transcript: Transcript, upload_ids) -> list[dict]:
         blocks: list[dict] = []
         if transcript.markdown:
             blocks += markdown_to_blocks(transcript.markdown)
@@ -348,13 +361,14 @@ class NotionPublisher:
                 }
             )
         blocks.append({"object": "block", "type": "divider", "divider": {}})
-        blocks.append(
-            {
-                "object": "block",
-                "type": "image",
-                "image": {"type": "file_upload", "file_upload": {"id": upload_id}},
-            }
-        )
+        for upload_id in [upload_ids] if isinstance(upload_ids, str) else upload_ids:
+            blocks.append(
+                {
+                    "object": "block",
+                    "type": "image",
+                    "image": {"type": "file_upload", "file_upload": {"id": upload_id}},
+                }
+            )
         return blocks
 
     def _append(self, block_id: str, children: list[dict]) -> None:
@@ -364,8 +378,7 @@ class NotionPublisher:
     def create(
         self, page: PageRecord, transcript: Transcript, png: bytes, notebook: str | None = None
     ) -> tuple[str, str]:
-        upload_id = self._upload_png(png, f"{page.page_id}.png")
-        children = self._children(page, transcript, upload_id)
+        children = self._children(page, transcript, self._uploads(page, png))
         created = self.client.pages.create(
             parent={"type": "data_source_id", "data_source_id": self.data_source_id},
             properties=self._properties(page, transcript, notebook),
@@ -392,7 +405,7 @@ class NotionPublisher:
         png: bytes,
         notebook: str | None = None,
     ) -> str:
-        upload_id = self._upload_png(png, f"{page.page_id}.png")
+        upload_ids = self._uploads(page, png)
         self.client.pages.update(
             page_id=notion_page_id, properties=self._properties(page, transcript, notebook)
         )
@@ -410,5 +423,5 @@ class NotionPublisher:
             cursor = res["next_cursor"]
         for block_id in old_ids:
             self.client.blocks.delete(block_id=block_id)
-        self._append(notion_page_id, self._children(page, transcript, upload_id))
+        self._append(notion_page_id, self._children(page, transcript, upload_ids))
         return self.last_edited(notion_page_id)

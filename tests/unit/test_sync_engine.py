@@ -339,3 +339,105 @@ def test_existing_pages_are_reformatted_once(source_dir, publisher, transcriber)
     summary = engine.run()
     assert summary.conflicts == 1 and summary.retagged == 1
     assert publisher.calls.count("reformat") == 1
+
+
+# --- notebooks split into one record per marked heading ----------------------------
+
+
+SPLIT_V1 = ["# Meeting A\n\nAgenda", "Follow-ups for A", "# Meeting B\n\nB notes\n\n# Meeting C"]
+SPLIT_V2 = [SPLIT_V1[0], "Follow-ups for A, revised", SPLIT_V1[2]]
+
+
+class PageScriptTranscriber:
+    """Returns a fixed transcript per page index, like Claude would for real handwriting."""
+
+    def __init__(self, scripts, other="# Other\n\nx"):
+        self.scripts, self.other, self.calls = list(scripts), other, 0
+
+    def transcribe(self, page, png):
+        from inkbridge.models import Transcript
+
+        if page.notebook_name != "El Plan - BH":
+            return Transcript(markdown=self.other, source="test")
+        self.calls += 1
+        return Transcript(markdown=self.scripts[page.page_index], source="test")
+
+
+def _split_engine(source_dir, publisher, transcriber):
+    from inkbridge.sync.selection import Selection
+
+    return SyncEngine(
+        LocalFolderSource(source_dir), publisher, transcriber, StateStore(":memory:"),
+        split=Selection.from_strings("El Plan - BH"),
+    )
+
+
+def test_split_notebook_becomes_one_record_per_heading(tmp_path, publisher):
+    from supernote.testing.notebook_fixtures import build_synthetic_notebook
+
+    src = tmp_path / "supernote"
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "Work" / "El Plan - BH.note")
+    build_synthetic_notebook(["# Other\n\nx"], seed=7).write_to(src / "Work" / "Other.note")
+    tr = PageScriptTranscriber(SPLIT_V1)
+    engine = _split_engine(src, publisher, tr)
+    summary = engine.run()
+
+    split = {p["text"].splitlines()[0]: p for p in publisher.pages.values() if "Meeting" in p["text"]}
+    assert sorted(split) == ["# Meeting A", "# Meeting B", "# Meeting C"]
+    assert split["# Meeting A"]["png"] == 2  # spans pages 1 and 2
+    assert "Follow-ups for A" in split["# Meeting A"]["text"]
+    assert split["# Meeting B"]["png"] == 1
+    assert len(publisher.pages) == 4  # three sections + the unsplit notebook's page
+    assert summary.created == 4 and tr.calls == 3
+
+    # Page 2 changes: only Meeting A is republished, and only page 2 is transcribed again.
+    tr.scripts = SPLIT_V2
+    build_synthetic_notebook(SPLIT_V2).write_to(src / "Work" / "El Plan - BH.note")
+    summary = engine.run()
+    assert (summary.updated, summary.created, summary.skipped) == (1, 0, 2)
+    assert tr.calls == 4
+    assert "revised" in next(p for p in publisher.pages.values() if p["text"].startswith("# Meeting A"))["text"]
+
+
+def test_split_prompt_reserves_level_one_headings():
+    from inkbridge.ai.transcriber import build_prompt
+    from inkbridge.models import Heading, PageRecord
+
+    page = PageRecord("F", "n", "n.note", "P", 0, (Heading(2, (1, 2, 3, 4)),), (), None, "h", split=True)
+    prompt = build_prompt(page)
+    assert "of level 1 (#), whatever its level" in prompt
+    assert "Use a level-1 heading (#) only for the marked areas" in prompt
+
+
+def test_turning_split_on_and_off_replaces_records(tmp_path, publisher):
+    from supernote.testing.notebook_fixtures import build_synthetic_notebook
+
+    from inkbridge.sync.selection import Selection
+
+    src = tmp_path / "supernote"
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "El Plan - BH.note")
+    tr = PageScriptTranscriber(SPLIT_V1)
+    state = StateStore(":memory:")
+    plain = SyncEngine(LocalFolderSource(src), publisher, tr, state)
+    plain.run()
+    page_rows = set(publisher.pages)
+    assert len(page_rows) == 3
+    publisher.user_edits(next(iter(page_rows)))  # this one holds the user's own edits
+
+    split = SyncEngine(
+        LocalFolderSource(src), publisher, tr, state, split=Selection.from_strings("el plan - bh")
+    )
+    state.db.execute("UPDATE files SET fingerprint = 'x'")
+    split.run()
+    assert len(page_rows & set(publisher.pages)) == 1  # edited page kept, others trashed
+    assert sum("#" in p["sync_key"] for p in publisher.pages.values()) == 3
+    assert tr.calls == 6  # page transcripts weren't stored before, so once more; now they are
+
+    state.db.execute("UPDATE files SET fingerprint = 'y'")
+    split.run()
+    assert tr.calls == 6  # stored transcripts reused
+
+    state.db.execute("UPDATE files SET fingerprint = 'z'")
+    plain.run()
+    assert not [p for p in publisher.pages.values() if "#" in p["sync_key"]]
+    assert len(publisher.pages) == 3  # back to one record per page (the edited one reused)

@@ -52,6 +52,7 @@ class PageRecord:
     content_hash: str
     starred: bool = False  # the writer drew a five-pointed star on the page
     stars: tuple[tuple[int, int, int, int], ...] = ()  # each star's box, in page pixels
+    split: bool = False  # notebook is published as one record per marked heading
 
     @property
     def folder(self) -> str:
