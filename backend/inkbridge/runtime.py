@@ -9,7 +9,7 @@ from inkbridge.sync.selection import Selection
 
 
 def build_selection(s: Settings) -> Selection:
-    return Selection.from_strings(s.include, s.exclude)
+    return Selection.from_strings(s.include, s.exclude, s.keyword)
 
 
 def build_source(s: Settings, source_dir: str | Path | None = None):

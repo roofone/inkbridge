@@ -97,6 +97,8 @@ class SyncEngine:
             file_errors: list[str] = []
             truncated = False
             for page in parsed.pages:
+                if not self.selection.wants_page(page.keywords):
+                    continue  # not tagged for Notion on the tablet
                 key = page.sync_key
                 prev = self.state.get(key)
 

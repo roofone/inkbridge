@@ -125,6 +125,7 @@ On the app's **Configuration** tab:
 | `drive_folder_id` | the Note folder ID from step 1.7 |
 | `include` | Folders or notebooks to sync, one per line (for example `Work`, `Journal`). Empty means everything. |
 | `exclude` | Folders or notebooks to leave out, even inside an included folder. |
+| `keyword` | Only sync pages tagged with this Supernote keyword (for example `notion`). Empty means every page. |
 | `modified_after` | today's date, `YYYY-MM-DD`. Only notebooks changed after this sync, which keeps the first run small. Clear it later to backfill older notebooks. |
 | `notify_url` | `http://homeassistant:8123/api/webhook/<your-webhook-id>` (step 6), or blank |
 | `poll_seconds` | `1800` (30 min); 60 to 86400 |
@@ -151,6 +152,23 @@ case.
 
 `exclude` wins over `include`, so `include: Work` with `exclude: Work/Archive` syncs everything in
 Work except the archive. With no `include`, everything syncs except what `exclude` names.
+
+### Choosing on the tablet
+
+You can make every choice on the Supernote itself and leave the config alone.
+
+**Whole notebooks, by folder.** Set `include: Notion`. On the tablet, open the file list for
+your notebooks, create a folder named `Notion`, and move any notebook into it (press and hold
+the notebook, then Move). After the tablet syncs to Drive, the next poll picks it up. To stop
+syncing a notebook, move it out of the folder.
+
+**Single pages, by keyword.** Set `keyword: notion`. On any page, circle some handwriting with
+the lasso and choose **Keyword**. Correct the recognized text to `notion` if needed and save.
+Only pages tagged that way sync, from any notebook that `include` allows. With `keyword` set and
+`include` empty, InkBridge watches every notebook but publishes only the tagged pages.
+
+You can use both: `include: Notion` plus `keyword: notion` syncs only tagged pages inside the
+Notion folder.
 
 Run `inkbridge list` to see the result before you turn syncing on. In the Home Assistant app, the
 log's first line repeats the rules it is using.
