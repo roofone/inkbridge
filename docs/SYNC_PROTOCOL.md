@@ -56,8 +56,26 @@ Recovery case: if the local DB is lost, existing Notion pages are found by `Sync
 
 Every run writes a `runs` row (counts) and one `events` row per created/updated/conflict/error page.
 
+## Notion → Supernote (Phase 3)
+
+State: `sent_pages` (one row per chosen Notion page: status `active`, `removed` or `released`,
+current Drive file, version, printable-content hash, last seen edit time) and `sent_files` (one
+row per PDF ever uploaded, with its block page map and printed text for Phase 4).
+
+Each poll, after the notebook sync:
+
+1. Collect chosen pages (ticked rows, inbox links). If every source answered, pages no longer
+   chosen become `released`.
+2. Per chosen page: skip if `removed` (deleted on the tablet). If the PDF is gone from Drive,
+   mark `removed`. If Notion's edit time is unchanged, skip without fetching.
+3. Fetch blocks; hash the printable HTML. Same hash: record the edit time, no upload.
+4. Render. First send: upload `Title.pdf`. Update with no `.mark` file beside the PDF: replace
+   in place. Otherwise: upload `Title (vN).pdf` and keep the annotated one.
+5. Set "Sent to Supernote" (if the page has the column) and store the edit time Notion returns.
+
 ## Never
 
 - Open a source notebook for writing.
 - Delete a Notion page.
 - Overwrite a Notion page someone edited after our last write.
+- Write to Drive outside InkBridge's own folder, or replace a PDF that has tablet annotations.

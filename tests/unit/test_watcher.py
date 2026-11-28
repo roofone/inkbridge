@@ -97,3 +97,34 @@ def test_home_assistant_options_become_env(tmp_path, monkeypatch):
     s = Settings.from_env()
     assert (s.include, s.poll_seconds) == (None, 300)
     assert any("GOOGLE_CREDENTIALS" in p for p in s.problems())
+
+
+def test_watcher_runs_send_pass_and_recovers_after_drive_connect(
+    source_dir, publisher, transcriber, tmp_path
+):
+    from inkbridge.adapters.gdrive.writer import DriveAuthError
+    from inkbridge.sync.outbox import SendSummary
+
+    state = StateStore(tmp_path / "s.db")
+    sink = Sink()
+    engine = SyncEngine(LocalFolderSource(source_dir), publisher, transcriber, state)
+    connected = {"ok": False}
+
+    class FakeOutbox:
+        def run(self):
+            return SendSummary(sent=1)
+
+    def factory():
+        if not connected["ok"]:
+            raise DriveAuthError("Google Drive isn't connected yet")
+        return FakeOutbox()
+
+    w = Watcher(engine, state, 120, Notifier("http://hook", post=sink), factory)
+    w.poll_once()
+    assert "isn't connected" in sink.sent[-1]["message"]
+    assert "isn't connected" in state.get_meta()["send_auth"]
+    assert "last_ok_at" in state.get_meta()  # notebook sync still ran
+    connected["ok"] = True
+    w.poll_once()
+    assert sink.sent[-1]["title"] == "InkBridge recovered"
+    assert state.get_meta()["send_auth"] is None
