@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS notebooks (
     meta_hash      TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tasks (
+    task_id        TEXT PRIMARY KEY,
+    sync_key       TEXT NOT NULL,
+    notion_page_id TEXT NOT NULL,
+    done           INTEGER NOT NULL,
+    updated_at     TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -194,6 +201,35 @@ class StateStore:
                ON CONFLICT(file_id) DO UPDATE SET notion_page_id=excluded.notion_page_id,
                  meta_hash=excluded.meta_hash, updated_at=excluded.updated_at""",
             (file_id, notion_page_id, meta_hash, _now()),
+        )
+        self.db.commit()
+
+    # --- tasks (rows in the Notion Tasks database) ------------------------------------
+    def get_tasks(self, sync_key: str) -> dict[str, tuple[str, bool]]:
+        """task_id -> (notion_page_id, done as last written from the tablet)."""
+        rows = self.db.execute(
+            "SELECT task_id, notion_page_id, done FROM tasks WHERE sync_key = ?", (sync_key,)
+        ).fetchall()
+        return {r["task_id"]: (r["notion_page_id"], bool(r["done"])) for r in rows}
+
+    def save_task(self, task_id: str, sync_key: str, notion_page_id: str, done: bool) -> None:
+        self.db.execute(
+            """INSERT INTO tasks VALUES (?,?,?,?,?)
+               ON CONFLICT(task_id) DO UPDATE SET notion_page_id=excluded.notion_page_id,
+                 done=excluded.done, updated_at=excluded.updated_at""",
+            (task_id, sync_key, notion_page_id, int(done), _now()),
+        )
+        self.db.commit()
+
+    def synced_pages(self) -> list[tuple[str, str, str | None]]:
+        rows = self.db.execute(
+            "SELECT sync_key, notion_page_id, notion_last_edited FROM pages ORDER BY sync_key"
+        ).fetchall()
+        return [(r[0], r[1], r[2]) for r in rows]
+
+    def set_last_edited(self, sync_key: str, notion_last_edited: str) -> None:
+        self.db.execute(
+            "UPDATE pages SET notion_last_edited=? WHERE sync_key=?", (notion_last_edited, sync_key)
         )
         self.db.commit()
 

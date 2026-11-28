@@ -131,11 +131,17 @@ def _client_with_parent(relation=None):
     sources = {
         "ds": {"properties": props, "parent": {"type": "database_id", "database_id": "db"}},
         "nbds": {"properties": {"Title": {"type": "title"}}},
+        "tkds": {"properties": {"Name": {"type": "title"}}},
     }
     c.data_sources.responses["retrieve"] = lambda data_source_id: sources[data_source_id]
     c.databases = Recorder(
         retrieve={"parent": {"type": "page_id", "page_id": "parentpage"}},
-        create={"id": "nbdb", "data_sources": [{"id": "nbds"}]},
+        create=lambda **kw: {
+            "id": "db-" + kw["title"][0]["text"]["content"],
+            "data_sources": [
+                {"id": "nbds" if kw["title"][0]["text"]["content"] == "Notebooks" else "tkds"}
+            ],
+        },
     )
     return c
 
@@ -144,12 +150,21 @@ def test_creates_notebooks_database_next_to_pages():
     c = _client_with_parent()
     pub = NotionPublisher(c, "ds")
     pub.ensure_schema()
-    assert pub.notebooks_data_source_id == "nbds"
-    name, kwargs = c.databases.log[-1]
-    assert name == "create" and kwargs["parent"] == {"type": "page_id", "page_id": "parentpage"}
-    rel = c.data_sources.log[-1][1]["properties"]["Notebook page"]["relation"]
-    assert rel["data_source_id"] == "nbds"
-    assert rel["dual_property"] == {"synced_property_name": "Pages"}
+    assert (pub.notebooks_data_source_id, pub.tasks_data_source_id) == ("nbds", "tkds")
+    creates = [kw for name, kw in c.databases.log if name == "create"]
+    assert [kw["title"][0]["text"]["content"] for kw in creates] == ["Notebooks", "Tasks"]
+    assert creates[0]["parent"] == {"type": "page_id", "page_id": "parentpage"}
+    rels = {
+        k: v["relation"]
+        for name, kw in c.data_sources.log
+        if name == "update"
+        for k, v in kw["properties"].items()
+        if "relation" in v
+    }
+    assert rels["Notebook page"]["data_source_id"] == "nbds"
+    assert rels["Notebook page"]["dual_property"] == {"synced_property_name": "Pages"}
+    assert rels["Tasks"]["data_source_id"] == "tkds"
+    assert rels["Tasks"]["dual_property"] == {"synced_property_name": "Source page"}
 
 
 def test_reuses_linked_notebooks_database():
@@ -157,7 +172,10 @@ def test_reuses_linked_notebooks_database():
     pub = NotionPublisher(c, "ds")
     pub.ensure_schema()
     assert pub.notebooks_data_source_id == "nbds"
-    assert not [x for x in c.databases.log if x[0] == "create"]
+    # Only the Tasks database (not linked yet in this fake) is created.
+    assert [kw["title"][0]["text"]["content"] for n, kw in c.databases.log if n == "create"] == [
+        "Tasks"
+    ]
 
     c.data_sources.responses["query"] = {"results": []}
     c.pages.responses["create"] = {"id": "nbrow"}
@@ -190,3 +208,58 @@ def test_no_notebooks_database_when_parent_is_not_a_page():
     pub.create(PAGE, Transcript("", "none"), b"png")
     created = [kw for name, kw in c.pages.log if name == "create"][-1]
     assert "Notebook page" not in created["properties"]
+
+
+def test_inline_formatting():
+    from inkbridge.adapters.notion.blocks import restyle_rich_text
+
+    rich = markdown_to_blocks("Next: **<u>Be bold.</u>** and *maybe* ~~not~~")[0]["paragraph"][
+        "rich_text"
+    ]
+    assert [(r["text"]["content"], r.get("annotations")) for r in rich] == [
+        ("Next: ", None),
+        ("Be bold.", {"bold": True, "underline": True}),
+        (" and ", None),
+        ("maybe", {"italic": True}),
+        (" ", None),
+        ("not", {"strikethrough": True}),
+    ]
+    # Unpaired markers stay as written.
+    assert markdown_to_blocks("5 * 3")[0]["paragraph"]["rich_text"][0]["text"]["content"] == "5 * 3"
+
+    plain = [{"type": "text", "text": {"content": "**Opps**"}, "annotations": {"bold": False, "color": "default"}}]
+    assert restyle_rich_text(plain)[0]["annotations"] == {"bold": True}
+    assert restyle_rich_text([{"type": "text", "text": {"content": "fine"}}]) is None
+    styled = [{"type": "text", "text": {"content": "**x**"}, "annotations": {"bold": True}}]
+    assert restyle_rich_text(styled) is None
+
+
+def test_highlights_and_tasks_from_transcript():
+    t = Transcript("# T\n\n- ⭐ **Big** idea\n- [ ] Call Dana\n- [x] Send *deck*", "claude")
+    assert t.highlights == ["Big idea"]
+    assert t.tasks == [("Call Dana", False), ("Send deck", True)]
+    c = _client()
+    NotionPublisher(c, "ds").create(PAGE, t, b"png")
+    props = c.pages.log[0][1]["properties"]
+    assert props["Highlights"]["rich_text"][0]["text"]["content"] == "Big idea"
+
+
+def test_reformat_blocks_rewrites_only_marked_text():
+    c = _client()
+    c.blocks.children.responses["list"] = {
+        "results": [
+            {"id": "b1", "type": "paragraph", "paragraph": {"rich_text": [
+                {"type": "text", "text": {"content": "**Opps**"}, "annotations": {"bold": False}}
+            ]}},
+            {"id": "b2", "type": "paragraph", "paragraph": {"rich_text": [
+                {"type": "text", "text": {"content": "plain"}, "annotations": {"bold": False}}
+            ]}},
+            {"id": "b3", "type": "divider", "divider": {}},
+        ],
+        "has_more": False,
+    }
+    updated = []
+    c.blocks.update = lambda **kw: updated.append(kw)
+    assert NotionPublisher(c, "ds").reformat_blocks("p1") is True
+    assert [kw["block_id"] for kw in updated] == ["b1"]
+    assert updated[0]["paragraph"]["rich_text"][0]["annotations"] == {"bold": True}

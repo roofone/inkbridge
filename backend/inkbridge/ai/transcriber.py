@@ -12,32 +12,51 @@ PROMPT = """Transcribe this handwritten notebook page to Markdown.
 Rules:
 - Verbatim: keep the writer's words and order. Do not summarize, fix grammar, or add content.
 - Headings the writer marked or wrote as titles become Markdown headings (#, ##).
-- Bulleted or numbered lists stay lists. Checkboxes become "- [ ]" or "- [x]".
+- Bulleted or numbered lists stay lists.
+- A small hand-drawn square at the start of a line is a checkbox: write "- [ ] text". A tick,
+  cross, or fill inside the square means done: write "- [x] text".
+- Keep emphasis: underlined words as <u>text</u>, and words the writer boxed, circled, or wrote
+  heavier as **text**.
+- A hand-drawn five-pointed star marks the passage beside it as important. Don't transcribe the
+  star itself; start the first line of that passage with "⭐ ".
+- Digits: this writer draws 1 with serifs (a flag at the top, often a short foot), so a 1 can
+  look like a 2 or a 7. A 2 has a curved top and a flat base stroke; a 1 is one straight
+  vertical stroke. Check digits carefully, especially in dates and numbers.
 - Write [illegible] for words you cannot read, and [sketch: short description] for drawings.
 - Ignore printed page furniture such as page numbers and ruled lines.
 Return only the Markdown."""
 
 
-def build_prompt(page: PageRecord) -> str:
-    """The base prompt, plus where the writer marked headings on the tablet (if anywhere).
+def _box(rect: tuple[int, int, int, int]) -> str:
+    return f"left={rect[0]}, top={rect[1]}, right={rect[2]}, bottom={rect[3]}"
 
-    Supernote stores marked headings as boxes only (no text), in the same pixel space as the
-    rendered page image, so the model is told where to look and which level to use.
+
+def build_prompt(page: PageRecord) -> str:
+    """The base prompt, plus where the tablet says headings and stars are (if anywhere).
+
+    Supernote stores marked headings and stars as boxes only (no text), in the same pixel space
+    as the rendered page image, so the model is told where to look.
     """
-    if not page.headings:
-        return PROMPT
-    lines = [
-        f"- level {h.level}: box left={h.rect[0]}, top={h.rect[1]},"
-        f" right={h.rect[2]}, bottom={h.rect[3]}"
-        for h in sorted(page.headings, key=lambda h: (h.rect[1], h.rect[0]))
-    ]
-    return (
-        PROMPT
-        + "\n\nThe writer marked these areas as headings on the tablet (pixel boxes on this"
-        " image, top to bottom). Make the text inside each one a Markdown heading of that level"
-        " (level 1 = #, level 2 = ##), and use the first one as the page's first line:\n"
-        + "\n".join(lines)
-    )
+    prompt = PROMPT
+    if page.headings:
+        lines = [
+            f"- level {h.level}: box {_box(h.rect)}"
+            for h in sorted(page.headings, key=lambda h: (h.rect[1], h.rect[0]))
+        ]
+        prompt += (
+            "\n\nThe writer marked these areas as headings on the tablet (pixel boxes on this"
+            " image, top to bottom). Make the text inside each one a Markdown heading of that"
+            " level (level 1 = #, level 2 = ##), and use the first one as the page's first line:\n"
+            + "\n".join(lines)
+        )
+    if page.stars:
+        lines = [f"- star at {_box(r)}" for r in sorted(page.stars, key=lambda r: (r[1], r[0]))]
+        prompt += (
+            "\n\nThe tablet recognized these hand-drawn stars (pixel boxes on this image). Mark"
+            " the passage each one sits beside with \"⭐ \" as described above:\n"
+            + "\n".join(lines)
+        )
+    return prompt
 
 
 class Transcriber(Protocol):

@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 0 | Parse real notebook, transcribe one page, publish to test DB, idempotent reruns | code + tests done; live run waiting on sample file and credentials |
 | 1 | Outbound MVP: watch Drive/Cloud folder, schedule, retries, all pages | next |
-| 2 | Structured metadata: split by heading, stars, checkboxes → tasks, routing rules | |
+| 2 | Structured metadata: split by heading, stars, checkboxes → tasks, routing rules | Keywords/folder/star columns, Notebooks DB, marked headings, starred passages → Highlights, checkboxes → Tasks DB done. Split-by-heading records and routing rules not yet. |
 | 3 | Notion → Supernote e-ink PDF | |
 | 4 | Annotation extraction → proposed Notion edits | |
 | 5 | Native plugin | |
