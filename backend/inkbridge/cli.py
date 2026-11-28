@@ -102,14 +102,40 @@ def _list(args) -> int:
         print("\n".join(problems), file=sys.stderr)
         return 2
     sel = build_selection(s)
-    files = list(build_source(s, args.source).list_notebooks())
-    chosen = 0
+    source = build_source(s, args.source)
+    files = list(source.list_notebooks())
+    state = None
+    if args.pages:
+        from inkbridge.adapters.supernote.parser import parse_notebook
+        from inkbridge.storage.state import StateStore
+
+        state = StateStore(s.db_path)
+    chosen = total_pages = todo_pages = 0
     for nb in files:
         ok = sel.wants(nb.rel_path)
         chosen += ok
         when = datetime.fromtimestamp(nb.mtime, UTC).strftime("%Y-%m-%d")
-        print(f"{'sync' if ok else 'skip'}  {when}  {nb.size / 1e6:6.1f} MB  {nb.rel_path}")
+        extra = ""
+        if ok and state is not None:
+            try:
+                pages = parse_notebook(source.read_bytes(nb), nb.rel_path).pages
+            except Exception as exc:  # noqa: BLE001 - report and keep listing
+                extra = f"  (unreadable: {exc})"
+            else:
+                wanted = [p for p in pages if sel.wants_page(p.keywords)]
+                todo = [
+                    p for p in wanted
+                    if (prev := state.get(p.sync_key)) is None
+                    or prev.content_hash != p.content_hash
+                ]
+                total_pages += len(wanted)
+                todo_pages += len(todo)
+                extra = f"  {len(todo)}/{len(wanted)} pages to transcribe"
+        print(f"{'sync' if ok else 'skip'}  {when}  {nb.size / 1e6:6.1f} MB  {nb.rel_path}{extra}")
     print(f"\n{chosen} of {len(files)} notebooks selected ({sel.describe()})")
+    if state is not None:
+        print(f"{todo_pages} of {total_pages} selected pages are new or changed and would be "
+              "transcribed (one Claude call each)")
     return 0
 
 
@@ -172,6 +198,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("list", help="list notebooks in the source and which ones would sync")
     p.add_argument("--source", help="override INKBRIDGE_SOURCE_DIR (local source)")
+    p.add_argument(
+        "--pages", action="store_true",
+        help="download selected notebooks and count pages the next sync would transcribe",
+    )
     p.set_defaults(fn=_list)
 
     p = sub.add_parser("watch", help="run forever: poll the source and sync changes")

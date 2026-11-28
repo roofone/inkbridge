@@ -25,11 +25,11 @@ options:
   drive_folder_id: ""
   modified_after: ""
   keyword: ""
-  include:
-    - Notion
+  include: []
   exclude: []
   notify_url: ""
   poll_seconds: 1800
+  page_limit: 25
   transcriber: auto
 schema:
   notion_token: password?
@@ -44,4 +44,5 @@ schema:
     - str
   notify_url: str?
   poll_seconds: int(60,86400)
+  page_limit: int(0,10000)
   transcriber: list(auto|claude|native|off)
