@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Protocol
 
 from inkbridge.adapters.notion.publisher import Publisher
 from inkbridge.adapters.supernote.parser import parse_notebook
 from inkbridge.ai.transcriber import Transcriber
-from inkbridge.models import NotebookFile, RunSummary
+from inkbridge.models import NotebookFile, RunSummary, Transcript
 from inkbridge.rendering.png import render_page_png
 from inkbridge.storage.state import META_VERSION, StateStore
 from inkbridge.sync.retry import retry
@@ -22,6 +23,58 @@ log = logging.getLogger(__name__)
 
 # Bump to rewrite already-published page bodies once (see _reformat_once).
 FORMAT_VERSION = "1"
+
+
+def _is_section(sync_key: str) -> bool:
+    return "#" in sync_key or sync_key.endswith(":start")
+
+
+_H1 = re.compile(r"^#\s+\S")
+
+
+def _sections(pages, transcripts):
+    """Yield (section record, member pages, markdown) in notebook order.
+
+    A section starts at each level-1 heading line and runs until the next one, possibly over
+    several pages. Text before the first heading is its own section, keyed ":start"."""
+    sections: list[dict] = []
+    current = None
+    for page in pages:
+        heading_no = 0
+        for line in transcripts.get(page.sync_key, "").splitlines():
+            if _H1.match(line.strip()):
+                current = {"start": page, "n": heading_no, "lines": [], "members": []}
+                sections.append(current)
+                heading_no += 1
+            elif current is None:
+                if not line.strip():
+                    continue
+                current = {"start": page, "n": None, "lines": [], "members": []}
+                sections.append(current)
+            current["lines"].append(line)
+            if not current["members"] or current["members"][-1] is not page:
+                current["members"].append(page)
+        if current is not None and (not current["members"] or current["members"][-1] is not page):
+            current["members"].append(page)  # a blank page still belongs to the section
+    for sec in sections:
+        start, members = sec["start"], sec["members"]
+        markdown = "\n".join(sec["lines"]).strip()
+        page_id = f"{start.page_id}#{sec['n']}" if sec["n"] is not None else "start"
+        h = hashlib.sha256(markdown.encode())
+        for m in members:
+            h.update(m.content_hash.encode())
+        keywords = tuple(dict.fromkeys(k for m in members for k in m.keywords))
+        record = replace(
+            start,
+            page_id=page_id,
+            headings=(),
+            keywords=keywords,
+            recognized_text=None,
+            content_hash=h.hexdigest(),
+            starred=any(m.starred for m in members),
+            stars=(),
+        )
+        yield record, members, markdown
 
 
 def _tag_hash(page, notebook: str | None) -> str:
@@ -45,6 +98,7 @@ class SyncEngine:
         retry_attempts: int = 4,
         retry_delay: float = 2.0,
         selection: Selection | None = None,
+        split: Selection | None = None,
     ) -> None:
         self.source = source
         self.publisher = publisher
@@ -54,6 +108,8 @@ class SyncEngine:
         self.retry_attempts = retry_attempts
         self.retry_delay = retry_delay
         self.selection = selection or Selection()
+        # Notebooks published as one record per marked heading. None: no notebook is split.
+        self.split = split
 
     def _retry(self, fn, on_retry=None):
         return retry(fn, self.retry_attempts, self.retry_delay, on_retry=on_retry)
@@ -111,6 +167,9 @@ class SyncEngine:
             self.state.finish_run(run_id, summary)
         return summary
 
+    def _splits(self, rel_path: str) -> bool:
+        return bool(self.split and self.split.include and self.split.wants(rel_path))
+
     def _run(self, run_id: int, summary: RunSummary) -> None:
         worked = 0  # pages rendered/transcribed/published this run (what page_limit caps)
         now = datetime.now(UTC)
@@ -146,6 +205,13 @@ class SyncEngine:
                     file_errors.append(f"notebook row: {exc}")
                     self.state.log(run_id, nb_file.rel_path, "error", f"notebook row: {exc}")
                     log.exception("failed to update notebook row for %s", nb_file.rel_path)
+            if wanted and self._splits(nb_file.rel_path):
+                budget = self.page_limit - worked if self.page_limit else 0
+                used, truncated = self._sync_split(
+                    run_id, parsed, wanted, notebook, summary, file_errors, budget
+                )
+                worked += used
+                wanted = []  # handled as sections
             for page in wanted:
                 key = page.sync_key
                 prev = self.state.get(key)
@@ -184,10 +250,124 @@ class SyncEngine:
                     self.state.log(run_id, key, "error", str(exc))
                     log.exception("failed to sync %s", key)
 
+            if wanted and not file_errors and not truncated:
+                # Section records from when this notebook was split are now duplicates.
+                keys = self.state.keys_for_file(parsed.file_id)
+                self._retire(run_id, [k for k in keys if _is_section(k)])
             if file_errors:
                 self.state.file_failed(nb_file, "; ".join(file_errors))
             elif not truncated:
                 self.state.file_done(nb_file)
+
+    # --- notebooks split into one record per marked heading ---------------------------
+    def _sync_split(self, run_id, parsed, wanted, notebook, summary, file_errors, budget):
+        """Publish the notebook as sections: each starts at a # heading (the tablet's marked
+        headings) and runs until the next one, across pages. Page transcripts are kept in
+        state so only changed pages are transcribed. Returns (pages transcribed, truncated)."""
+        pages = [replace(p, split=True) for p in wanted]
+        transcripts: dict[str, str] = {}
+        pngs: dict[str, bytes] = {}
+        used = 0
+        for page in pages:
+            cached = self.state.get_transcript(page.sync_key, page.content_hash)
+            if cached:
+                transcripts[page.sync_key] = cached[0]
+                continue
+            if budget and used >= budget:
+                return used, True  # publish once every page has a transcript
+            used += 1
+            try:
+                png = render_page_png(parsed.notebook, page.page_index)
+                pngs[page.sync_key] = png
+                t = self._retry(lambda p=page, i=png: self.transcriber.transcribe(p, i))
+            except Exception as exc:
+                summary.errors += 1
+                file_errors.append(f"p{page.page_index + 1}: {exc}")
+                self.state.log(run_id, page.sync_key, "error", str(exc))
+                log.exception("failed to transcribe %s", page.sync_key)
+                return used, True
+            self.state.save_transcript(page.sync_key, page.content_hash, t.markdown, t.source)
+            transcripts[page.sync_key] = t.markdown
+
+        produced: set[str] = set()
+        for section, members, markdown in _sections(pages, transcripts):
+            produced.add(section.sync_key)
+            key = section.sync_key
+            prev = self.state.get(key)
+            tag_hash = _tag_hash(section, notebook)
+            try:
+                if prev and prev.content_hash == section.content_hash:
+                    if prev.meta_hash == tag_hash:
+                        summary.skipped += 1
+                    else:
+                        self._retag(run_id, section, prev, summary, notebook, tag_hash)
+                    continue
+                notion_id = prev.notion_page_id if prev else self._retry(
+                    lambda k=key: self.publisher.find(k)
+                )
+                if prev and notion_id:
+                    current = self._retry(lambda n=notion_id: self.publisher.last_edited(n))
+                    if prev.notion_last_edited and current != prev.notion_last_edited:
+                        summary.conflicts += 1
+                        self.state.log(run_id, key, "conflict", f"notion edited at {current}")
+                        continue
+                images = []
+                for m in members:
+                    if m.sync_key not in pngs:
+                        pngs[m.sync_key] = render_page_png(parsed.notebook, m.page_index)
+                    images.append(pngs[m.sync_key])
+                transcript = Transcript(markdown=markdown, source="sections")
+                if notion_id:
+                    edited = self._retry(
+                        lambda n=notion_id, sec=section, t=transcript, im=images: (
+                            self.publisher.update(n, sec, t, im, notebook)
+                        )
+                    )
+                    action = "updated"
+                    summary.updated += 1
+                else:
+                    notion_id, edited, action = self._create(section, transcript, images, notebook)
+                    if action == "created":
+                        summary.created += 1
+                    else:
+                        summary.updated += 1
+                self.state.upsert(section, notion_id, edited, "sections", tag_hash)
+                self.state.log(run_id, key, action, notion_id)
+                summary.details.append(f"{action} {section.notebook_name}: {transcript.title}")
+                self._sync_tasks(section, notion_id, transcript, summary)
+            except Exception as exc:
+                summary.errors += 1
+                file_errors.append(f"{key}: {exc}")
+                self.state.log(run_id, key, "error", str(exc))
+                log.exception("failed to sync section %s", key)
+        stale = set(self.state.keys_for_file(parsed.file_id)) - produced
+        if produced and not file_errors:
+            # Per-page records from before the notebook was split are now duplicates.
+            self._retire(run_id, [k for k in stale if not _is_section(k)])
+        for key in stale:
+            if _is_section(key):
+                # Heading removed or re-marked on the tablet: the old record is left as is.
+                self.state.log(run_id, key, "orphaned", "section no longer on the tablet")
+        return used, False
+
+    def _retire(self, run_id, keys) -> None:
+        """Move records InkBridge replaced to Notion's trash (restorable there for 30 days).
+        A record edited in Notion is kept, since it holds the user's own work."""
+        for key in keys:
+            prev = self.state.get(key)
+            if not prev:
+                continue
+            try:
+                current = self._retry(lambda n=prev.notion_page_id: self.publisher.last_edited(n))
+                if prev.notion_last_edited and current != prev.notion_last_edited:
+                    self.state.log(run_id, key, "kept", "replaced, but edited in Notion")
+                    continue
+                self._retry(lambda n=prev.notion_page_id: self.publisher.trash(n))
+            except Exception as exc:  # noqa: BLE001 - try again next time the file changes
+                self.state.log(run_id, key, "error", f"retire: {exc}")
+                continue
+            self.state.delete_page(key)
+            self.state.log(run_id, key, "trashed", prev.notion_page_id)
 
     def _notebook(self, parsed) -> str | None:
         """Notion row for this notebook in the Notebooks database, kept in step with renames
