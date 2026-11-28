@@ -181,6 +181,22 @@ log's first line repeats the rules it is using.
 
 Taking a notebook out of the selection stops future updates. Its existing Notion pages stay.
 
+## Tags in Notion
+
+Each synced page gets these columns, filled from the tablet:
+
+| Notion column | From the Supernote |
+| --- | --- |
+| Keywords (multi-select) | Every keyword on the page (lasso some handwriting, choose **Keyword**) |
+| Folder (select) | The folder the notebook is in, e.g. `Work/Clients`; empty at the top level |
+| Notebook (select) | The notebook's name |
+| Starred (checkbox) | A five-pointed star drawn on the page |
+| Page title | The first heading you marked (lasso, **Heading**), else the first written heading |
+
+Adding a keyword, drawing a star, or moving a notebook updates these columns on the next poll
+without transcribing the page again. Commas in keywords become spaces (Notion doesn't allow
+them in tags). If you edited a page in Notion, InkBridge leaves it alone and logs a conflict.
+
 ## Before the first full sync
 
 The first sync transcribes every selected page once, and each page is one Claude call. To see

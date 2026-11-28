@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,24 @@ class PageRecord:
     keywords: tuple[str, ...]
     recognized_text: str | None
     content_hash: str
+    starred: bool = False  # the writer drew a five-pointed star on the page
+
+    @property
+    def folder(self) -> str:
+        """Folder the notebook sits in on the tablet ("" at the top level), e.g. "Work/Clients"."""
+        parent = PurePosixPath(self.notebook_rel_path).parent.as_posix()
+        return "" if parent == "." else parent
+
+    @property
+    def meta_hash(self) -> str:
+        """Hash of the tags InkBridge copies to Notion columns. These can change on the tablet
+        (a keyword added, a notebook moved) without the ink changing, so they are tracked apart
+        from `content_hash` and updated without re-transcribing."""
+        h = hashlib.sha256()
+        for part in (self.notebook_name, self.folder, str(self.starred), *sorted(self.keywords)):
+            h.update(part.encode())
+            h.update(b"\x00")
+        return h.hexdigest()
 
     @property
     def sync_key(self) -> str:
@@ -74,6 +93,7 @@ class Transcript:
 class RunSummary:
     created: int = 0
     updated: int = 0
+    retagged: int = 0  # only Notion columns changed (keywords, folder, star); no re-transcription
     skipped: int = 0
     conflicts: int = 0
     errors: int = 0
