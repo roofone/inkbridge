@@ -123,7 +123,7 @@ On the app's **Configuration** tab:
 | `notion_data_source_id` | the database's data source ID |
 | `anthropic_api_key` | Anthropic key |
 | `drive_folder_id` | the Note folder ID from step 1.7 |
-| `include` | Folders or notebooks to sync, one per line (for example `Work`, `Journal`). Empty means everything. |
+| `include` | Folders or notebooks to sync, one per line. Default `Notion`: notebooks you move into the Notion folder on the tablet. Empty means every notebook. |
 | `exclude` | Folders or notebooks to leave out, even inside an included folder. |
 | `keyword` | Only sync pages tagged with this Supernote keyword (for example `notion`). Empty means every page. |
 | `modified_after` | today's date, `YYYY-MM-DD`. Only notebooks changed after this sync, which keeps the first run small. Clear it later to backfill older notebooks. |
@@ -157,7 +157,7 @@ Work except the archive. With no `include`, everything syncs except what `exclud
 
 You can make every choice on the Supernote itself and leave the config alone.
 
-**Whole notebooks, by folder.** Set `include: Notion`. On the tablet, open the file list for
+**Whole notebooks, by folder (the default).** `include` is `Notion` out of the box. On the tablet, open the file list for
 your notebooks, create a folder named `Notion`, and move any notebook into it (press and hold
 the notebook, then Move). After the tablet syncs to Drive, the next poll picks it up. To stop
 syncing a notebook, move it out of the folder.
