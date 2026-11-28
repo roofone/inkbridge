@@ -67,7 +67,8 @@ class Notifier:
 
 class Watcher:
     def __init__(
-        self, engine, state, poll_seconds: int, notifier: Notifier, outbox_factory=None
+        self, engine, state, poll_seconds: int, notifier: Notifier, outbox_factory=None,
+        annotations_factory=None,
     ) -> None:
         """`outbox_factory()` builds the Notion → Supernote sender (None: sending is off).
         It is rebuilt after a failure, so connecting Drive later needs no restart."""
@@ -77,12 +78,16 @@ class Watcher:
         self.notifier = notifier
         self.outbox_factory = outbox_factory
         self._outbox = None
+        self.annotations_factory = annotations_factory
+        self._annotations = None
         self.stop = threading.Event()
 
     def poll_once(self) -> None:
         errors = self._poll_notebooks()
         if self.outbox_factory:
             errors += self._poll_send()
+        if self.annotations_factory:
+            errors += self._poll_annotations()
         self.notifier.report(errors)
 
     def _poll_notebooks(self) -> list[str]:
@@ -129,6 +134,25 @@ class Watcher:
                 s.sent, s.updated, s.versioned, s.unchanged, s.removed, s.errors,
             )
         return [f"Send to Supernote: {m}" for m in s.messages]
+
+    def _poll_annotations(self) -> list[str]:
+        try:
+            if self._annotations is None:
+                self._annotations = self.annotations_factory()
+            a = self._annotations.run()
+        except Exception as exc:
+            log.exception("annotation pass failed")
+            self._annotations = None
+            self.state.set_meta(marks_last_errors=str(exc)[:1000], marks_last_at=_now())
+            return [f"Annotations: {exc}"]
+        self.state.set_meta(marks_last_at=_now(), marks_last_errors="\n".join(a.messages[:10]) or None)
+        if a.files or a.applied or a.dismissed or a.conflicts or a.errors:
+            log.info(
+                "annotations: files=%d pages=%d proposed=%d applied=%d dismissed=%d "
+                "conflicts=%d errors=%d",
+                a.files, a.pages, a.proposed, a.applied, a.dismissed, a.conflicts, a.errors,
+            )
+        return [f"Annotations: {m}" for m in a.messages]
 
     def run_forever(self) -> None:
         log.info(

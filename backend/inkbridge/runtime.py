@@ -79,18 +79,41 @@ def build_drive_writer(s: Settings):
     return DriveWriter(user_session(client, token))
 
 
+def _sa_session(s: Settings):
+    from inkbridge.adapters.gdrive.source import DriveSource
+
+    return DriveSource.from_service_account(
+        s.google_credentials, s.drive_folder_id or "", None, s.google_credentials_json
+    ).session
+
+
+def build_annotations(s: Settings, state):
+    """Pen marks on sent PDFs -> the Proposed edits database. Needs the service account
+    (to see the tablet's .mark files) and a Claude key (to read the handwriting)."""
+    from inkbridge.adapters.notion.review import ReviewBoard
+    from inkbridge.ai.annotations import ClaudeAnnotationReader
+    from inkbridge.sync.annotations import Annotations, DriveFolder
+
+    if not s.anthropic_api_key:
+        raise RuntimeError("reading annotations needs anthropic_api_key")
+    return Annotations(
+        folder=DriveFolder(_sa_session(s)),
+        board=ReviewBoard.from_token(s.notion_token),
+        reader=ClaudeAnnotationReader(api_key=s.anthropic_api_key, model=s.claude_model),
+        state=state,
+        pages_data_source_id=s.notion_data_source_id,
+    )
+
+
 def build_outbox(s: Settings, state):
     from inkbridge.adapters.notion.reader import NotionReader
     from inkbridge.sync.outbox import Outbox
 
     sa_names = None
     if s.google_credentials_json or (s.google_credentials and Path(s.google_credentials).is_file()):
-        from inkbridge.adapters.gdrive.source import DriveSource
         from inkbridge.adapters.gdrive.writer import annotation_names
 
-        session = DriveSource.from_service_account(
-            s.google_credentials, s.drive_folder_id or "", None, s.google_credentials_json
-        ).session
+        session = _sa_session(s)
 
         def sa_names(folder_id: str):
             return annotation_names(session, folder_id)
