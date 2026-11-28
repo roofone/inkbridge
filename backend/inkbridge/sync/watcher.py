@@ -84,10 +84,13 @@ class Watcher:
             self.notifier.report([f"Could not read the source: {exc}"])
             return
         self.state.set_meta(last_ok_at=_now(), last_poll_error=None)
-        if summary.created or summary.updated or summary.errors or summary.conflicts:
+        if (
+            summary.created or summary.updated or summary.retagged
+            or summary.errors or summary.conflicts
+        ):
             log.info(
-                "poll: created=%d updated=%d skipped=%d conflicts=%d errors=%d",
-                summary.created, summary.updated, summary.skipped,
+                "poll: created=%d updated=%d retagged=%d skipped=%d conflicts=%d errors=%d",
+                summary.created, summary.updated, summary.retagged, summary.skipped,
                 summary.conflicts, summary.errors,
             )
         failing = [

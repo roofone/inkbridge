@@ -18,6 +18,28 @@ Rules:
 Return only the Markdown."""
 
 
+def build_prompt(page: PageRecord) -> str:
+    """The base prompt, plus where the writer marked headings on the tablet (if anywhere).
+
+    Supernote stores marked headings as boxes only (no text), in the same pixel space as the
+    rendered page image, so the model is told where to look and which level to use.
+    """
+    if not page.headings:
+        return PROMPT
+    lines = [
+        f"- level {h.level}: box left={h.rect[0]}, top={h.rect[1]},"
+        f" right={h.rect[2]}, bottom={h.rect[3]}"
+        for h in sorted(page.headings, key=lambda h: (h.rect[1], h.rect[0]))
+    ]
+    return (
+        PROMPT
+        + "\n\nThe writer marked these areas as headings on the tablet (pixel boxes on this"
+        " image, top to bottom). Make the text inside each one a Markdown heading of that level"
+        " (level 1 = #, level 2 = ##), and use the first one as the page's first line:\n"
+        + "\n".join(lines)
+    )
+
+
 class Transcriber(Protocol):
     def transcribe(self, page: PageRecord, png: bytes) -> Transcript | None: ...
 
@@ -65,7 +87,7 @@ class ClaudeTranscriber:
                                 "data": base64.standard_b64encode(png).decode(),
                             },
                         },
-                        {"type": "text", "text": PROMPT},
+                        {"type": "text", "text": build_prompt(page)},
                     ],
                 }
             ],

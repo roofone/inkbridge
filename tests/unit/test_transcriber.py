@@ -58,3 +58,17 @@ def test_chain_prefers_native_text():
 def test_auto_without_key_never_calls_claude():
     out = build_transcriber("auto", None, "m").transcribe(PAGE, b"x")
     assert out.source == "none"
+
+
+def test_prompt_points_at_marked_headings():
+    from inkbridge.ai.transcriber import PROMPT, build_prompt
+    from inkbridge.models import Heading, PageRecord
+
+    plain = PageRecord("F", "n", "n.note", "P", 0, (), (), None, "h")
+    assert build_prompt(plain) == PROMPT
+    marked = PageRecord(
+        "F", "n", "n.note", "P", 0,
+        (Heading(2, (10, 500, 300, 560)), Heading(1, (10, 100, 300, 160))), (), None, "h",
+    )
+    prompt = build_prompt(marked)
+    assert prompt.index("level 1: box left=10, top=100") < prompt.index("level 2: box left=10, top=500")
