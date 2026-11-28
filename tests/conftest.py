@@ -74,6 +74,14 @@ class FakePublisher:
         )
         return self.pages[pid]["last_edited"]
 
+    def update_tags(self, pid, page):
+        self.calls.append("update_tags")
+        self.pages[pid].update(
+            keywords=page.keywords, folder=page.folder, starred=page.starred,
+            last_edited=self._tick(),
+        )
+        return self.pages[pid]["last_edited"]
+
     def user_edits(self, pid):
         self.pages[pid]["last_edited"] = self._tick()
 

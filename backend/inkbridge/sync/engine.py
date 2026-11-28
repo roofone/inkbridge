@@ -11,7 +11,7 @@ from inkbridge.adapters.supernote.parser import parse_notebook
 from inkbridge.ai.transcriber import Transcriber
 from inkbridge.models import NotebookFile, RunSummary
 from inkbridge.rendering.png import render_page_png
-from inkbridge.storage.state import StateStore
+from inkbridge.storage.state import META_VERSION, StateStore
 from inkbridge.sync.retry import retry
 from inkbridge.sync.selection import Selection
 
@@ -55,7 +55,8 @@ class SyncEngine:
         if not prev or prev.fingerprint != nb.fingerprint:
             return False
         if prev.complete:
-            return True
+            # Synced before a tag column existed: re-read once to backfill it.
+            return prev.meta_version >= META_VERSION
         return bool(prev.retry_at) and datetime.fromisoformat(prev.retry_at) > now
 
     def run(self) -> RunSummary:
@@ -103,7 +104,18 @@ class SyncEngine:
                 prev = self.state.get(key)
 
                 if prev and prev.content_hash == page.content_hash:
-                    summary.skipped += 1
+                    if prev.meta_hash == page.meta_hash:
+                        summary.skipped += 1
+                        continue
+                    # Ink unchanged, tags changed (or never written): update columns only.
+                    # Cheap (no render or transcription), so it doesn't count toward page_limit.
+                    try:
+                        self._retag(run_id, page, prev, summary)
+                    except Exception as exc:
+                        summary.errors += 1
+                        file_errors.append(f"p{page.page_index + 1}: {exc}")
+                        self.state.log(run_id, key, "error", str(exc))
+                        log.exception("failed to retag %s", key)
                     continue
                 if self.page_limit and worked >= self.page_limit:
                     truncated = True
@@ -156,6 +168,21 @@ class SyncEngine:
         self.state.upsert(page, notion_id, edited, transcript.source)
         self.state.log(run_id, key, action, notion_id)
         return action
+
+    def _retag(self, run_id, page, prev, summary: RunSummary) -> None:
+        key = page.sync_key
+        notion_id = prev.notion_page_id
+        current = self._retry(lambda: self.publisher.last_edited(notion_id))
+        if prev.notion_last_edited and current != prev.notion_last_edited:
+            # Same rule as content: a page edited in Notion is left alone.
+            summary.conflicts += 1
+            self.state.log(run_id, key, "conflict", f"notion edited at {current}")
+            return
+        edited = self._retry(lambda: self.publisher.update_tags(notion_id, page))
+        self.state.tags_updated(page, edited)
+        self.state.log(run_id, key, "retagged", notion_id)
+        summary.retagged += 1
+        summary.details.append(f"retagged {page.notebook_name} p{page.page_index + 1}")
 
     def _create(self, page, transcript, png):
         """Create, without duplicating if a timed-out create actually landed in Notion."""

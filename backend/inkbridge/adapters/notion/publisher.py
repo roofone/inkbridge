@@ -15,6 +15,8 @@ SCHEMA = {
     "Notebook": {"select": {}},
     "Page": {"number": {}},
     "Keywords": {"multi_select": {}},
+    "Folder": {"select": {}},
+    "Starred": {"checkbox": {}},
     "Content hash": {"rich_text": {}},
     "Transcription": {"select": {}},
     "Synced at": {"date": {}},
@@ -28,11 +30,17 @@ class Publisher(Protocol):
     def update(
         self, notion_page_id: str, page: PageRecord, transcript: Transcript, png: bytes
     ) -> str: ...
+    def update_tags(self, notion_page_id: str, page: PageRecord) -> str: ...
 
 
 def _title(page: PageRecord, transcript: Transcript) -> str:
     base = transcript.title or f"{page.notebook_name} p{page.page_index + 1}"
     return base[:200]
+
+
+def _option(name: str) -> str:
+    """Notion select/multi-select option names can't contain commas and max out at 100 chars."""
+    return name.replace(",", " ").strip()[:100]
 
 
 def _text(value: str) -> dict:
@@ -89,15 +97,26 @@ class NotionPublisher:
         self.client.file_uploads.send(file_upload_id=up["id"], file=(filename, png, "image/png"))
         return up["id"]
 
+    @staticmethod
+    def _tag_properties(page: PageRecord) -> dict:
+        """Columns that come from tablet metadata, not from the ink. Safe to rewrite alone."""
+        keywords = list(dict.fromkeys(o for o in map(_option, page.keywords) if o))
+        folder = _option(page.folder)
+        return {
+            "Notebook": {"select": {"name": _option(page.notebook_name) or "Untitled"}},
+            "Keywords": {"multi_select": [{"name": k} for k in keywords]},
+            "Folder": {"select": {"name": folder} if folder else None},
+            "Starred": {"checkbox": page.starred},
+        }
+
     def _properties(self, page: PageRecord, transcript: Transcript) -> dict:
         return {
             self.title_prop: {
                 "title": [{"type": "text", "text": {"content": _title(page, transcript)}}]
             },
             "Sync key": _text(page.sync_key),
-            "Notebook": {"select": {"name": page.notebook_name[:100]}},
+            **self._tag_properties(page),
             "Page": {"number": page.page_index + 1},
-            "Keywords": {"multi_select": [{"name": k[:100]} for k in page.keywords]},
             "Content hash": _text(page.content_hash),
             "Transcription": {"select": {"name": transcript.source}},
             "Synced at": {"date": {"start": datetime.now(UTC).isoformat()}},
@@ -142,6 +161,11 @@ class NotionPublisher:
         if len(children) > 100:
             self._append(created["id"], children[100:])
         return created["id"], self.last_edited(created["id"])
+
+    def update_tags(self, notion_page_id: str, page: PageRecord) -> str:
+        """Rewrite only the tag columns; title, body and transcript stay as they are."""
+        self.client.pages.update(page_id=notion_page_id, properties=self._tag_properties(page))
+        return self.last_edited(notion_page_id)
 
     def update(
         self, notion_page_id: str, page: PageRecord, transcript: Transcript, png: bytes

@@ -54,6 +54,16 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 """
 
+# Columns added after the first release, applied to existing state DBs on open.
+MIGRATIONS = {
+    "pages": {"meta_hash": "TEXT"},
+    "files": {"meta_version": "INTEGER NOT NULL DEFAULT 0"},
+}
+
+# Bump when PageRecord gains a tag column. Files synced under an older version are re-read once
+# (a download and parse, no transcription) so their Notion tag columns get backfilled.
+META_VERSION = 1
+
 # Failed files are retried after BASE * 2**(attempts-1) seconds, capped.
 RETRY_BASE_SECONDS = 300
 RETRY_MAX_SECONDS = 6 * 3600
@@ -69,6 +79,7 @@ class PageState:
     content_hash: str
     notion_page_id: str
     notion_last_edited: str | None
+    meta_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +89,7 @@ class FileState:
     complete: bool
     attempts: int
     retry_at: str | None
+    meta_version: int = 0
 
 
 class StateStore:
@@ -88,10 +100,19 @@ class StateStore:
         self.db = sqlite3.connect(str(path), timeout=30, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        for table, columns in MIGRATIONS.items():
+            have = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            for name, decl in columns.items():
+                if name not in have:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+        self.db.commit()
 
     def get(self, sync_key: str) -> PageState | None:
         row = self.db.execute(
-            "SELECT sync_key, content_hash, notion_page_id, notion_last_edited"
+            "SELECT sync_key, content_hash, notion_page_id, notion_last_edited, meta_hash"
             " FROM pages WHERE sync_key = ?",
             (sync_key,),
         ).fetchone()
@@ -99,8 +120,12 @@ class StateStore:
 
     def upsert(self, page, notion_page_id: str, notion_last_edited: str | None, source: str):
         self.db.execute(
-            """INSERT INTO pages VALUES (?,?,?,?,?,?,?,?,?,?)
+            """INSERT INTO pages (sync_key, notebook_file_id, page_id, notebook_rel_path,
+                 page_index, content_hash, notion_page_id, notion_last_edited,
+                 transcript_source, synced_at, meta_hash)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(sync_key) DO UPDATE SET
+                 meta_hash=excluded.meta_hash,
                  notebook_rel_path=excluded.notebook_rel_path,
                  page_index=excluded.page_index,
                  content_hash=excluded.content_hash,
@@ -119,7 +144,17 @@ class StateStore:
                 notion_last_edited,
                 source,
                 _now(),
+                page.meta_hash,
             ),
+        )
+        self.db.commit()
+
+    def tags_updated(self, page, notion_last_edited: str | None) -> None:
+        """Record a tag-only Notion write (content and transcript unchanged)."""
+        self.db.execute(
+            "UPDATE pages SET meta_hash=?, notion_last_edited=?, notebook_rel_path=?, synced_at=?"
+            " WHERE sync_key=?",
+            (page.meta_hash, notion_last_edited, page.notebook_rel_path, _now(), page.sync_key),
         )
         self.db.commit()
 
@@ -161,7 +196,7 @@ class StateStore:
     # --- per-file progress (skip unchanged files without downloading them) ------
     def get_file(self, source_id: str) -> FileState | None:
         row = self.db.execute(
-            "SELECT source_id, fingerprint, complete, attempts, retry_at FROM files"
+            "SELECT source_id, fingerprint, complete, attempts, retry_at, meta_version FROM files"
             " WHERE source_id = ?",
             (source_id,),
         ).fetchone()
@@ -173,12 +208,14 @@ class StateStore:
 
     def file_done(self, nb) -> None:
         self.db.execute(
-            """INSERT INTO files (source_id, rel_path, fingerprint, complete, attempts, updated_at)
-               VALUES (?,?,?,1,0,?)
+            """INSERT INTO files (source_id, rel_path, fingerprint, complete, attempts, updated_at,
+                 meta_version)
+               VALUES (?,?,?,1,0,?,?)
                ON CONFLICT(source_id) DO UPDATE SET rel_path=excluded.rel_path,
                  fingerprint=excluded.fingerprint, complete=1, attempts=0, retry_at=NULL,
-                 last_error=NULL, updated_at=excluded.updated_at""",
-            (nb.key, nb.rel_path, nb.fingerprint, _now()),
+                 last_error=NULL, updated_at=excluded.updated_at,
+                 meta_version=excluded.meta_version""",
+            (nb.key, nb.rel_path, nb.fingerprint, _now(), META_VERSION),
         )
         self.db.commit()
 
@@ -188,7 +225,9 @@ class StateStore:
         delay = min(RETRY_BASE_SECONDS * 2 ** (attempts - 1), RETRY_MAX_SECONDS)
         retry_at = ((now or datetime.now(UTC)) + timedelta(seconds=delay)).isoformat()
         self.db.execute(
-            """INSERT INTO files VALUES (?,?,?,0,?,?,?,?)
+            """INSERT INTO files (source_id, rel_path, fingerprint, complete, attempts, retry_at,
+                 last_error, updated_at)
+               VALUES (?,?,?,0,?,?,?,?)
                ON CONFLICT(source_id) DO UPDATE SET rel_path=excluded.rel_path,
                  fingerprint=excluded.fingerprint, complete=0, attempts=excluded.attempts,
                  retry_at=excluded.retry_at, last_error=excluded.last_error,

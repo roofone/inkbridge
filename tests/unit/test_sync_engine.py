@@ -140,3 +140,75 @@ def test_permanent_error_backs_off_then_retries(source_dir, publisher, transcrib
     third = engine.run()
     assert (third.created, third.skipped, third.errors) == (1, 1, 0)
     assert state.failing_files() == []
+
+
+# --- tags: keywords, folder, star -------------------------------------------------------
+
+
+def test_moving_a_notebook_retags_without_retranscribing(source_dir, publisher, transcriber):
+    engine = _engine(source_dir, publisher, transcriber)
+    engine.run()
+    (source_dir / "Projects").mkdir()
+    (source_dir / "Work" / "Meetings.note").rename(source_dir / "Projects" / "Meetings.note")
+
+    summary = engine.run()
+    assert (summary.created, summary.updated, summary.retagged) == (0, 0, 2)
+    assert transcriber.calls == 2  # only the first run transcribed
+    assert {p["folder"] for p in publisher.pages.values()} == {"Projects"}
+    assert len(publisher.pages) == 2
+
+    # Nothing changed since: the next run leaves Notion alone.
+    again = engine.run()
+    assert (again.retagged, again.files_skipped) == (0, 1)
+
+
+def test_pages_synced_before_tags_are_backfilled_once(source_dir, publisher, transcriber):
+    engine = _engine(source_dir, publisher, transcriber)
+    engine.run()
+    # Simulate a state DB from the previous release: no tag hash, file at meta_version 0.
+    engine.state.db.execute("UPDATE pages SET meta_hash = NULL")
+    engine.state.db.execute("UPDATE files SET meta_version = 0")
+
+    summary = engine.run()
+    assert (summary.retagged, summary.updated, summary.created) == (2, 0, 0)
+    assert transcriber.calls == 2
+    assert publisher.calls.count("update") == 0
+    assert engine.run().files_skipped == 1
+
+
+def test_retag_respects_notion_edits(source_dir, publisher, transcriber):
+    engine = _engine(source_dir, publisher, transcriber)
+    engine.run()
+    for pid in publisher.pages:
+        publisher.user_edits(pid)
+    engine.state.db.execute("UPDATE pages SET meta_hash = NULL")
+    engine.state.db.execute("UPDATE files SET meta_version = 0")
+
+    summary = engine.run()
+    assert (summary.retagged, summary.conflicts) == (0, 2)
+    assert "update_tags" not in publisher.calls
+
+
+def test_old_state_db_is_migrated(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE pages (sync_key TEXT PRIMARY KEY, notebook_file_id TEXT NOT NULL,"
+        " page_id TEXT NOT NULL, notebook_rel_path TEXT NOT NULL, page_index INTEGER NOT NULL,"
+        " content_hash TEXT NOT NULL, notion_page_id TEXT NOT NULL, notion_last_edited TEXT,"
+        " transcript_source TEXT, synced_at TEXT NOT NULL);"
+        "INSERT INTO pages VALUES ('F:P','F','P','a.note',0,'h','n1','T1','claude','now');"
+        "CREATE TABLE files (source_id TEXT PRIMARY KEY, rel_path TEXT NOT NULL,"
+        " fingerprint TEXT NOT NULL, complete INTEGER NOT NULL DEFAULT 0,"
+        " attempts INTEGER NOT NULL DEFAULT 0, retry_at TEXT, last_error TEXT,"
+        " updated_at TEXT NOT NULL);"
+        "INSERT INTO files VALUES ('s','a.note','fp',1,0,NULL,NULL,'now');"
+    )
+    old.commit()
+    old.close()
+
+    state = StateStore(path)
+    assert state.get("F:P").meta_hash is None
+    assert state.get_file("s").meta_version == 0
