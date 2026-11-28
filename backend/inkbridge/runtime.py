@@ -39,4 +39,5 @@ def build_engine(s: Settings, *, source_dir=None, page_limit: int | None = None,
         state=state or StateStore(s.db_path),
         page_limit=s.page_limit if page_limit is None else page_limit,
         selection=build_selection(s),
+        split=Selection.from_strings(s.split) if s.split else None,
     )

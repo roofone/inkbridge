@@ -69,6 +69,8 @@ class Settings:
     include: str | None = None
     exclude: str | None = None
     keyword: str | None = None
+    # Notebooks published as one record per marked heading (same patterns as include).
+    split: str | None = None
     modified_after: float | None = None
     poll_seconds: int = 1800
     notify_url: str | None = None
@@ -102,6 +104,7 @@ class Settings:
             include=os.getenv("INKBRIDGE_INCLUDE") or None,
             exclude=os.getenv("INKBRIDGE_EXCLUDE") or None,
             keyword=os.getenv("INKBRIDGE_KEYWORD") or None,
+            split=os.getenv("INKBRIDGE_SPLIT") or None,
             modified_after=_date(os.getenv("INKBRIDGE_MODIFIED_AFTER")),
             poll_seconds=int(os.getenv("INKBRIDGE_POLL_SECONDS", "1800")),
             notify_url=os.getenv("INKBRIDGE_NOTIFY_URL") or None,
