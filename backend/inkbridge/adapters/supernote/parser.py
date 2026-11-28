@@ -41,6 +41,24 @@ def _has_star(page) -> bool:
         return False
 
 
+def _star_boxes(page) -> tuple[tuple[int, int, int, int], ...]:
+    """Bounding boxes of the stars. Each FIVESTAR entry is "x1,y1,...,x5,y5,flag"."""
+    boxes = []
+    try:
+        entries = list(page.metadata.five_star)
+    except Exception:  # noqa: BLE001
+        return ()
+    for entry in entries:
+        try:
+            nums = [int(float(v)) for v in str(entry).split(",")[:10]]
+        except ValueError:
+            continue
+        if len(nums) == 10:
+            xs, ys = nums[0::2], nums[1::2]
+            boxes.append((min(xs), min(ys), max(xs), max(ys)))
+    return tuple(boxes)
+
+
 def _recognized_text(conv: TextConverter, index: int) -> str | None:
     try:
         text = conv.convert(index)
@@ -73,6 +91,7 @@ def parse_notebook(data: bytes, rel_path: str) -> ParsedNotebook:
                 recognized_text=recognized,
                 content_hash=_page_hash(page, recognized),
                 starred=_has_star(page),
+                stars=_star_boxes(page),
             )
         )
     return ParsedNotebook(notebook=nb, file_id=file_id, name=name, rel_path=rel_path, pages=pages)

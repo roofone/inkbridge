@@ -1,0 +1,80 @@
+# InkBridge
+
+Private one-person sync from a Ratta Supernote (A5 X2 Manta, files land in Google Drive) to
+Notion. Phase 1 (Drive watcher) runs in production on the owner's Home Assistant Green.
+
+Spec (source of truth for scope and phases): Notion page "InkBridge — Supernote and Notion
+integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase plan:
+`docs/DEVELOPMENT_PLAN.md`. Decisions: `docs/adr/`.
+
+## Rules
+
+- **Never modify a native `.note` notebook** (MVP rule). Sources are read-only: Drive uses the
+  `drive.readonly` scope, local files are opened `rb`, and a test asserts bytes and mtime are
+  unchanged after a sync. Keep it that way. Phase 3 writes to Drive only through OAuth
+  `drive.file` (InkBridge's own folder and PDFs), and never replaces a PDF that has a `.mark`
+  annotation file (ADR 0007).
+- **On conflict, propose, don't overwrite.** If a Notion page was edited after InkBridge wrote
+  it (`last_edited_time` check in the publisher), leave it alone and log a `conflict` event.
+- **No secrets in source.** Config comes from env vars (`.env`, git-ignored) or the HA app's
+  options. `.env.example` lists names only.
+- The owner merges PRs. Ask before merging.
+
+## Layout and flow
+
+```
+Drive watcher → parse .note → hash pages → transcribe → publish to Notion
+                                   └──── SQLite state (pages, runs, events)
+```
+
+- `backend/inkbridge/adapters/gdrive/` Drive source (service account, skips files with unchanged md5)
+- `adapters/supernote/` local-folder source + parser (`supernote` lib)
+- `adapters/notion/` publisher (data sources API, file uploads) and Markdown → blocks
+- `ai/transcriber.py` chain for `auto`: tablet's own recognized text first, then Claude vision, else none
+- `rendering/png.py` page → PNG (uploaded as the original image)
+- `storage/state.py` SQLite state. Bump `META_VERSION` to backfill tag/link columns without re-transcribing
+- `sync/engine.py` change detection and publish; `watcher.py` poll loop + webhook alerts;
+  `retry.py` backoff; `selection.py` include/exclude/keyword rules
+- `api/app.py` FastAPI `/health`, `/status`; `cli.py` entry point (`inkbridge inspect|render|sample|notion-setup|sync|list|watch|pdf|send|drive-connect`)
+- Phase 3 (Notion → Supernote): `adapters/notion/reader.py` (chosen pages, block tree),
+  `rendering/pdf.py` (WeasyPrint e-ink PDF + block page map), `adapters/gdrive/writer.py`
+  (OAuth drive.file uploads, `/drive` sign-in), `sync/outbox.py` (change detection, versions)
+- `config.py` settings from env, overridden by HA options in `/data/options.json`
+
+Page identity is the tablet's `FILE_ID` + `PAGEID`. A page is re-transcribed only when its
+content hash (layer bitmaps + template + recognized text) changes; tag-only changes (keywords,
+folder, star, notebook) update columns only (ADR 0002).
+
+## Develop and test
+
+```sh
+pip install -e ".[dev,server]"
+ruff check .
+pytest -q          # unit tests, no network; CI runs these two on Python 3.13
+pytest -m live     # end-to-end against the real Notion DB; needs credentials
+```
+
+Use `inkbridge sample` for a synthetic notebook. Don't commit real `.note` files (git-ignored).
+
+### Cloud sessions
+
+- Claude Code strips `ANTHROPIC_API_KEY`. Use `INKBRIDGE_ANTHROPIC_API_KEY` (it wins; the
+  other is a fallback).
+- The Notion token is injected by the network proxy. Set `INKBRIDGE_NOTION_AUTH_INJECTED=1`
+  and leave `NOTION_TOKEN` unset.
+- Docker builds need the proxy CA copied into a scratch build context plus `--network host`.
+  Keep the repo `Dockerfile` clean.
+
+## Deploy (Home Assistant Green, local app)
+
+Full steps: `docs/DEPLOYMENT.md`. Manifest: `config.yaml`; image: `Dockerfile`.
+
+- Repo is cloned to `/local_apps/inkbridge` (older HA: `/addons`), pulled with a read-only
+  deploy key at `/local_apps/.inkbridge_deploy_key`, set via `git config core.sshCommand`.
+- Google service-account key: `/app_configs/local_inkbridge/google-service-account.json`
+  (mounted as `/config` in the app). Other settings are the app's Configuration options.
+- Update: `git -C /local_apps/inkbridge pull`, then Settings → Apps → InkBridge → **Rebuild**.
+  Sync state lives in the app's `/data` and survives rebuilds.
+- Status: `http://homeassistant.local:8765/status`. Defaults: poll every 1800 s, 25 pages per poll.
+- App options map to env vars (`x` → `INKBRIDGE_X`, `notion_*` → `NOTION_*`). A new option
+  needs `config.yaml` (options + schema) and a matching `Settings` field in `config.py`.

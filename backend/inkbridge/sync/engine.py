@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -17,6 +18,10 @@ from inkbridge.sync.retry import retry
 from inkbridge.sync.selection import Selection
 
 log = logging.getLogger(__name__)
+
+
+# Bump to rewrite already-published page bodies once (see _reformat_once).
+FORMAT_VERSION = "1"
 
 
 def _tag_hash(page, notebook: str | None) -> str:
@@ -53,6 +58,31 @@ class SyncEngine:
     def _retry(self, fn, on_retry=None):
         return retry(fn, self.retry_attempts, self.retry_delay, on_retry=on_retry)
 
+    def _reformat_once(self, run_id: int) -> None:
+        """Pages published before inline formatting showed "**" and "<u>" as literal text.
+        Rewrite those blocks once, in place (no transcription), skipping pages edited in
+        Notion since our last write."""
+        if self.state.get_meta().get("format_version") == FORMAT_VERSION:
+            return
+        reformat = getattr(self.publisher, "reformat_blocks", None)
+        if reformat is None:
+            return
+        failed = False
+        for key, notion_id, last in self.state.synced_pages():
+            try:
+                if last and self._retry(lambda n=notion_id: self.publisher.last_edited(n)) != last:
+                    continue  # edited in Notion: leave it
+                if self._retry(lambda n=notion_id: reformat(n)):
+                    edited = self._retry(lambda n=notion_id: self.publisher.last_edited(n))
+                    self.state.set_last_edited(key, edited)
+                    self.state.log(run_id, key, "reformatted", notion_id)
+            except Exception as exc:  # noqa: BLE001 - try again next run
+                failed = True
+                self.state.log(run_id, key, "error", f"reformat: {exc}")
+                log.warning("reformat failed for %s: %s", key, exc)
+        if not failed:
+            self.state.set_meta(format_version=FORMAT_VERSION)
+
     def _file_is_current(self, nb: NotebookFile, now: datetime) -> bool:
         """True when this exact file version was fully synced, or failed and isn't due yet."""
         if not nb.fingerprint:
@@ -71,6 +101,7 @@ class SyncEngine:
         summary = RunSummary()
         run_id = self.state.start_run()
         try:
+            self._reformat_once(run_id)
             self._run(run_id, summary)
         except Exception as exc:  # source unreachable (e.g. Drive auth): record, then surface
             summary.errors += 1
@@ -208,7 +239,40 @@ class SyncEngine:
             summary.updated += 1
         self.state.upsert(page, notion_id, edited, transcript.source, tag_hash)
         self.state.log(run_id, key, action, notion_id)
+        try:
+            self._sync_tasks(page, notion_id, transcript, summary)
+        except Exception as exc:  # the page itself is saved; don't fail or redo it for this
+            summary.errors += 1
+            self.state.log(run_id, key, "error", f"tasks: {exc}")
+            log.exception("failed to sync tasks for %s", key)
         return action
+
+    def _sync_tasks(self, page, notion_id: str, transcript, summary: RunSummary) -> None:
+        """One Tasks row per checkbox. New checkboxes get a row; a box ticked or unticked on the
+        tablet updates Done. Ticking it in Notion is never undone, and rows for checkboxes
+        removed from the page are left alone."""
+        known = self.state.get_tasks(page.sync_key)
+        seen: dict[str, int] = {}
+        for text, done in transcript.tasks:
+            norm = " ".join(re.sub(r"[^\w\s]", "", text.lower()).split())
+            base = hashlib.sha256(norm.encode()).hexdigest()[:16]
+            seen[base] = seen.get(base, 0) + 1
+            task_id = f"{page.sync_key}#{base}" + (f"-{seen[base]}" if seen[base] > 1 else "")
+            if task_id in known:
+                task_page, last_done = known[task_id]
+                if last_done != done:
+                    self._retry(lambda t=task_page, d=done: self.publisher.set_task_done(t, d))
+                    self.state.save_task(task_id, page.sync_key, task_page, done)
+                continue
+            task_page = self._retry(
+                lambda tid=task_id, t=text, d=done: self.publisher.create_task(
+                    tid, t, d, notion_id, page.notebook_name
+                )
+            )
+            if not task_page:
+                return  # no Tasks database: checkboxes stay as to-dos on the page only
+            self.state.save_task(task_id, page.sync_key, task_page, done)
+            summary.tasks += 1
 
     def _retag(self, run_id, page, prev, summary: RunSummary, notebook=None, tag_hash=None):
         key = page.sync_key
