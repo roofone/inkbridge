@@ -87,3 +87,17 @@ def test_keyword_selects_tagged_pages_only(source_dir, publisher, transcriber):
 def test_no_keyword_means_all_pages():
     assert Selection().wants_page(())
     assert not Selection.from_strings(keyword="notion").wants_page(("ideas",))
+
+
+def test_list_pages_counts_backlog(source_dir, monkeypatch, capsys, tmp_path):
+    from inkbridge.cli import main
+
+    monkeypatch.setenv("INKBRIDGE_SOURCE", "local")
+    monkeypatch.delenv("INKBRIDGE_INCLUDE", raising=False)
+    monkeypatch.delenv("INKBRIDGE_KEYWORD", raising=False)
+    monkeypatch.setenv("INKBRIDGE_DB_PATH", str(tmp_path / "s.db"))
+    monkeypatch.setenv("INKBRIDGE_OPTIONS_FILE", "/nonexistent")
+    assert main(["list", "--pages", "--source", str(source_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "2/2 pages to transcribe" in out
+    assert "2 of 2 selected pages are new or changed" in out
