@@ -25,7 +25,8 @@ options:
   drive_folder_id: ""
   modified_after: ""
   keyword: ""
-  include: []
+  include:
+    - Notion
   exclude: []
   notify_url: ""
   poll_seconds: 1800
