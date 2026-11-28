@@ -23,23 +23,22 @@ def _injected_placeholder() -> str | None:
 
 
 def load_options_file(path: str | None = None) -> None:
-    """Copy Home Assistant app options into env vars that aren't already set.
+    """Copy Home Assistant app options into env vars.
 
     `notion_token` -> NOTION_TOKEN, `notion_data_source_id` -> NOTION_DATA_SOURCE_ID,
-    anything else `x` -> INKBRIDGE_X. Empty values are ignored.
+    anything else `x` -> INKBRIDGE_X. Options win over the image's ENV defaults, and an
+    empty option clears the default (so `include: []` means "every notebook").
     """
     p = Path(path or os.getenv("INKBRIDGE_OPTIONS_FILE", HA_OPTIONS_FILE))
     if not p.is_file():
         return
     for key, value in json.loads(p.read_text()).items():
-        if value in (None, ""):
-            continue
         name = key.upper()
         if not name.startswith("NOTION_"):
             name = f"INKBRIDGE_{name}"
         if isinstance(value, list):  # HA list options, e.g. include: [Work, Journal]
             value = "\n".join(str(v) for v in value)
-        os.environ.setdefault(name, str(value))
+        os.environ[name] = "" if value is None else str(value)
 
 
 def _date(value: str | None) -> float | None:

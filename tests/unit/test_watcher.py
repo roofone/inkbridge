@@ -90,4 +90,10 @@ def test_home_assistant_options_become_env(tmp_path, monkeypatch):
     assert (s.notion_token, s.source, s.drive_folder_id, s.poll_seconds) == (
         "secret_x", "gdrive", "fold", 90)
     assert s.notify_url is None
+    # Options override image ENV defaults; an empty list clears them.
+    monkeypatch.setenv("INKBRIDGE_INCLUDE", "Notion")
+    monkeypatch.setenv("INKBRIDGE_POLL_SECONDS", "1800")
+    opts.write_text(json.dumps({"include": [], "poll_seconds": 300}))
+    s = Settings.from_env()
+    assert (s.include, s.poll_seconds) == (None, 300)
     assert any("GOOGLE_CREDENTIALS" in p for p in s.problems())
