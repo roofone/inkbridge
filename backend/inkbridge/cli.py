@@ -1,4 +1,4 @@
-"""Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync|watch`."""
+"""Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync|list|watch`."""
 
 from __future__ import annotations
 
@@ -86,6 +86,33 @@ def _sync(args) -> int:
     return 1 if summary.errors else 0
 
 
+def _list(args) -> int:
+    """Show which notebooks the source has and which the include/exclude rules select.
+
+    Needs only the source settings (no Notion or Anthropic key), so it is the first check
+    after setting up Drive access.
+    """
+    from datetime import UTC, datetime
+
+    from inkbridge.runtime import build_selection, build_source
+
+    s = Settings.from_env()
+    problems = [p for p in s.problems() if not p.startswith("NOTION")]
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        return 2
+    sel = build_selection(s)
+    files = list(build_source(s, args.source).list_notebooks())
+    chosen = 0
+    for nb in files:
+        ok = sel.wants(nb.rel_path)
+        chosen += ok
+        when = datetime.fromtimestamp(nb.mtime, UTC).strftime("%Y-%m-%d")
+        print(f"{'sync' if ok else 'skip'}  {when}  {nb.size / 1e6:6.1f} MB  {nb.rel_path}")
+    print(f"\n{chosen} of {len(files)} notebooks selected ({sel.describe()})")
+    return 0
+
+
 def _watch(args) -> int:
     """Run forever: poll, sync changes, serve /health and /status."""
     from inkbridge.runtime import build_engine
@@ -142,6 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--source", help="override INKBRIDGE_SOURCE_DIR")
     p.add_argument("--limit", type=int, help="max pages this run (0 = all)")
     p.set_defaults(fn=_sync)
+
+    p = sub.add_parser("list", help="list notebooks in the source and which ones would sync")
+    p.add_argument("--source", help="override INKBRIDGE_SOURCE_DIR (local source)")
+    p.set_defaults(fn=_list)
 
     p = sub.add_parser("watch", help="run forever: poll the source and sync changes")
     p.add_argument("--port", type=int, help="serve /health and /status (0 = off)")
