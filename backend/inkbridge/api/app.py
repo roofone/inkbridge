@@ -34,7 +34,7 @@ def health():
     meta = _state().get_meta()
     if "last_poll_at" not in meta:
         return {"ok": True}  # not running as a watcher
-    limit = max(600, 3 * int(meta.get("poll_seconds") or 120))
+    limit = max(600, 3 * int(meta.get("poll_seconds") or 1800))
     age = _age(meta.get("last_ok_at"))
     if age is None or age > limit:
         return JSONResponse(

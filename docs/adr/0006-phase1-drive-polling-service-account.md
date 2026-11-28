@@ -3,7 +3,8 @@
 Status: accepted · 2026-11-28
 
 ## Context
-Phase 1 must sync new and changed pages to Notion within about 5 minutes, hands-off. The tablet
+Phase 1 must sync new and changed pages to Notion hands-off. Chief chose a 30-minute default
+latency (2026-11-28); minutes-level latency remains a config change. The tablet
 (A5 X2 Manta) uploads notebooks to Google Drive.
 
 ## Decision
@@ -11,7 +12,7 @@ Phase 1 must sync new and changed pages to Notion within about 5 minutes, hands-
   folder with it. OAuth refresh tokens for an unverified "Testing" app expire after 7 days, which
   breaks an unattended service; publishing the app for longer-lived tokens needs Google
   verification for a restricted scope.
-- **Change detection: poll `files.list`** every 120 s and compare `md5Checksum` per file with the
+- **Change detection: poll `files.list`** every 30 min by default (`INKBRIDGE_POLL_SECONDS`, 60 s to 24 h) and compare `md5Checksum` per file with the
   last fully synced value (`files` table). Unchanged files are not downloaded; changed files go
   through the existing per-page content hash, so only changed pages are rendered and transcribed.
   The Drive Changes API or push notifications would save a few listings but need a public HTTPS
@@ -24,5 +25,7 @@ Phase 1 must sync new and changed pages to Notion within about 5 minutes, hands-
   docker compose service and a Home Assistant local app.
 
 ## Consequences
+A longer interval batches repeated edits: a page edited several times between polls is
+transcribed once, which saves Claude calls. Drive listings are free at any of these rates.
 Latency is the poll interval plus tablet upload time. Moving to the Changes API later is a source
 adapter change only.

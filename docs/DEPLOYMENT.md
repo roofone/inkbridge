@@ -1,9 +1,13 @@
 # Deploying InkBridge (Phase 1: automatic Drive → Notion sync)
 
-InkBridge runs as one long-lived container. Every 2 minutes it lists your Supernote folder in
-Google Drive, downloads only notebooks whose checksum changed, transcribes only pages whose
-content changed, and updates Notion. A page you write lands in Notion a few minutes after the
-tablet uploads it to Drive.
+InkBridge runs as one long-lived container. Every 30 minutes (configurable) it lists your Supernote
+folder in Google Drive, downloads only notebooks whose checksum changed, transcribes only pages whose
+content changed, and updates Notion. A page you write lands in Notion within about 30 minutes of
+the tablet uploading it to Drive. Restart the app to sync right away (it polls on start).
+
+Why 30 minutes: polling more often costs almost nothing, but a page you keep editing would be
+re-transcribed on each poll. A longer interval transcribes it once. Set `poll_seconds` lower
+(down to 60) if you want pages faster.
 
 ## Where to run it
 
@@ -13,7 +17,7 @@ tablet uploads it to Drive.
 - Your Notion, Google and Anthropic keys stay on a box in your house.
 - Errors reach your phone through a Home Assistant automation (step 6).
 - HA backups include the app and its sync state.
-- The load is small: one Drive listing every 2 minutes, plus a render and one Claude call
+- The load is small: one Drive listing every 30 minutes, plus a render and one Claude call
   per changed page.
 
 **Use a VPS instead** (any $4–6/month Ubuntu box with Docker) if you'd rather keep Home Assistant
@@ -100,22 +104,23 @@ On the app's **Configuration** tab:
 | `drive_folder_id` | the Note folder ID from step 1.7 |
 | `modified_after` | today's date, `YYYY-MM-DD`. Only notebooks changed after this sync, which keeps the first run small. Clear it later to backfill older notebooks. |
 | `notify_url` | `http://homeassistant:8123/api/webhook/<your-webhook-id>` (step 6), or blank |
-| `poll_seconds` | `120` |
+| `poll_seconds` | `1800` (30 min); 60 to 86400 |
 | `transcriber` | `auto` |
 
 Save, then on the **Info** tab turn on **Start on boot** and **Watchdog**, and press **Start**.
-The **Log** tab should say `watching every 120s`. If a setting is missing, the log lists exactly
+The **Log** tab should say `watching every 1800s`. If a setting is missing, the log lists exactly
 which one and the app stops.
 
 Status page on your LAN: `http://homeassistant.local:8765/status` (last poll, failing files,
-recent errors). `/health` returns 503 when no poll has succeeded for 10 minutes.
+recent errors). `/health` returns 503 when no poll has succeeded in 3 intervals (90 minutes at the default).
 
 ## 5. Check it end to end
 
 1. Write a line on a page in a notebook under Note, then sync the tablet to Drive.
-2. Within about 2 minutes, the log shows `poll: created=1` (or `updated=1`) and the page is in
+2. Restart the app so it polls now. Within a minute, the log shows `poll: created=1` (or `updated=1`) and the page is in
    Notion.
-3. Edit the same page again. It updates in place; other pages are not re-transcribed.
+3. Edit the same page again and restart (or wait for the next poll). It updates in place; other
+   pages are not re-transcribed.
 
 ## 6. Phone alerts for errors (optional)
 
