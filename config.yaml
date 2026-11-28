@@ -1,5 +1,5 @@
-# Home Assistant local app (add-on) manifest. Clone this repo into /addons/inkbridge on the
-# HA box and it appears under Local apps. See docs/DEPLOYMENT.md.
+# Home Assistant local app (add-on) manifest. Clone this repo into /local_apps/inkbridge
+# (/addons on older HA) and it appears under Local apps. See docs/DEPLOYMENT.md.
 name: InkBridge
 version: "0.1.0"
 slug: inkbridge
@@ -11,7 +11,8 @@ arch:
 startup: application
 boot: auto
 init: false
-# /config inside the app = /addon_configs/local_inkbridge on the host (holds the Google key).
+# /config inside the app = /app_configs/local_inkbridge on the host (holds the Google key);
+# /addon_configs/local_inkbridge on older HA. The manifest key is still addon_config.
 map:
   - addon_config:ro
 ports:
