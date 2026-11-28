@@ -7,6 +7,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# Pango for WeasyPrint (Notion → PDF), plus reading fonts: Charis SIL for body text,
+# DejaVu for headings, code, and symbols like ☐ ☑.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core fonts-sil-charis \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY backend ./backend
@@ -16,6 +23,7 @@ RUN pip install ".[server]"
 ENV INKBRIDGE_SOURCE=gdrive \
     INKBRIDGE_DB_PATH=/data/inkbridge.db \
     INKBRIDGE_GOOGLE_CREDENTIALS=/config/google-service-account.json \
+    INKBRIDGE_GOOGLE_OAUTH_CLIENT=/config/google-oauth-client.json \
     INKBRIDGE_HTTP_PORT=8080 \
     INKBRIDGE_POLL_SECONDS=1800
 
