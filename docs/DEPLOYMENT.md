@@ -123,11 +123,12 @@ On the app's **Configuration** tab:
 | `notion_data_source_id` | the database's data source ID |
 | `anthropic_api_key` | Anthropic key |
 | `drive_folder_id` | the Note folder ID from step 1.7 |
-| `include` | Folders or notebooks to sync, one per line. Default `Notion`: notebooks you move into the Notion folder on the tablet. Empty means every notebook. |
+| `include` | Folders or notebooks to sync, one per line. Empty (the default) means every notebook. |
 | `exclude` | Folders or notebooks to leave out, even inside an included folder. |
 | `keyword` | Only sync pages tagged with this Supernote keyword (for example `notion`). Empty means every page. |
-| `modified_after` | today's date, `YYYY-MM-DD`. Only notebooks changed after this sync, which keeps the first run small. Clear it later to backfill older notebooks. |
+| `modified_after` | Blank syncs every notebook. A date (`YYYY-MM-DD`) skips notebooks last changed before it. |
 | `notify_url` | `http://homeassistant:8123/api/webhook/<your-webhook-id>` (step 6), or blank |
+| `page_limit` | Most pages transcribed per poll (default `25`; `0` = no cap). Spreads a large first sync over several polls. |
 | `poll_seconds` | `1800` (30 min); 60 to 86400 |
 | `transcriber` | `auto` |
 
@@ -157,7 +158,7 @@ Work except the archive. With no `include`, everything syncs except what `exclud
 
 You can make every choice on the Supernote itself and leave the config alone.
 
-**Whole notebooks, by folder (the default).** `include` is `Notion` out of the box. On the tablet, open the file list for
+**Whole notebooks, by folder.** Set `include: Notion`. On the tablet, open the file list for
 your notebooks, create a folder named `Notion`, and move any notebook into it (press and hold
 the notebook, then Move). After the tablet syncs to Drive, the next poll picks it up. To stop
 syncing a notebook, move it out of the folder.
@@ -170,10 +171,26 @@ Only pages tagged that way sync, from any notebook that `include` allows. With `
 You can use both: `include: Notion` plus `keyword: notion` syncs only tagged pages inside the
 Notion folder.
 
-Run `inkbridge list` to see the result before you turn syncing on. In the Home Assistant app, the
+Run `inkbridge list` to see the result before you turn syncing on, and `inkbridge list --pages`
+to see how many pages the first sync will transcribe (see "Before the first full sync"). In the Home Assistant app, the
 log's first line repeats the rules it is using.
 
 Taking a notebook out of the selection stops future updates. Its existing Notion pages stay.
+
+## Before the first full sync
+
+The first sync transcribes every selected page once, and each page is one Claude call. To see
+the size of that backlog without calling Notion or Claude:
+
+```sh
+inkbridge list --pages
+```
+
+It downloads the selected notebooks, counts pages, and prints how many are new or changed
+compared with the sync state. `page_limit` (25 per poll in the Home Assistant app) then spreads
+the backlog out: at 30-minute polls that is up to 1,200 pages a day, so a large archive finishes
+over a day or two and the Anthropic usage page shows the real cost per page early. Set
+`page_limit: 0` to remove the cap.
 
 ## 5. Check it end to end
 
