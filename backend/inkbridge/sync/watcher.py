@@ -1,0 +1,103 @@
+"""Long-running loop: poll the source, sync what changed, report health and errors.
+
+Each poll lists the source (one Drive API listing), downloads only files whose checksum
+changed, and transcribes only pages whose content hash changed. A failed file is retried
+with backoff (see StateStore.file_failed). Errors go to the log, the status endpoint, and
+optionally a webhook (Home Assistant, ntfy, Slack-compatible receivers).
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+log = logging.getLogger(__name__)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+class Notifier:
+    """POSTs JSON {title, message, errors} to a webhook. Quiet when nothing changed."""
+
+    def __init__(self, url: str | None, post: Callable | None = None, repeat_seconds=6 * 3600):
+        self.url = url
+        self._post = post
+        self.repeat_seconds = repeat_seconds
+        self._last_sig: str | None = None
+        self._last_at = 0.0
+        self.failing = False
+
+    def _send(self, title: str, message: str, errors: list[str]) -> None:
+        if not self.url:
+            return
+        try:
+            post = self._post
+            if post is None:
+                import httpx
+
+                post = httpx.post
+            post(self.url, json={"title": title, "message": message, "errors": errors}, timeout=15)
+        except Exception:  # alerting must never break syncing
+            log.exception("notification failed")
+
+    def report(self, errors: list[str], now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        if not errors:
+            if self.failing:
+                self._send("InkBridge recovered", "Sync is working again.", [])
+            self.failing = False
+            self._last_sig = None
+            return
+        sig = "\n".join(sorted(errors))
+        if sig != self._last_sig or now - self._last_at >= self.repeat_seconds:
+            n = len(errors)
+            self._send(
+                "InkBridge sync error",
+                f"{n} problem{'s' if n != 1 else ''}: {errors[0][:300]}",
+                errors[:10],
+            )
+            self._last_sig, self._last_at = sig, now
+        self.failing = True
+
+
+class Watcher:
+    def __init__(self, engine, state, poll_seconds: int, notifier: Notifier) -> None:
+        self.engine = engine
+        self.state = state
+        self.poll_seconds = poll_seconds
+        self.notifier = notifier
+        self.stop = threading.Event()
+
+    def poll_once(self) -> None:
+        started = _now()
+        self.state.set_meta(last_poll_at=started, poll_seconds=str(self.poll_seconds))
+        try:
+            summary = self.engine.run()
+        except Exception as exc:
+            log.exception("poll failed")
+            self.state.set_meta(last_poll_error=f"{started} {exc}"[:1000])
+            self.notifier.report([f"Could not read the source: {exc}"])
+            return
+        self.state.set_meta(last_ok_at=_now(), last_poll_error=None)
+        if summary.created or summary.updated or summary.errors or summary.conflicts:
+            log.info(
+                "poll: created=%d updated=%d skipped=%d conflicts=%d errors=%d",
+                summary.created, summary.updated, summary.skipped,
+                summary.conflicts, summary.errors,
+            )
+        failing = [
+            f"{f['rel_path']}: {f['last_error']}" for f in self.state.failing_files()
+        ]
+        self.notifier.report(failing)
+
+    def run_forever(self) -> None:
+        log.info("watching every %ds", self.poll_seconds)
+        while not self.stop.is_set():
+            t0 = time.monotonic()
+            self.poll_once()
+            self.stop.wait(max(1.0, self.poll_seconds - (time.monotonic() - t0)))

@@ -8,12 +8,23 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class NotebookFile:
-    """A .note file discovered by a source adapter."""
+    """A .note file discovered by a source adapter.
 
-    path: Path
+    `source_id` is stable for the file within its source (a Drive file ID, or the relative path
+    for a local folder). `fingerprint` changes whenever the file's bytes change (Drive md5, or
+    size+mtime locally); the engine skips files whose fingerprint it has already synced.
+    """
+
+    path: Path | None
     rel_path: str
     size: int
     mtime: float
+    source_id: str = ""
+    fingerprint: str = ""
+
+    @property
+    def key(self) -> str:
+        return self.source_id or self.rel_path
 
 
 @dataclass(frozen=True)
@@ -66,4 +77,5 @@ class RunSummary:
     skipped: int = 0
     conflicts: int = 0
     errors: int = 0
+    files_skipped: int = 0
     details: list[str] = field(default_factory=list)

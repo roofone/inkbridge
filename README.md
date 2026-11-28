@@ -3,9 +3,10 @@
 Private sync between a Ratta Supernote and Notion. Handwritten pages become Notion pages with a
 transcript and the original page image. Originals on the tablet are never modified.
 
-Spec: Notion page "InkBridge — Supernote and Notion integration". This repo is **Phase 0**: a
-proof of concept that parses a real notebook, transcribes a page, publishes it to a test Notion
-database, and shows that reruns create no duplicates.
+Spec: Notion page "InkBridge — Supernote and Notion integration". **Phase 1**: a long-running
+service watches the Supernote folder in Google Drive and publishes new or changed pages to Notion
+within minutes. Deploy it with [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (Home Assistant app or
+docker compose).
 
 ## What works
 
@@ -13,10 +14,13 @@ database, and shows that reruns create no duplicates.
 | --- | --- |
 | Parse `.note` (page IDs, marked headings, keywords, tablet-recognized text) | done; synthetic tests + a real A5 X2 Manta notebook |
 | Render a page to PNG | done |
-| Transcribe a page (tablet text first, then Claude vision) | done, live run pending API key |
-| Publish to a Notion database (properties + transcript + original image) | done, live run pending token |
+| Transcribe a page (tablet text first, then Claude vision) | done, live |
+| Publish to a Notion database (properties + transcript + original image) | done, live |
 | Idempotent reruns, edit detection, Notion-side conflict guard | done, tested |
 | Real device notebook | parsed and rendered: A5 X2 Manta sample (2 pages) |
+| Watch Google Drive; sync only changed files and pages | done (Phase 1) |
+| Retries, backoff, `/health`, `/status`, webhook alerts | done (Phase 1) |
+| Docker image, docker compose, Home Assistant local app | done (Phase 1) |
 | Notion → Supernote PDF (kickoff step 7) | Phase 3 |
 
 ## Quick start
@@ -31,8 +35,11 @@ inkbridge sample --out samples/sample.note   # synthetic notebook if you have no
 inkbridge inspect samples/sample.note        # page IDs, headings, keywords
 inkbridge render samples/sample.note --out out/
 inkbridge notion-setup                       # adds InkBridge columns to the test database
-inkbridge sync --limit 1                     # run twice: second run reports skipped=1
+inkbridge sync --limit 1                     # run twice: second run skips the file
+inkbridge watch --port 8080                  # run forever; /status shows progress
 ```
+
+For Google Drive, set `INKBRIDGE_SOURCE=gdrive` plus the Drive settings in `.env.example`.
 
 `pytest -m live` runs the end-to-end check against your real test database.
 
@@ -41,12 +48,13 @@ inkbridge sync --limit 1                     # run twice: second run reports ski
 ```
 backend/inkbridge/
   adapters/supernote/   source (local folder) + parser
+  adapters/gdrive/      Google Drive source (service account)
   adapters/notion/      publisher + Markdown→blocks
   ai/                   transcribers (native text, Claude, chain)
   rendering/            page → PNG
   storage/              SQLite sync state + history
-  sync/                 the engine
-  api/                  FastAPI (health, sync, runs)
+  sync/                 the engine, retries, watcher loop + alerts
+  api/                  FastAPI (health, status, sync, runs)
 docs/                   architecture, sync protocol, security, plan, ADRs
 tests/                  unit (synthetic notebooks, fake Notion) + live integration
 ```
