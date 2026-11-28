@@ -8,6 +8,14 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+# When a network proxy adds the real Authorization header (e.g. Claude cloud environments'
+# network secrets), the token never reaches this process. The client still needs a value.
+PROXY_PLACEHOLDER = "injected-by-proxy"
+
+
+def _injected_placeholder() -> str | None:
+    return PROXY_PLACEHOLDER if os.getenv("INKBRIDGE_NOTION_AUTH_INJECTED") == "1" else None
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -27,7 +35,7 @@ class Settings:
             source_dir=Path(os.getenv("INKBRIDGE_SOURCE_DIR", "./samples")),
             db_path=Path(os.getenv("INKBRIDGE_DB_PATH", "./data/inkbridge.db")),
             page_limit=int(os.getenv("INKBRIDGE_PAGE_LIMIT", "1")),
-            notion_token=os.getenv("NOTION_TOKEN") or None,
+            notion_token=os.getenv("NOTION_TOKEN") or _injected_placeholder(),
             notion_data_source_id=os.getenv("NOTION_DATA_SOURCE_ID") or None,
             transcriber=os.getenv("INKBRIDGE_TRANSCRIBER", "auto"),
             anthropic_api_key=os.getenv("ANTHROPIC_API_KEY") or None,
