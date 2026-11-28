@@ -20,6 +20,11 @@ dependencies = [
   # Google Drive source (service account auth + REST calls).
   "google-auth>=2.30",
   "requests>=2.31",
+  # Phase 3: Notion page -> e-ink PDF. Needs Pango from the OS (see Dockerfile).
+  "weasyprint>=66",
+  # Phase 4: rasterize a sent PDF page under the tablet's annotation layer.
+  "pypdfium2>=4.30",
+  "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
@@ -29,6 +34,8 @@ dev = [
   "ruff>=0.8",
   # Synthetic .note fixtures live in supernote.testing, which imports the client extra.
   "supernote[client]>=0.28,<0.29",
+  # Checks the rendered PDF's page size in tests.
+  "pypdf>=4",
 ]
 server = ["uvicorn>=0.30"]
 

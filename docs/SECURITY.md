@@ -10,3 +10,12 @@
   control comes in Phase 2.
 - The API has no authentication yet. Bind it to localhost; Cloudflare Access fronts it later.
 - Use non-sensitive notebooks for testing.
+- Sending PDFs to the tablet (Phase 3) uses Google OAuth with the `drive.file` scope only:
+  InkBridge can see and change the files and folder it created, nothing else in the Drive. The
+  refresh token lives in `/data/google-oauth-token.json` (mode 0600), never in options, logs or
+  source. Revoke it any time at myaccount.google.com/permissions.
+- The `/drive` sign-in page has no login, like the status page: anyone on the LAN who opens it
+  before you finish could connect a different Google account. Once connected, it only offers
+  reconnecting. Keep port 8765 off the internet.
+- InkBridge writes only its own PDFs in its own folder. Notebooks and other documents are never
+  modified, and a PDF with tablet annotations is never overwritten.

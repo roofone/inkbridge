@@ -1,9 +1,9 @@
 # Home Assistant local app (add-on) manifest. Clone this repo into /local_apps/inkbridge
 # (/addons on older HA) and it appears under Local apps. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.1.0"
+version: "0.4.0"
 slug: inkbridge
-description: Sync Supernote notebooks from Google Drive to Notion
+description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
 arch:
   - aarch64
@@ -34,6 +34,10 @@ options:
   poll_seconds: 1800
   page_limit: 25
   transcriber: auto
+  send_databases: []
+  send_inbox_page: ""
+  send_notes_page: true
+  annotations: true
 schema:
   notion_token: password?
   notion_data_source_id: str?
@@ -51,3 +55,11 @@ schema:
   poll_seconds: int(60,86400)
   page_limit: int(0,10000)
   transcriber: list(auto|claude|native|off)
+  # Notion -> Supernote: databases whose ticked "Send to Supernote" rows go to the tablet,
+  # and/or a page whose linked pages do. See docs/DEPLOYMENT.md.
+  send_databases:
+    - str
+  send_inbox_page: str?
+  send_notes_page: bool
+  # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
+  annotations: bool

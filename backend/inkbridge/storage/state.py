@@ -54,6 +54,32 @@ CREATE TABLE IF NOT EXISTS notebooks (
     meta_hash      TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sent_pages (
+    notion_page_id     TEXT PRIMARY KEY,
+    title              TEXT NOT NULL,
+    via                TEXT NOT NULL,
+    status             TEXT NOT NULL,          -- active | removed | released
+    drive_file_id      TEXT,
+    file_name          TEXT,
+    version            INTEGER NOT NULL DEFAULT 0,
+    content_hash       TEXT,
+    notion_last_edited TEXT,
+    sent_at            TEXT,
+    last_error         TEXT,
+    updated_at         TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sent_files (
+    drive_file_id  TEXT PRIMARY KEY,
+    notion_page_id TEXT NOT NULL,
+    file_name      TEXT NOT NULL,
+    version        INTEGER NOT NULL,
+    content_hash   TEXT NOT NULL,
+    notion_edited  TEXT NOT NULL,
+    pdf_pages      INTEGER NOT NULL,
+    page_map       TEXT NOT NULL,              -- JSON {pdf page: [[block id, y pt], ...]}
+    snapshot       TEXT NOT NULL,              -- JSON [[block id, type, text], ...]
+    sent_at        TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tasks (
     task_id        TEXT PRIMARY KEY,
     sync_key       TEXT NOT NULL,
@@ -67,6 +93,32 @@ CREATE TABLE IF NOT EXISTS transcripts (
     markdown     TEXT NOT NULL,
     source       TEXT NOT NULL,
     updated_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mark_files (
+    drive_file_id  TEXT PRIMARY KEY,           -- the PDF this annotation file belongs to
+    mark_file_id   TEXT,
+    fingerprint    TEXT NOT NULL,              -- md5 of the .mark last read in full
+    updated_at     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mark_pages (
+    drive_file_id  TEXT NOT NULL,
+    pdf_page       INTEGER NOT NULL,
+    ink_png        BLOB NOT NULL,              -- ink already turned into proposals
+    updated_at     TEXT NOT NULL,
+    PRIMARY KEY (drive_file_id, pdf_page)
+);
+CREATE TABLE IF NOT EXISTS proposals (
+    row_id         TEXT PRIMARY KEY,           -- the Proposed edits row in Notion
+    drive_file_id  TEXT NOT NULL,
+    pdf_page       INTEGER NOT NULL,
+    notion_page_id TEXT NOT NULL,
+    block_id       TEXT,
+    action         TEXT NOT NULL,
+    printed        TEXT NOT NULL,
+    status         TEXT NOT NULL,              -- New | Applied | Dismissed | Conflict | Failed
+    result         TEXT,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -111,6 +163,21 @@ class FileState:
     retry_at: str | None
     meta_version: int = 0
     rel_path: str = ""
+
+
+@dataclass(frozen=True)
+class SentPage:
+    notion_page_id: str
+    title: str
+    via: str
+    status: str
+    drive_file_id: str | None
+    file_name: str | None
+    version: int
+    content_hash: str | None
+    notion_last_edited: str | None
+    sent_at: str | None
+    last_error: str | None
 
 
 class StateStore:
@@ -354,6 +421,121 @@ class StateStore:
             " ORDER BY updated_at DESC"
         ).fetchall()
         return [dict(r) for r in rows]
+
+    # --- Notion -> Supernote (Phase 3) ---------------------------------------------
+    _SENT_COLS = (
+        "notion_page_id, title, via, status, drive_file_id, file_name, version, content_hash,"
+        " notion_last_edited, sent_at, last_error"
+    )
+
+    def get_sent(self, notion_page_id: str) -> SentPage | None:
+        row = self.db.execute(
+            f"SELECT {self._SENT_COLS} FROM sent_pages WHERE notion_page_id = ?",
+            (notion_page_id,),
+        ).fetchone()
+        return SentPage(**dict(row)) if row else None
+
+    def sent_pages(self, status: str | None = None) -> list[SentPage]:
+        q = f"SELECT {self._SENT_COLS} FROM sent_pages"
+        args: tuple = ()
+        if status:
+            q, args = q + " WHERE status = ?", (status,)
+        return [SentPage(**dict(r)) for r in self.db.execute(q + " ORDER BY updated_at DESC", args)]
+
+    def save_sent(self, p: SentPage) -> None:
+        values = (*(getattr(p, c.strip()) for c in self._SENT_COLS.split(",")), _now())
+        self.db.execute(
+            f"INSERT OR REPLACE INTO sent_pages ({self._SENT_COLS}, updated_at)"
+            f" VALUES ({','.join('?' * len(values))})",
+            values,
+        )
+        self.db.commit()
+
+    def record_file(
+        self, drive_file_id: str, notion_page_id: str, file_name: str, version: int,
+        content_hash: str, notion_edited: str, pdf_pages: int, page_map: dict, snapshot: list,
+    ) -> None:
+        """Keep every version's block map: older, annotated copies stay on the tablet."""
+        import json
+
+        self.db.execute(
+            "INSERT OR REPLACE INTO sent_files VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (drive_file_id, notion_page_id, file_name, version, content_hash, notion_edited,
+             pdf_pages, json.dumps(page_map), json.dumps(snapshot), _now()),
+        )
+        self.db.commit()
+
+    def sent_file(self, drive_file_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM sent_files WHERE drive_file_id = ?", (drive_file_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def sent_files(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM sent_files ORDER BY sent_at")]
+
+    # --- annotations (Phase 4) -----------------------------------------------------
+    def mark_fingerprint(self, drive_file_id: str) -> str | None:
+        row = self.db.execute(
+            "SELECT fingerprint FROM mark_files WHERE drive_file_id = ?", (drive_file_id,)
+        ).fetchone()
+        return row["fingerprint"] if row else None
+
+    def save_mark(self, drive_file_id: str, mark_file_id: str, fingerprint: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO mark_files VALUES (?,?,?,?)",
+            (drive_file_id, mark_file_id, fingerprint, _now()),
+        )
+        self.db.commit()
+
+    def mark_ink(self, drive_file_id: str, pdf_page: int) -> bytes | None:
+        row = self.db.execute(
+            "SELECT ink_png FROM mark_pages WHERE drive_file_id = ? AND pdf_page = ?",
+            (drive_file_id, pdf_page),
+        ).fetchone()
+        return row["ink_png"] if row else None
+
+    def save_mark_ink(self, drive_file_id: str, pdf_page: int, png: bytes) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO mark_pages VALUES (?,?,?,?)",
+            (drive_file_id, pdf_page, png, _now()),
+        )
+        self.db.commit()
+
+    def add_proposal(
+        self, row_id: str, drive_file_id: str, pdf_page: int, notion_page_id: str,
+        block_id: str | None, action: str, printed: str,
+    ) -> None:
+        now = _now()
+        self.db.execute(
+            "INSERT OR REPLACE INTO proposals VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (row_id, drive_file_id, pdf_page, notion_page_id, block_id, action, printed,
+             "New", None, now, now),
+        )
+        self.db.commit()
+
+    def get_proposal(self, row_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM proposals WHERE row_id = ?", (row_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_proposal(self, row_id: str, status: str, result: str | None = None) -> None:
+        self.db.execute(
+            "UPDATE proposals SET status = ?, result = ?, updated_at = ? WHERE row_id = ?",
+            (status, result, _now(), row_id),
+        )
+        self.db.commit()
+
+    def proposal_counts(self) -> dict[str, int]:
+        rows = self.db.execute("SELECT status, COUNT(*) n FROM proposals GROUP BY status")
+        return {r["status"]: r["n"] for r in rows}
+
+    def event(self, sync_key: str, action: str, detail: str | None = None) -> None:
+        """An event outside a notebook sync run (run 0), e.g. a Phase 4 conflict."""
+        self.db.execute(
+            "INSERT INTO events (run_id, at, sync_key, action, detail) VALUES (0,?,?,?,?)",
+            (_now(), sync_key, action, detail),
+        )
+        self.db.commit()
 
     # --- status -------------------------------------------------------------------
     def set_meta(self, **values: str | None) -> None:

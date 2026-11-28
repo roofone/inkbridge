@@ -1,4 +1,5 @@
-"""Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync|list|watch`."""
+"""Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync|list|watch|
+pdf|send|annotations|drive-connect`."""
 
 from __future__ import annotations
 
@@ -166,12 +167,111 @@ def _watch(args) -> int:
     # Watch mode default: no per-run cap, unless INKBRIDGE_PAGE_LIMIT is set explicitly.
     limit = s.page_limit if os.getenv("INKBRIDGE_PAGE_LIMIT") else 0
     engine = build_engine(s, page_limit=limit, state=state)
-    Watcher(engine, state, s.poll_seconds, Notifier(s.notify_url)).run_forever()
+    factory = None
+    if s.send_enabled:
+        from inkbridge.runtime import build_outbox
+
+        def factory():
+            return build_outbox(s, state)
+
+    marks = None
+    if s.annotations_enabled:
+        from inkbridge.runtime import build_annotations
+
+        def marks():
+            return build_annotations(s, state)
+
+    Watcher(
+        engine, state, s.poll_seconds, Notifier(s.notify_url), factory, annotations_factory=marks
+    ).run_forever()
+    return 0
+
+
+def _pdf(args) -> int:
+    """Render one Notion page to a local PDF, to check the layout. Needs only NOTION_TOKEN."""
+    from inkbridge.adapters.notion.reader import NotionReader, notion_id
+    from inkbridge.rendering.pdf import render
+
+    s = Settings.from_env()
+    if not s.notion_token:
+        print("NOTION_TOKEN is not set", file=sys.stderr)
+        return 2
+    doc = NotionReader.from_token(s.notion_token).fetch(notion_id(args.page))
+    out = render(doc, s.send_notes_page)
+    dest = Path(args.out or f"{doc.title[:60] or 'page'}.pdf")
+    dest.write_bytes(out.pdf)
+    print(f"{dest}  ({out.pages} pages, {len(out.snapshot)} blocks)")
+    return 0
+
+
+def _send(args) -> int:
+    """One Notion → Supernote pass: render chosen pages and upload them to Drive."""
+    from inkbridge.runtime import build_outbox
+    from inkbridge.storage.state import StateStore
+
+    s = Settings.from_env()
+    if not s.notion_token:
+        print("NOTION_TOKEN is not set", file=sys.stderr)
+        return 2
+    if not s.send_enabled:
+        print("Nothing to send from: set INKBRIDGE_SEND_DATABASES or INKBRIDGE_SEND_INBOX_PAGE",
+              file=sys.stderr)
+        return 2
+    state = StateStore(s.db_path)
+    summary = build_outbox(s, state).run()
+    print(json.dumps(asdict(summary), indent=2))
+    meta = state.get_meta()
+    if url := meta.get("send_folder_url"):
+        print(f"Drive folder: {url}  (it must sit inside Supernote/Document)")
+    return 1 if summary.errors else 0
+
+
+def _annotations(args) -> int:
+    """One Supernote → Notion pass: read pen marks on sent PDFs, propose edits, apply approved."""
+    from inkbridge.runtime import build_annotations
+    from inkbridge.storage.state import StateStore
+
+    s = Settings.from_env()
+    if not s.annotations_enabled:
+        print("Needs send_databases or send_inbox_page, the service account key, and "
+              "annotations on.", file=sys.stderr)
+        return 2
+    state = StateStore(s.db_path)
+    summary = build_annotations(s, state).run(dry_run=args.dry_run)
+    print(json.dumps(asdict(summary), indent=2, ensure_ascii=False))
+    return 1 if summary.errors else 0
+
+
+def _drive_connect(args) -> int:
+    """Let InkBridge write its own files to Google Drive (OAuth, drive.file scope)."""
+    from inkbridge.adapters.gdrive.writer import (
+        TokenStore,
+        finish_auth,
+        load_client,
+        parse_pasted,
+        start_auth,
+    )
+
+    s = Settings.from_env()
+    client = load_client(s.google_oauth_client, s.google_oauth_client_json)
+    if not client:
+        print("Set INKBRIDGE_GOOGLE_OAUTH_CLIENT to the OAuth client JSON file first.",
+              file=sys.stderr)
+        return 2
+    url, pending = start_auth(client)
+    print("1. Open this link, pick your Google account, and allow access:\n")
+    print(url)
+    print("\n2. The browser then fails to load a 127.0.0.1 page. That's expected.")
+    pasted = input("3. Copy that page's full address from the address bar and paste it here: ")
+    code = parse_pasted(pasted, pending["state"])
+    TokenStore(s.oauth_token_path).save(finish_auth(client, code, pending["verifier"]))
+    print(f"Connected. Token saved to {s.oauth_token_path}")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("fontTools").setLevel(logging.WARNING)  # chatty during PDF rendering
     ap = argparse.ArgumentParser(prog="inkbridge")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -207,6 +307,22 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("watch", help="run forever: poll the source and sync changes")
     p.add_argument("--port", type=int, help="serve /health and /status (0 = off)")
     p.set_defaults(fn=_watch)
+
+    p = sub.add_parser("pdf", help="render a Notion page to a local e-ink PDF")
+    p.add_argument("page", help="Notion page URL or ID")
+    p.add_argument("--out", help="output file (default: the page title)")
+    p.set_defaults(fn=_pdf)
+
+    p = sub.add_parser("send", help="send chosen Notion pages to the Supernote once")
+    p.set_defaults(fn=_send)
+
+    p = sub.add_parser("annotations", help="turn pen marks on sent PDFs into proposed edits once")
+    p.add_argument("--dry-run", action="store_true",
+                   help="print what would be proposed; write nothing to Notion or state")
+    p.set_defaults(fn=_annotations)
+
+    p = sub.add_parser("drive-connect", help="allow InkBridge to write its PDFs to Google Drive")
+    p.set_defaults(fn=_drive_connect)
 
     args = ap.parse_args(argv)
     return args.fn(args)
