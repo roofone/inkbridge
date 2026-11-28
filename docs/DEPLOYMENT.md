@@ -47,6 +47,27 @@ for a personal "Testing" app expire every 7 days, which would break a hands-off 
 
 InkBridge asks for the `drive.readonly` scope, so it cannot change anything in Drive.
 
+## 1a. Check Drive access before installing anything
+
+`inkbridge list` lists the notebooks InkBridge can see and marks each `sync` or `skip` under your
+include/exclude rules. It needs only the Google settings, not Notion or Anthropic, and it reads
+nothing but file names and dates.
+
+Anywhere with Python 3.13 (or a Claude Code cloud session):
+
+```sh
+export INKBRIDGE_SOURCE=gdrive INKBRIDGE_DRIVE_FOLDER_ID=<FOLDER_ID>
+export INKBRIDGE_GOOGLE_CREDENTIALS=/path/to/key.json   # or INKBRIDGE_GOOGLE_CREDENTIALS_JSON
+export INKBRIDGE_INCLUDE="Work"                         # optional, see "Choosing what syncs"
+inkbridge list
+```
+
+In a cloud session, where only environment variables are available, store the key as
+`INKBRIDGE_GOOGLE_CREDENTIALS_JSON` in base64 (`base64 -i key.json | pbcopy` on a Mac), so the
+key's newlines survive. Anyone who uses that cloud environment can read the variable. The key is
+read-only and limited to the folder you shared, and you can delete it in Google Cloud after the
+test and make a new one for the Home Assistant box.
+
 ## 2. Notion and Anthropic keys
 
 - **Notion token**: <https://www.notion.so/profile/integrations> → the "SuperNote Sync"
@@ -102,6 +123,9 @@ On the app's **Configuration** tab:
 | `notion_data_source_id` | the database's data source ID |
 | `anthropic_api_key` | Anthropic key |
 | `drive_folder_id` | the Note folder ID from step 1.7 |
+| `include` | Folders or notebooks to sync, one per line (for example `Work`, `Journal`). Empty means everything. |
+| `exclude` | Folders or notebooks to leave out, even inside an included folder. |
+| `keyword` | Only sync pages tagged with this Supernote keyword (for example `notion`). Empty means every page. |
 | `modified_after` | today's date, `YYYY-MM-DD`. Only notebooks changed after this sync, which keeps the first run small. Clear it later to backfill older notebooks. |
 | `notify_url` | `http://homeassistant:8123/api/webhook/<your-webhook-id>` (step 6), or blank |
 | `poll_seconds` | `1800` (30 min); 60 to 86400 |
@@ -113,6 +137,43 @@ which one and the app stops.
 
 Status page on your LAN: `http://homeassistant.local:8765/status` (last poll, failing files,
 recent errors). `/health` returns 503 when no poll has succeeded in 3 intervals (90 minutes at the default).
+
+## Choosing what syncs
+
+Set `include` (and optionally `exclude`) to paths inside the watched folder. Matching ignores
+case.
+
+| Pattern | Selects |
+| --- | --- |
+| `Work` | every notebook in the `Work` folder and its subfolders, or a notebook named `Work` |
+| `Work/Meetings` | just that notebook |
+| `Journal` | the notebook named `Journal`, in any folder |
+| `Projects/*/Plan*` | notebooks starting with `Plan` in any subfolder of `Projects` |
+
+`exclude` wins over `include`, so `include: Work` with `exclude: Work/Archive` syncs everything in
+Work except the archive. With no `include`, everything syncs except what `exclude` names.
+
+### Choosing on the tablet
+
+You can make every choice on the Supernote itself and leave the config alone.
+
+**Whole notebooks, by folder.** Set `include: Notion`. On the tablet, open the file list for
+your notebooks, create a folder named `Notion`, and move any notebook into it (press and hold
+the notebook, then Move). After the tablet syncs to Drive, the next poll picks it up. To stop
+syncing a notebook, move it out of the folder.
+
+**Single pages, by keyword.** Set `keyword: notion`. On any page, circle some handwriting with
+the lasso and choose **Keyword**. Correct the recognized text to `notion` if needed and save.
+Only pages tagged that way sync, from any notebook that `include` allows. With `keyword` set and
+`include` empty, InkBridge watches every notebook but publishes only the tagged pages.
+
+You can use both: `include: Notion` plus `keyword: notion` syncs only tagged pages inside the
+Notion folder.
+
+Run `inkbridge list` to see the result before you turn syncing on. In the Home Assistant app, the
+log's first line repeats the rules it is using.
+
+Taking a notebook out of the selection stops future updates. Its existing Notion pages stay.
 
 ## 5. Check it end to end
 

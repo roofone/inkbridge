@@ -96,7 +96,9 @@ class Watcher:
         self.notifier.report(failing)
 
     def run_forever(self) -> None:
-        log.info("watching every %ds", self.poll_seconds)
+        log.info(
+            "watching every %ds (%s)", self.poll_seconds, self.engine.selection.describe()
+        )
         while not self.stop.is_set():
             t0 = time.monotonic()
             self.poll_once()
