@@ -11,3 +11,5 @@ dist/
 # Never commit personal notebooks
 *.note
 !tests/fixtures/*.note
+config/
+secrets/

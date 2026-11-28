@@ -16,6 +16,14 @@ The sync key is stored in two places: the local SQLite `pages` table and the Not
 A page is re-processed only when the hash changes. Unchanged pages cost nothing: no render, no
 transcription, no Notion call.
 
+## Per-file decision (Phase 1)
+
+Before reading a notebook, the engine compares the source's file fingerprint (Drive
+`md5Checksum`, or size + mtime for a local folder) with the `files` table. If that exact version
+was fully synced, the file is skipped without downloading. If it failed, it is skipped until its
+`retry_at` (5 min, doubling to 6 h). A file is marked synced only when every changed page
+succeeded and no page was deferred by `INKBRIDGE_PAGE_LIMIT`.
+
 ## Per-page decision
 
 | Local state | Hash | Notion page edited since our last write? | Action |

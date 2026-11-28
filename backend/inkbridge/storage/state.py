@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 SCHEMA = """
@@ -38,7 +38,25 @@ CREATE TABLE IF NOT EXISTS events (
     action   TEXT NOT NULL,
     detail   TEXT
 );
+CREATE TABLE IF NOT EXISTS files (
+    source_id   TEXT PRIMARY KEY,
+    rel_path    TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    complete    INTEGER NOT NULL DEFAULT 0,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    retry_at    TEXT,
+    last_error  TEXT,
+    updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
 """
+
+# Failed files are retried after BASE * 2**(attempts-1) seconds, capped.
+RETRY_BASE_SECONDS = 300
+RETRY_MAX_SECONDS = 6 * 3600
 
 
 def _now() -> str:
@@ -53,11 +71,21 @@ class PageState:
     notion_last_edited: str | None
 
 
+@dataclass(frozen=True)
+class FileState:
+    source_id: str
+    fingerprint: str
+    complete: bool
+    attempts: int
+    retry_at: str | None
+
+
 class StateStore:
     def __init__(self, path: Path | str) -> None:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(path))
+        # The watcher writes while the HTTP status endpoint reads from another connection.
+        self.db = sqlite3.connect(str(path), timeout=30, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
 
@@ -128,4 +156,69 @@ class StateStore:
 
     def recent_runs(self, limit: int = 20) -> list[dict]:
         rows = self.db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    # --- per-file progress (skip unchanged files without downloading them) ------
+    def get_file(self, source_id: str) -> FileState | None:
+        row = self.db.execute(
+            "SELECT source_id, fingerprint, complete, attempts, retry_at FROM files"
+            " WHERE source_id = ?",
+            (source_id,),
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["complete"] = bool(d["complete"])
+        return FileState(**d)
+
+    def file_done(self, nb) -> None:
+        self.db.execute(
+            """INSERT INTO files (source_id, rel_path, fingerprint, complete, attempts, updated_at)
+               VALUES (?,?,?,1,0,?)
+               ON CONFLICT(source_id) DO UPDATE SET rel_path=excluded.rel_path,
+                 fingerprint=excluded.fingerprint, complete=1, attempts=0, retry_at=NULL,
+                 last_error=NULL, updated_at=excluded.updated_at""",
+            (nb.key, nb.rel_path, nb.fingerprint, _now()),
+        )
+        self.db.commit()
+
+    def file_failed(self, nb, error: str, now: datetime | None = None) -> None:
+        prev = self.get_file(nb.key)
+        attempts = (prev.attempts if prev and prev.fingerprint == nb.fingerprint else 0) + 1
+        delay = min(RETRY_BASE_SECONDS * 2 ** (attempts - 1), RETRY_MAX_SECONDS)
+        retry_at = ((now or datetime.now(UTC)) + timedelta(seconds=delay)).isoformat()
+        self.db.execute(
+            """INSERT INTO files VALUES (?,?,?,0,?,?,?,?)
+               ON CONFLICT(source_id) DO UPDATE SET rel_path=excluded.rel_path,
+                 fingerprint=excluded.fingerprint, complete=0, attempts=excluded.attempts,
+                 retry_at=excluded.retry_at, last_error=excluded.last_error,
+                 updated_at=excluded.updated_at""",
+            (nb.key, nb.rel_path, nb.fingerprint, attempts, retry_at, error[:1000], _now()),
+        )
+        self.db.commit()
+
+    def failing_files(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT rel_path, attempts, retry_at, last_error FROM files WHERE complete = 0"
+            " ORDER BY updated_at DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    # --- status -------------------------------------------------------------------
+    def set_meta(self, **values: str | None) -> None:
+        self.db.executemany(
+            "INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            list(values.items()),
+        )
+        self.db.commit()
+
+    def get_meta(self) -> dict[str, str | None]:
+        return {r["key"]: r["value"] for r in self.db.execute("SELECT key, value FROM meta")}
+
+    def recent_errors(self, limit: int = 20) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT at, sync_key, detail FROM events WHERE action = 'error'"
+            " ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
         return [dict(r) for r in rows]

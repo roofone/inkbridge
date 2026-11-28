@@ -1,10 +1,11 @@
-"""Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync`."""
+"""Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync|watch`."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import logging
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -74,28 +75,46 @@ def _notion_setup(args) -> int:
 
 
 def _sync(args) -> int:
-    from inkbridge.adapters.notion.publisher import NotionPublisher
-    from inkbridge.adapters.supernote.source import LocalFolderSource
-    from inkbridge.ai.transcriber import build_transcriber
-    from inkbridge.storage.state import StateStore
-    from inkbridge.sync.engine import SyncEngine
+    from inkbridge.runtime import build_engine
 
     s = Settings.from_env()
-    if not (s.notion_token and s.notion_data_source_id):
-        print("Set NOTION_TOKEN and NOTION_DATA_SOURCE_ID first.", file=sys.stderr)
+    if problems := s.problems():
+        print("\n".join(problems), file=sys.stderr)
         return 2
-    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
-    publisher.ensure_schema()
-    engine = SyncEngine(
-        source=LocalFolderSource(Path(args.source or s.source_dir)),
-        publisher=publisher,
-        transcriber=build_transcriber(s.transcriber, s.anthropic_api_key, s.claude_model),
-        state=StateStore(s.db_path),
-        page_limit=s.page_limit if args.limit is None else args.limit,
-    )
-    summary = engine.run()
+    summary = build_engine(s, source_dir=args.source, page_limit=args.limit).run()
     print(json.dumps(asdict(summary), indent=2))
     return 1 if summary.errors else 0
+
+
+def _watch(args) -> int:
+    """Run forever: poll, sync changes, serve /health and /status."""
+    from inkbridge.runtime import build_engine
+    from inkbridge.storage.state import StateStore
+    from inkbridge.sync.watcher import Notifier, Watcher
+
+    s = Settings.from_env()
+    if problems := s.problems():
+        # Exit so the container restarts and the log says exactly what to fix.
+        print("InkBridge can't start:\n- " + "\n- ".join(problems), file=sys.stderr)
+        return 2
+    port = args.port if args.port is not None else s.http_port
+    if port:
+        import threading
+
+        import uvicorn
+
+        from inkbridge.api.app import app
+
+        server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning"))
+        threading.Thread(target=server.run, daemon=True).start()
+        logging.getLogger(__name__).info("status on http://0.0.0.0:%d/status", port)
+
+    state = StateStore(s.db_path)
+    # Watch mode default: no per-run cap, unless INKBRIDGE_PAGE_LIMIT is set explicitly.
+    limit = s.page_limit if os.getenv("INKBRIDGE_PAGE_LIMIT") else 0
+    engine = build_engine(s, page_limit=limit, state=state)
+    Watcher(engine, state, s.poll_seconds, Notifier(s.notify_url)).run_forever()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,6 +142,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--source", help="override INKBRIDGE_SOURCE_DIR")
     p.add_argument("--limit", type=int, help="max pages this run (0 = all)")
     p.set_defaults(fn=_sync)
+
+    p = sub.add_parser("watch", help="run forever: poll the source and sync changes")
+    p.add_argument("--port", type=int, help="serve /health and /status (0 = off)")
+    p.set_defaults(fn=_watch)
 
     args = ap.parse_args(argv)
     return args.fn(args)

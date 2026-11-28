@@ -1,0 +1,186 @@
+# Deploying InkBridge (Phase 1: automatic Drive → Notion sync)
+
+InkBridge runs as one long-lived container. Every 2 minutes it lists your Supernote folder in
+Google Drive, downloads only notebooks whose checksum changed, transcribes only pages whose
+content changed, and updates Notion. A page you write lands in Notion a few minutes after the
+tablet uploads it to Drive.
+
+## Where to run it
+
+**Pick: your Home Assistant Green, as a local app (add-on).**
+
+- It is already on 24/7, so there is nothing new to buy or patch.
+- Your Notion, Google and Anthropic keys stay on a box in your house.
+- Errors reach your phone through a Home Assistant automation (step 6).
+- HA backups include the app and its sync state.
+- The load is small: one Drive listing every 2 minutes, plus a render and one Claude call
+  per changed page.
+
+**Use a VPS instead** (any $4–6/month Ubuntu box with Docker) if you'd rather keep Home Assistant
+free of extra apps, or if your home box is often off. The [VPS section](#alternative-a-vps-with-docker-compose)
+covers that path. The image and settings are the same in both cases.
+
+If the box is off, sync pauses. When it comes back, the first poll catches up on everything that
+changed, because changes are found by comparing against Drive, not by listening for events.
+
+## 1. Google Drive access (service account)
+
+A service account is a robot Google identity. You share only your Supernote folder with it, as
+Viewer, and InkBridge uses a key file to sign in. Its keys don't expire. (OAuth refresh tokens
+for a personal "Testing" app expire every 7 days, which would break a hands-off service.)
+
+1. Go to <https://console.cloud.google.com/>, create a project (for example `inkbridge`).
+2. **APIs & Services → Library → Google Drive API → Enable.**
+3. **IAM & Admin → Service Accounts → Create service account.** Name it `inkbridge-drive`.
+   Skip the optional role and access steps.
+4. Open the new account → **Keys → Add key → Create new key → JSON.** A `.json` file downloads.
+   Treat it like a password. Don't email it or commit it.
+5. Copy the account's email (`inkbridge-drive@<project>.iam.gserviceaccount.com`).
+6. In Google Drive, open `My Drive → Supernote`, right-click the **Note** folder → **Share**,
+   paste that email, choose **Viewer**, turn off "Notify people", and share.
+7. Open the Note folder. Its ID is the last part of the URL:
+   `https://drive.google.com/drive/folders/<FOLDER_ID>`.
+
+InkBridge asks for the `drive.readonly` scope, so it cannot change anything in Drive.
+
+## 2. Notion and Anthropic keys
+
+- **Notion token**: <https://www.notion.so/profile/integrations> → the "SuperNote Sync"
+  integration → **Internal Integration Secret**. The target database must be connected to that
+  integration (••• → Connections).
+- **Notion data source ID**: the ID of the "Synced pages" database's data source (the test DB
+  until you switch to a real one).
+- **Anthropic API key**: <https://console.anthropic.com/settings/keys>. Set a monthly spend
+  limit there.
+
+## 3. Install on Home Assistant
+
+You need the **Terminal & SSH** app (already installed on your Green).
+
+1. Open **Terminal & SSH** and create a read-only deploy key for this private repo:
+
+   ```sh
+   ssh-keygen -t ed25519 -N "" -C ha-inkbridge -f /addons/.inkbridge_deploy_key
+   cat /addons/.inkbridge_deploy_key.pub
+   ```
+
+2. On GitHub: **roofone/inkbridge → Settings → Deploy keys → Add deploy key**. Paste the
+   `.pub` line, leave "Allow write access" off.
+3. Back in the terminal, clone the repo where Home Assistant looks for local apps:
+
+   ```sh
+   cd /addons
+   GIT_SSH_COMMAND="ssh -i /addons/.inkbridge_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+     git clone git@github.com:roofone/inkbridge.git inkbridge
+   git -C inkbridge config core.sshCommand "ssh -i /addons/.inkbridge_deploy_key -o IdentitiesOnly=yes"
+   ```
+
+4. Put the Google key where the app can read it. Run the first line, paste the whole JSON
+   file's contents, then press Enter and Ctrl-D:
+
+   ```sh
+   mkdir -p /addon_configs/local_inkbridge
+   cat > /addon_configs/local_inkbridge/google-service-account.json
+   chmod 600 /addon_configs/local_inkbridge/google-service-account.json
+   ```
+
+5. **Settings → Apps → App store** (called Add-ons on older versions) → **⋮ → Check for
+   updates**. **InkBridge** appears under **Local apps**. Open it → **Install**. The first build
+   takes several minutes on the Green.
+
+## 4. Configure and start
+
+On the app's **Configuration** tab:
+
+| Option | Value |
+| --- | --- |
+| `notion_token` | Notion Internal Integration Secret |
+| `notion_data_source_id` | the database's data source ID |
+| `anthropic_api_key` | Anthropic key |
+| `drive_folder_id` | the Note folder ID from step 1.7 |
+| `modified_after` | today's date, `YYYY-MM-DD`. Only notebooks changed after this sync, which keeps the first run small. Clear it later to backfill older notebooks. |
+| `notify_url` | `http://homeassistant:8123/api/webhook/<your-webhook-id>` (step 6), or blank |
+| `poll_seconds` | `120` |
+| `transcriber` | `auto` |
+
+Save, then on the **Info** tab turn on **Start on boot** and **Watchdog**, and press **Start**.
+The **Log** tab should say `watching every 120s`. If a setting is missing, the log lists exactly
+which one and the app stops.
+
+Status page on your LAN: `http://homeassistant.local:8765/status` (last poll, failing files,
+recent errors). `/health` returns 503 when no poll has succeeded for 10 minutes.
+
+## 5. Check it end to end
+
+1. Write a line on a page in a notebook under Note, then sync the tablet to Drive.
+2. Within about 2 minutes, the log shows `poll: created=1` (or `updated=1`) and the page is in
+   Notion.
+3. Edit the same page again. It updates in place; other pages are not re-transcribed.
+
+## 6. Phone alerts for errors (optional)
+
+InkBridge POSTs `{"title", "message", "errors"}` to `notify_url` when something new fails, again
+every 6 hours while it stays broken, and once when it recovers. In Home Assistant, create an
+automation (**Settings → Automations → Create → ⋮ Edit in YAML**):
+
+```yaml
+alias: InkBridge alerts
+triggers:
+  - trigger: webhook
+    webhook_id: inkbridge-<random-string>
+    allowed_methods: [POST]
+    local_only: true
+actions:
+  - action: notify.mobile_app_<your_phone>
+    data:
+      title: "{{ trigger.json.title }}"
+      message: "{{ trigger.json.message }}"
+mode: queued
+```
+
+Use the same `webhook_id` in `notify_url`.
+
+## 7. Updating
+
+```sh
+git -C /addons/inkbridge pull
+```
+
+Then **Settings → Apps → InkBridge → Rebuild**. Sync state lives in the app's `/data` and survives
+rebuilds and restores from backup.
+
+## Alternative: a VPS with docker compose
+
+On any Ubuntu 24.04+ box with Docker:
+
+```sh
+git clone git@github.com:roofone/inkbridge.git && cd inkbridge   # deploy key as above
+mkdir -p config data
+# copy the Google JSON key to config/google-service-account.json
+cp .env.example .env && chmod 600 .env
+# in .env set: INKBRIDGE_SOURCE=gdrive, INKBRIDGE_DRIVE_FOLDER_ID, NOTION_TOKEN,
+#   NOTION_DATA_SOURCE_ID, INKBRIDGE_ANTHROPIC_API_KEY, INKBRIDGE_MODIFIED_AFTER,
+#   INKBRIDGE_GOOGLE_CREDENTIALS=/config/google-service-account.json,
+#   INKBRIDGE_DB_PATH=/data/inkbridge.db, INKBRIDGE_HTTP_PORT=8080
+docker compose up -d --build
+docker compose logs -f
+```
+
+Update with `git pull && docker compose up -d --build`. The status page binds to localhost only;
+view it with `ssh -L 8765:localhost:8765 <host>` and open `http://localhost:8765/status`. Back up
+`data/`.
+
+## Troubleshooting
+
+| Log or status says | Fix |
+| --- | --- |
+| `Drive 404 ... File not found` | The folder isn't shared with the service account email, or the folder ID is wrong. |
+| `Drive 403 ... accessNotConfigured` | Enable the Google Drive API in the same Cloud project as the key. |
+| Notion `401 unauthorized` | Wrong or revoked Notion token. |
+| Notion `404 object_not_found` | The database isn't connected to the integration. |
+| `conflict` events | Someone edited that Notion page after InkBridge wrote it; InkBridge leaves it alone. |
+| Nothing new appears | The tablet hasn't uploaded yet. Check the file's modified time in Drive and `modified_after`. |
+
+A file that fails is retried after 5 minutes, then 10, 20 and so on up to every 6 hours, until it
+succeeds or the file changes. Network errors, rate limits and 5xx responses are also retried a
+few times within a poll.

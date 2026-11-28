@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -12,9 +14,39 @@ from dotenv import load_dotenv
 # network secrets), the token never reaches this process. The client still needs a value.
 PROXY_PLACEHOLDER = "injected-by-proxy"
 
+# Home Assistant apps (add-ons) receive their settings as JSON here.
+HA_OPTIONS_FILE = "/data/options.json"
+
 
 def _injected_placeholder() -> str | None:
     return PROXY_PLACEHOLDER if os.getenv("INKBRIDGE_NOTION_AUTH_INJECTED") == "1" else None
+
+
+def load_options_file(path: str | None = None) -> None:
+    """Copy Home Assistant app options into env vars that aren't already set.
+
+    `notion_token` -> NOTION_TOKEN, `notion_data_source_id` -> NOTION_DATA_SOURCE_ID,
+    anything else `x` -> INKBRIDGE_X. Empty values are ignored.
+    """
+    p = Path(path or os.getenv("INKBRIDGE_OPTIONS_FILE", HA_OPTIONS_FILE))
+    if not p.is_file():
+        return
+    for key, value in json.loads(p.read_text()).items():
+        if value in (None, ""):
+            continue
+        name = key.upper()
+        if not name.startswith("NOTION_"):
+            name = f"INKBRIDGE_{name}"
+        os.environ.setdefault(name, str(value))
+
+
+def _date(value: str | None) -> float | None:
+    if not value:
+        return None
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
 
 
 @dataclass(frozen=True)
@@ -27,9 +59,18 @@ class Settings:
     transcriber: str
     anthropic_api_key: str | None
     claude_model: str
+    # Phase 1: Google Drive source and the long-running watcher.
+    source: str = "local"
+    drive_folder_id: str | None = None
+    google_credentials: str | None = None
+    modified_after: float | None = None
+    poll_seconds: int = 120
+    notify_url: str | None = None
+    http_port: int = 0
 
     @classmethod
     def from_env(cls) -> Settings:
+        load_options_file()
         load_dotenv()
         return cls(
             source_dir=Path(os.getenv("INKBRIDGE_SOURCE_DIR", "./samples")),
@@ -44,4 +85,33 @@ class Settings:
                 or None
             ),
             claude_model=os.getenv("INKBRIDGE_CLAUDE_MODEL", "claude-opus-5-5"),
+            source=os.getenv("INKBRIDGE_SOURCE", "local"),
+            drive_folder_id=os.getenv("INKBRIDGE_DRIVE_FOLDER_ID") or None,
+            google_credentials=(
+                os.getenv("INKBRIDGE_GOOGLE_CREDENTIALS")
+                or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+                or None
+            ),
+            modified_after=_date(os.getenv("INKBRIDGE_MODIFIED_AFTER")),
+            poll_seconds=int(os.getenv("INKBRIDGE_POLL_SECONDS", "120")),
+            notify_url=os.getenv("INKBRIDGE_NOTIFY_URL") or None,
+            http_port=int(os.getenv("INKBRIDGE_HTTP_PORT", "0")),
         )
+
+    def problems(self) -> list[str]:
+        """Missing settings that would stop a sync, in words a person can act on."""
+        out = []
+        if not self.notion_token:
+            out.append("NOTION_TOKEN is not set")
+        if not self.notion_data_source_id:
+            out.append("NOTION_DATA_SOURCE_ID is not set")
+        if self.source == "gdrive":
+            if not self.drive_folder_id:
+                out.append("INKBRIDGE_DRIVE_FOLDER_ID is not set")
+            if not self.google_credentials:
+                out.append("INKBRIDGE_GOOGLE_CREDENTIALS (service account JSON path) is not set")
+            elif not Path(self.google_credentials).is_file():
+                out.append(f"Google credentials file not found: {self.google_credentials}")
+        elif self.source != "local":
+            out.append(f"INKBRIDGE_SOURCE must be local or gdrive, not {self.source!r}")
+        return out
