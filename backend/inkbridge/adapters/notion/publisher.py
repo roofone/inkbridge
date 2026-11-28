@@ -8,7 +8,7 @@ from typing import Protocol
 
 from inkbridge.models import PageRecord, Transcript
 
-from .blocks import markdown_to_blocks
+from .blocks import markdown_to_blocks, restyle_rich_text
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ SCHEMA = {
     "Content hash": {"rich_text": {}},
     "Transcription": {"select": {}},
     "Synced at": {"date": {}},
+    "Highlights": {"rich_text": {}},
 }
 
 # Relation from each synced page to its row in the Notebooks database, and the name of the
@@ -30,6 +31,16 @@ SCHEMA = {
 NOTEBOOK_RELATION = "Notebook page"
 NOTEBOOK_PAGES = "Pages"
 NOTEBOOKS_TITLE = "Notebooks"
+# Tasks database: one row per checkbox, linked back to the page it was written on.
+TASK_RELATION = "Tasks"
+TASK_SOURCE = "Source page"
+TASKS_TITLE = "Tasks"
+TASK_SCHEMA = {
+    "Done": {"checkbox": {}},
+    "Task ID": {"rich_text": {}},
+    "Notebook": {"select": {}},
+}
+
 # Columns of the Notebooks database (one row per .note file). "Name" is its title column.
 NOTEBOOK_SCHEMA = {
     "Folder": {"select": {}},
@@ -70,6 +81,10 @@ def _option(name: str) -> str:
     return name.replace(",", " ").strip()[:100]
 
 
+def _rich_runs(value: str) -> list[dict]:
+    return [{"type": "text", "text": {"content": value[:2000]}}] if value else []
+
+
 def _text(value: str) -> dict:
     return {"rich_text": [{"type": "text", "text": {"content": value}}]}
 
@@ -81,6 +96,8 @@ class NotionPublisher:
         self._title_prop: str | None = None
         self.notebooks_data_source_id: str | None = None
         self._notebooks_title = "Name"
+        self.tasks_data_source_id: str | None = None
+        self._tasks_title = "Name"
 
     @classmethod
     def from_token(cls, token: str, data_source_id: str) -> NotionPublisher:
@@ -102,27 +119,43 @@ class NotionPublisher:
         except Exception as exc:  # noqa: BLE001 - pages still sync, just without the link
             log.warning("Notebooks database unavailable, pages won't link to it: %s", exc)
             self.notebooks_data_source_id = None
+        try:
+            self._ensure_tasks(ds, existing)
+        except Exception as exc:  # noqa: BLE001 - checkboxes stay as to-dos on the page
+            log.warning("Tasks database unavailable, checkboxes stay on the page: %s", exc)
+            self.tasks_data_source_id = None
         return sorted(missing)
 
     def _ensure_notebooks(self, ds: dict, existing: dict) -> None:
-        """Find or create the Notebooks database next to the pages database.
+        ds_id, title = self._ensure_linked(
+            ds, existing, NOTEBOOK_RELATION, NOTEBOOK_PAGES, NOTEBOOKS_TITLE, "📓", NOTEBOOK_SCHEMA
+        )
+        self.notebooks_data_source_id, self._notebooks_title = ds_id, title
+
+    def _ensure_tasks(self, ds: dict, existing: dict) -> None:
+        ds_id, title = self._ensure_linked(
+            ds, existing, TASK_RELATION, TASK_SOURCE, TASKS_TITLE, "☑️", TASK_SCHEMA
+        )
+        self.tasks_data_source_id, self._tasks_title = ds_id, title
+
+    def _ensure_linked(
+        self, ds, existing, relation, synced_name, title, emoji, schema
+    ) -> tuple[str, str]:
+        """Find or create a database that sits next to the pages database and links to it.
 
         The pages database's relation column says where it is, so nothing extra is configured.
         It is created on the page that holds the pages database the first time.
+        Returns (data source ID, name of its title column).
         """
-        rel = existing.get(NOTEBOOK_RELATION)
+        rel = existing.get(relation)
         if rel and rel.get("type") == "relation":
-            self.notebooks_data_source_id = rel["relation"]["data_source_id"]
-            nb = self.client.data_sources.retrieve(data_source_id=self.notebooks_data_source_id)
-            self._notebooks_title = next(
-                k for k, v in nb["properties"].items() if v["type"] == "title"
-            )
-            missing = {k: v for k, v in NOTEBOOK_SCHEMA.items() if k not in nb["properties"]}
+            ds_id = rel["relation"]["data_source_id"]
+            linked = self.client.data_sources.retrieve(data_source_id=ds_id)
+            title_prop = next(k for k, v in linked["properties"].items() if v["type"] == "title")
+            missing = {k: v for k, v in schema.items() if k not in linked["properties"]}
             if missing:
-                self.client.data_sources.update(
-                    data_source_id=self.notebooks_data_source_id, properties=missing
-                )
-            return
+                self.client.data_sources.update(data_source_id=ds_id, properties=missing)
+            return ds_id, title_prop
         parent = ds.get("parent") or {}
         if parent.get("type") == "database_id":
             parent = self.client.databases.retrieve(database_id=parent["database_id"])["parent"]
@@ -130,24 +163,81 @@ class NotionPublisher:
             raise RuntimeError("the pages database isn't inside a page")
         db = self.client.databases.create(
             parent={"type": "page_id", "page_id": parent["page_id"]},
-            title=[{"type": "text", "text": {"content": NOTEBOOKS_TITLE}}],
-            icon={"type": "emoji", "emoji": "📓"},
-            initial_data_source={"properties": {"Name": {"title": {}}, **NOTEBOOK_SCHEMA}},
+            title=[{"type": "text", "text": {"content": title}}],
+            icon={"type": "emoji", "emoji": emoji},
+            initial_data_source={"properties": {"Name": {"title": {}}, **schema}},
         )
-        self.notebooks_data_source_id = db["data_sources"][0]["id"]
+        ds_id = db["data_sources"][0]["id"]
         self.client.data_sources.update(
             data_source_id=self.data_source_id,
             properties={
-                NOTEBOOK_RELATION: {
+                relation: {
                     "relation": {
-                        "data_source_id": self.notebooks_data_source_id,
+                        "data_source_id": ds_id,
                         "type": "dual_property",
-                        "dual_property": {"synced_property_name": NOTEBOOK_PAGES},
+                        "dual_property": {"synced_property_name": synced_name},
                     }
                 }
             },
         )
-        log.info("created Notebooks database %s", db["id"])
+        log.info("created %s database %s", title, db["id"])
+        return ds_id, "Name"
+
+    # --- one-time fixes -------------------------------------------------------------
+    def reformat_blocks(self, notion_page_id: str) -> bool:
+        """Turn literal **bold**, *italic*, ~~strike~~ and <u>underline</u> markers in the page's
+        text blocks into Notion formatting. Returns True if anything changed."""
+        changed = False
+        cursor = None
+        while True:
+            kwargs = {"block_id": notion_page_id, "page_size": 100}
+            if cursor:
+                kwargs["start_cursor"] = cursor
+            res = self.client.blocks.children.list(**kwargs)
+            for b in res["results"]:
+                body = b.get(b["type"])
+                if not isinstance(body, dict) or "rich_text" not in body:
+                    continue
+                new = restyle_rich_text(body["rich_text"])
+                if new is not None:
+                    self.client.blocks.update(block_id=b["id"], **{b["type"]: {"rich_text": new}})
+                    changed = True
+            if not res.get("has_more"):
+                return changed
+            cursor = res["next_cursor"]
+
+    # --- tasks (one row per checkbox) -------------------------------------------------
+    def create_task(
+        self, task_id: str, text: str, done: bool, source_page: str, notebook_name: str
+    ) -> str | None:
+        """Create the checkbox's row, or find it again by Task ID. None if no Tasks database."""
+        if not self.tasks_data_source_id:
+            return None
+        res = self.client.data_sources.query(
+            data_source_id=self.tasks_data_source_id,
+            filter={"property": "Task ID", "rich_text": {"equals": task_id}},
+            page_size=2,
+        )
+        hits = [r for r in res["results"] if not r.get("in_trash") and not r.get("archived")]
+        if hits:
+            self.set_task_done(hits[0]["id"], done)
+            return hits[0]["id"]
+        created = self.client.pages.create(
+            parent={"type": "data_source_id", "data_source_id": self.tasks_data_source_id},
+            properties={
+                self._tasks_title: {
+                    "title": [{"type": "text", "text": {"content": text[:2000] or "(task)"}}]
+                },
+                "Done": {"checkbox": done},
+                "Task ID": _text(task_id),
+                "Notebook": {"select": {"name": _option(notebook_name) or "Untitled"}},
+                TASK_SOURCE: {"relation": [{"id": source_page}]},
+            },
+        )
+        return created["id"]
+
+    def set_task_done(self, task_page_id: str, done: bool) -> None:
+        self.client.pages.update(page_id=task_page_id, properties={"Done": {"checkbox": done}})
 
     # --- notebooks ----------------------------------------------------------------
     def upsert_notebook(
@@ -238,6 +328,7 @@ class NotionPublisher:
             **self._tag_properties(page, notebook),
             "Page": {"number": page.page_index + 1},
             "Content hash": _text(page.content_hash),
+            "Highlights": {"rich_text": _rich_runs("\n".join(transcript.highlights))},
             "Transcription": {"select": {"name": transcript.source}},
             "Synced at": {"date": {"start": datetime.now(UTC).isoformat()}},
         }
