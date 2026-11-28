@@ -69,6 +69,7 @@ class Settings:
     google_credentials_json: str | None = None
     include: str | None = None
     exclude: str | None = None
+    keyword: str | None = None
     modified_after: float | None = None
     poll_seconds: int = 1800
     notify_url: str | None = None
@@ -101,6 +102,7 @@ class Settings:
             google_credentials_json=os.getenv("INKBRIDGE_GOOGLE_CREDENTIALS_JSON") or None,
             include=os.getenv("INKBRIDGE_INCLUDE") or None,
             exclude=os.getenv("INKBRIDGE_EXCLUDE") or None,
+            keyword=os.getenv("INKBRIDGE_KEYWORD") or None,
             modified_after=_date(os.getenv("INKBRIDGE_MODIFIED_AFTER")),
             poll_seconds=int(os.getenv("INKBRIDGE_POLL_SECONDS", "1800")),
             notify_url=os.getenv("INKBRIDGE_NOTIFY_URL") or None,

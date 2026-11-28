@@ -7,6 +7,9 @@ Patterns are case-insensitive and separated by commas or new lines:
 - Globs work too: `Projects/*/Plan*`, `*.note`.
 
 No include patterns means everything is included. Exclude wins over include.
+
+`keyword` narrows further to pages: when set, only pages tagged on the tablet with that
+Supernote keyword sync (case-insensitive, a leading # is ignored).
 """
 
 from __future__ import annotations
@@ -38,10 +41,17 @@ def _matches(path: str, pattern: str) -> bool:
 class Selection:
     include: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
+    keyword: str | None = None
 
     @classmethod
-    def from_strings(cls, include=None, exclude=None) -> Selection:
-        return cls(parse_patterns(include), parse_patterns(exclude))
+    def from_strings(cls, include=None, exclude=None, keyword=None) -> Selection:
+        kw = (keyword or "").strip().lstrip("#").strip().lower() or None
+        return cls(parse_patterns(include), parse_patterns(exclude), kw)
+
+    def wants_page(self, keywords) -> bool:
+        if not self.keyword:
+            return True
+        return any(k.strip().lstrip("#").strip().lower() == self.keyword for k in keywords)
 
     def wants(self, rel_path: str) -> bool:
         path = rel_path.lower().strip("/")
@@ -51,4 +61,9 @@ class Selection:
 
     def describe(self) -> str:
         inc = ", ".join(self.include) or "everything"
-        return f"include: {inc}" + (f"; exclude: {', '.join(self.exclude)}" if self.exclude else "")
+        out = f"include: {inc}"
+        if self.exclude:
+            out += f"; exclude: {', '.join(self.exclude)}"
+        if self.keyword:
+            out += f"; only pages with keyword '{self.keyword}'"
+        return out

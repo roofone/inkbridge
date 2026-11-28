@@ -24,6 +24,7 @@ options:
   anthropic_api_key: ""
   drive_folder_id: ""
   modified_after: ""
+  keyword: ""
   include: []
   exclude: []
   notify_url: ""
@@ -35,6 +36,7 @@ schema:
   anthropic_api_key: password?
   drive_folder_id: str?
   modified_after: str?
+  keyword: str?
   include:
     - str
   exclude:

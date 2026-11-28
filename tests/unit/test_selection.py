@@ -67,3 +67,23 @@ def test_key_from_env_json_or_base64():
     raw = '{"type": "service_account", "client_email": "x@y"}'
     assert parse_key(raw)["client_email"] == "x@y"
     assert parse_key(base64.b64encode(raw.encode()).decode())["client_email"] == "x@y"
+
+
+def test_keyword_selects_tagged_pages_only(source_dir, publisher, transcriber):
+    from inkbridge.adapters.supernote.source import LocalFolderSource
+
+    # conftest page 1 has keyword "inkbridge", page 2 has "ideas".
+    sel = Selection.from_strings(keyword="#InkBridge")
+    engine = SyncEngine(
+        LocalFolderSource(source_dir), publisher, transcriber, StateStore(":memory:"),
+        selection=sel,
+    )
+    summary = engine.run()
+    assert summary.created == 1
+    assert transcriber.calls == 1
+    assert "keyword 'inkbridge'" in sel.describe()
+
+
+def test_no_keyword_means_all_pages():
+    assert Selection().wants_page(())
+    assert not Selection.from_strings(keyword="notion").wants_page(("ideas",))
