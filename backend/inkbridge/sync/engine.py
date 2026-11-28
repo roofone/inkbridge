@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import UTC, datetime
 from typing import Protocol
@@ -16,6 +17,11 @@ from inkbridge.sync.retry import retry
 from inkbridge.sync.selection import Selection
 
 log = logging.getLogger(__name__)
+
+
+def _tag_hash(page, notebook: str | None) -> str:
+    """What the page's Notion tag columns should hold, including its notebook link."""
+    return hashlib.sha256(f"{page.meta_hash}:{notebook or ''}".encode()).hexdigest()
 
 
 class Source(Protocol):
@@ -54,6 +60,8 @@ class SyncEngine:
         prev = self.state.get_file(nb.key)
         if not prev or prev.fingerprint != nb.fingerprint:
             return False
+        if prev.rel_path and prev.rel_path != nb.rel_path:
+            return False  # renamed or moved on the tablet: same bytes, new name or folder
         if prev.complete:
             # Synced before a tag column existed: re-read once to backfill it.
             return prev.meta_version >= META_VERSION
@@ -97,20 +105,29 @@ class SyncEngine:
 
             file_errors: list[str] = []
             truncated = False
-            for page in parsed.pages:
-                if not self.selection.wants_page(page.keywords):
-                    continue  # not tagged for Notion on the tablet
+            wanted = [p for p in parsed.pages if self.selection.wants_page(p.keywords)]
+            notebook = None
+            if wanted:
+                try:
+                    notebook = self._notebook(parsed)
+                except Exception as exc:  # pages still sync; the link is filled in next time
+                    summary.errors += 1
+                    file_errors.append(f"notebook row: {exc}")
+                    self.state.log(run_id, nb_file.rel_path, "error", f"notebook row: {exc}")
+                    log.exception("failed to update notebook row for %s", nb_file.rel_path)
+            for page in wanted:
                 key = page.sync_key
                 prev = self.state.get(key)
+                tag_hash = _tag_hash(page, notebook)
 
                 if prev and prev.content_hash == page.content_hash:
-                    if prev.meta_hash == page.meta_hash:
+                    if prev.meta_hash == tag_hash:
                         summary.skipped += 1
                         continue
                     # Ink unchanged, tags changed (or never written): update columns only.
                     # Cheap (no render or transcription), so it doesn't count toward page_limit.
                     try:
-                        self._retag(run_id, page, prev, summary)
+                        self._retag(run_id, page, prev, summary, notebook, tag_hash)
                     except Exception as exc:
                         summary.errors += 1
                         file_errors.append(f"p{page.page_index + 1}: {exc}")
@@ -123,7 +140,9 @@ class SyncEngine:
                 worked += 1
 
                 try:
-                    action = self._sync_page(run_id, parsed, page, prev, summary)
+                    action = self._sync_page(
+                        run_id, parsed, page, prev, summary, notebook, tag_hash
+                    )
                     if action:
                         summary.details.append(
                             f"{action} {page.notebook_name} p{page.page_index + 1}"
@@ -139,7 +158,27 @@ class SyncEngine:
             elif not truncated:
                 self.state.file_done(nb_file)
 
-    def _sync_page(self, run_id, parsed, page, prev, summary: RunSummary) -> str | None:
+    def _notebook(self, parsed) -> str | None:
+        """Notion row for this notebook in the Notebooks database, kept in step with renames
+        and moves. Only calls Notion when the name or folder changed since last time."""
+        first = parsed.pages[0] if parsed.pages else None
+        folder = first.folder if first else ""
+        h = hashlib.sha256(f"{parsed.name}\x00{folder}\x00{parsed.rel_path}".encode()).hexdigest()
+        known = self.state.get_notebook(parsed.file_id)
+        if known and known[1] == h:
+            return known[0]
+        notebook_id = self._retry(
+            lambda: self.publisher.upsert_notebook(
+                parsed.file_id, parsed.name, folder, parsed.rel_path, known[0] if known else None
+            )
+        )
+        if notebook_id:
+            self.state.save_notebook(parsed.file_id, notebook_id, h)
+        return notebook_id
+
+    def _sync_page(
+        self, run_id, parsed, page, prev, summary: RunSummary, notebook=None, tag_hash=None
+    ) -> str | None:
         key = page.sync_key
         if prev:
             notion_id = prev.notion_page_id
@@ -157,19 +196,21 @@ class SyncEngine:
         transcript = self._retry(lambda: self.transcriber.transcribe(page, png))
 
         if notion_id:
-            edited = self._retry(lambda: self.publisher.update(notion_id, page, transcript, png))
+            edited = self._retry(
+                lambda: self.publisher.update(notion_id, page, transcript, png, notebook)
+            )
             action = "updated"
         else:
-            notion_id, edited, action = self._create(page, transcript, png)
+            notion_id, edited, action = self._create(page, transcript, png, notebook)
         if action == "created":
             summary.created += 1
         else:
             summary.updated += 1
-        self.state.upsert(page, notion_id, edited, transcript.source)
+        self.state.upsert(page, notion_id, edited, transcript.source, tag_hash)
         self.state.log(run_id, key, action, notion_id)
         return action
 
-    def _retag(self, run_id, page, prev, summary: RunSummary) -> None:
+    def _retag(self, run_id, page, prev, summary: RunSummary, notebook=None, tag_hash=None):
         key = page.sync_key
         notion_id = prev.notion_page_id
         current = self._retry(lambda: self.publisher.last_edited(notion_id))
@@ -178,13 +219,13 @@ class SyncEngine:
             summary.conflicts += 1
             self.state.log(run_id, key, "conflict", f"notion edited at {current}")
             return
-        edited = self._retry(lambda: self.publisher.update_tags(notion_id, page))
-        self.state.tags_updated(page, edited)
+        edited = self._retry(lambda: self.publisher.update_tags(notion_id, page, notebook))
+        self.state.tags_updated(page, edited, tag_hash)
         self.state.log(run_id, key, "retagged", notion_id)
         summary.retagged += 1
         summary.details.append(f"retagged {page.notebook_name} p{page.page_index + 1}")
 
-    def _create(self, page, transcript, png):
+    def _create(self, page, transcript, png, notebook=None):
         """Create, without duplicating if a timed-out create actually landed in Notion."""
         retried = False
 
@@ -192,8 +233,9 @@ class SyncEngine:
             if retried:
                 existing = self.publisher.find(page.sync_key)
                 if existing:
-                    return existing, self.publisher.update(existing, page, transcript, png), "updated"
-            notion_id, edited = self.publisher.create(page, transcript, png)
+                    edited = self.publisher.update(existing, page, transcript, png, notebook)
+                    return existing, edited, "updated"
+            notion_id, edited = self.publisher.create(page, transcript, png, notebook)
             return notion_id, edited, "created"
 
         def mark():

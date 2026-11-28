@@ -197,6 +197,18 @@ Adding a keyword, drawing a star, or moving a notebook updates these columns on 
 without transcribing the page again. Commas in keywords become spaces (Notion doesn't allow
 them in tags). If you edited a page in Notion, InkBridge leaves it alone and logs a conflict.
 
+### Notebooks database
+
+On its first start, InkBridge creates a **Notebooks** database on the same Notion page as the
+pages database, with one row per notebook (Name, Folder, Path) and a two-way link: each page's
+**Notebook page** column points to its row, and each row's **Pages** column lists its pages.
+Renaming a notebook or moving it to another folder on the tablet updates its row and its pages
+on the next poll, without transcription. The link column is how InkBridge finds the Notebooks
+database again, so keep it (renaming the Notebooks database itself is fine).
+
+Good views: group the Notebooks database by Folder for a tree like the tablet's file list, and
+on the pages database a board grouped by Notebook and sub-grouped by Folder.
+
 ## Before the first full sync
 
 The first sync transcribes every selected page once, and each page is one Claude call. To see
