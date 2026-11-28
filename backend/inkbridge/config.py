@@ -50,6 +50,19 @@ def _date(value: str | None) -> float | None:
     return dt.timestamp()
 
 
+def _list(value: str | None) -> tuple[str, ...]:
+    """Newline- or comma-separated values (HA list options arrive newline-joined)."""
+    if not value:
+        return ()
+    return tuple(v.strip() for v in value.replace(",", "\n").splitlines() if v.strip())
+
+
+def _bool(value: str | None, default: bool) -> bool:
+    if value is None or value == "":
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class Settings:
     source_dir: Path
@@ -75,6 +88,32 @@ class Settings:
     poll_seconds: int = 1800
     notify_url: str | None = None
     http_port: int = 0
+    # Phase 3: Notion -> Supernote PDFs.
+    send_databases: tuple[str, ...] = ()
+    send_inbox_page: str | None = None
+    send_folder_name: str = "InkBridge"
+    send_limit: int = 20
+    send_notes_page: bool = True
+    google_oauth_client: str | None = None
+    google_oauth_client_json: str | None = None
+    google_oauth_token: Path | None = None
+    # Phase 4: pen marks on sent PDFs -> rows in a "Proposed edits" database.
+    annotations: bool = True
+
+    @property
+    def annotations_enabled(self) -> bool:
+        has_sa = bool(self.google_credentials_json) or bool(
+            self.google_credentials and Path(self.google_credentials).is_file()
+        )
+        return self.annotations and self.send_enabled and has_sa
+
+    @property
+    def send_enabled(self) -> bool:
+        return bool(self.send_databases or self.send_inbox_page)
+
+    @property
+    def oauth_token_path(self) -> Path:
+        return self.google_oauth_token or self.db_path.parent / "google-oauth-token.json"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -109,6 +148,17 @@ class Settings:
             poll_seconds=int(os.getenv("INKBRIDGE_POLL_SECONDS", "1800")),
             notify_url=os.getenv("INKBRIDGE_NOTIFY_URL") or None,
             http_port=int(os.getenv("INKBRIDGE_HTTP_PORT", "0")),
+            send_databases=_list(os.getenv("INKBRIDGE_SEND_DATABASES")),
+            send_inbox_page=os.getenv("INKBRIDGE_SEND_INBOX_PAGE") or None,
+            send_folder_name=os.getenv("INKBRIDGE_SEND_FOLDER_NAME") or "InkBridge",
+            send_limit=int(os.getenv("INKBRIDGE_SEND_LIMIT") or "20"),
+            send_notes_page=_bool(os.getenv("INKBRIDGE_SEND_NOTES_PAGE"), True),
+            google_oauth_client=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT") or None,
+            google_oauth_client_json=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT_JSON") or None,
+            google_oauth_token=(
+                Path(v) if (v := os.getenv("INKBRIDGE_GOOGLE_OAUTH_TOKEN")) else None
+            ),
+            annotations=_bool(os.getenv("INKBRIDGE_ANNOTATIONS"), True),
         )
 
     def problems(self) -> list[str]:

@@ -21,7 +21,8 @@ docker compose).
 | Watch Google Drive; sync only changed files and pages | done (Phase 1) |
 | Retries, backoff, `/health`, `/status`, webhook alerts | done (Phase 1) |
 | Docker image, docker compose, Home Assistant local app | done (Phase 1) |
-| Notion → Supernote PDF (kickoff step 7) | Phase 3 |
+| Notion → Supernote PDF: tick a page, it lands in Document/InkBridge on the tablet | built (Phase 3); setup in DEPLOYMENT.md §8 |
+| Annotations back: pen marks on those PDFs become "Proposed edits" rows you Apply or Dismiss | built (Phase 4); DEPLOYMENT.md §9, real `.mark` check pending |
 
 ## Quick start
 
@@ -37,6 +38,7 @@ inkbridge render samples/sample.note --out out/
 inkbridge notion-setup                       # adds InkBridge columns to the test database
 inkbridge sync --limit 1                     # run twice: second run skips the file
 inkbridge watch --port 8080                  # run forever; /status shows progress
+inkbridge pdf <notion page link>             # preview a page as a tablet PDF
 ```
 
 For Google Drive, set `INKBRIDGE_SOURCE=gdrive` plus the Drive settings in `.env.example`.
@@ -48,12 +50,12 @@ For Google Drive, set `INKBRIDGE_SOURCE=gdrive` plus the Drive settings in `.env
 ```
 backend/inkbridge/
   adapters/supernote/   source (local folder) + parser
-  adapters/gdrive/      Google Drive source (service account)
-  adapters/notion/      publisher + Markdown→blocks
+  adapters/gdrive/      Google Drive source (service account) + PDF writer (OAuth drive.file)
+  adapters/notion/      publisher + Markdown→blocks; reader for pages sent to the tablet
   ai/                   transcribers (native text, Claude, chain)
-  rendering/            page → PNG
+  rendering/            page → PNG; Notion page → e-ink PDF
   storage/              SQLite sync state + history
-  sync/                 the engine, retries, watcher loop + alerts
+  sync/                 the engine, Notion → Supernote outbox, retries, watcher loop + alerts
   api/                  FastAPI (health, status, sync, runs)
 docs/                   architecture, sync protocol, security, plan, ADRs
 tests/                  unit (synthetic notebooks, fake Notion) + live integration

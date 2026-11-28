@@ -24,3 +24,5 @@ jobs:
         run: |
           docker buildx build --platform linux/arm64 --load -t inkbridge:arm64 .
           docker run --rm --platform linux/arm64 inkbridge:arm64 python -c "import inkbridge.cli, numpy, PIL; print('ok')"
+          # Pango and fonts for the Notion → PDF renderer are OS packages: prove they load.
+          docker run --rm --platform linux/arm64 inkbridge:arm64 python -c "from weasyprint import HTML; HTML(string='<p style=\"font-family: Charis SIL\">Hi ☐ ☑</p>').write_pdf('/tmp/x.pdf'); print('pdf ok')"

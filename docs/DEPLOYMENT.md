@@ -1,4 +1,4 @@
-# Deploying InkBridge (Phase 1: automatic Drive → Notion sync)
+# Deploying InkBridge (Drive → Notion sync, and Notion → Supernote PDFs)
 
 InkBridge runs as one long-lived container. Every 30 minutes (configurable) it lists your Supernote
 folder in Google Drive, downloads only notebooks whose checksum changed, transcribes only pages whose
@@ -288,6 +288,147 @@ git -C /local_apps/inkbridge pull
 Then **Settings → Apps → InkBridge → Rebuild**. Sync state lives in the app's `/data` and survives
 rebuilds and restores from backup.
 
+## 8. Send Notion pages to the Supernote (Phase 3)
+
+Choose a Notion page, and within one poll (30 minutes) it appears on the tablet as a PDF in
+**Document → InkBridge**, sized to the Manta's screen, black on white, with a wide right margin
+and a lined **Notes** page at the end for handwriting. Edit the page in Notion and the PDF
+updates. One-time setup takes about 15 minutes.
+
+### Why there is a second Google step
+
+The service account from step 1 can read Drive but can't write to it: Google gives service
+accounts no storage of their own, so they can't create files in a personal Drive even when
+they're an Editor on the folder. Sending uses a second, narrower permission instead: Google's
+`drive.file` scope, which lets InkBridge see and change **only files it created itself**. It
+can't open your notebooks or anything else in your Drive.
+
+Because of that, InkBridge creates its own **InkBridge** folder in My Drive and you drag it
+into **Supernote/Document** once. It keeps access after the move.
+
+### 8.1 Google Cloud (same project as the service account)
+
+In [console.cloud.google.com](https://console.cloud.google.com), pick the InkBridge project.
+
+1. **Google Auth Platform** (APIs & Services → OAuth consent screen) → **Get started**. App
+   name `InkBridge`, your email for support and contact, audience **External** → **Create**.
+2. **Data access** → **Add or remove scopes** → filter for `drive.file` → tick
+   `.../auth/drive.file` → **Update** → **Save**. Add no other scopes.
+3. **Audience** → **Publish app** → **Confirm**, so the status reads **In production**. If you
+   leave it in Testing, Google cuts the connection every 7 days. `drive.file` is a
+   non-sensitive scope, so publishing needs no Google review.
+4. **Clients** → **Create client** → type **Desktop app**, name `InkBridge` → **Create** →
+   **Download JSON**.
+5. Put that file next to the service account key, the same way as step 3.4. In the
+   Terminal app run the first line, paste the downloaded file's contents, then press Enter and
+   Ctrl-D:
+
+   ```sh
+   cat > /app_configs/local_inkbridge/google-oauth-client.json
+   chmod 600 /app_configs/local_inkbridge/google-oauth-client.json
+   ```
+
+   The client secret in this file only identifies the app; it can't reach your Drive without
+   the sign-in in 8.4.
+
+### 8.2 Notion: how you'll choose pages
+
+Use either or both.
+
+- **A checkbox in a database (recommended for databases you already use).** Connect the
+  **SuperNote Sync** integration to the database (open it → **•••** → **Connections**), then
+  copy its link (**•••** → **Copy link**). InkBridge adds two columns the first time:
+  **Send to Supernote** (tick it to send) and **Sent to Supernote** (the date it last went).
+- **An inbox page (for any page, in a database or not).** Make a page called
+  `Send to Supernote`, connect the integration to it, and copy its link. Every page you add
+  to it as a sub-page, a "Link to page" block, or an @-mention gets sent.
+
+Either way, the integration needs access to the pages themselves. Access flows down to
+sub-pages, so connecting it to a top-level page (for example **Projects**) covers everything
+under it. If it can't open a page, the status page says so.
+
+### 8.3 App options
+
+Update the app (step 7), then on the **Configuration** tab:
+
+| Option | Value |
+| --- | --- |
+| `send_databases` | One database link per line (from 8.2). |
+| `send_inbox_page` | The inbox page link, or blank. |
+| `send_notes_page` | `true` adds the lined Notes page at the end of each PDF. |
+
+**Save** and **Restart**.
+
+### 8.4 Connect Google Drive and place the folder
+
+1. Open `http://homeassistant.local:8765/drive` and click **Open Google**. Pick your account
+   and allow access. If Google shows "Google hasn't verified this app", click **Advanced →
+   Go to InkBridge**: it's your own app.
+2. Google then sends the browser to a `127.0.0.1` page that doesn't load. That's expected.
+   Copy the full address from the address bar, paste it into the InkBridge page, and press
+   **Connect**.
+3. The page links to the new **InkBridge** folder in My Drive. In
+   [drive.google.com](https://drive.google.com), drag it into **Supernote → Document**.
+4. Tick **Send to Supernote** on one page. Restart the app (it checks on start) or wait for
+   the next poll, then sync the tablet. The PDF is in **Document → InkBridge**.
+
+`/status` shows a `send_to_supernote` section: Drive connection, folder link, what's on the
+tablet, and any errors.
+
+### How sending behaves
+
+| You do | InkBridge does |
+| --- | --- |
+| Tick a page (or link it from the inbox) | Sends `Title.pdf` on the next poll. |
+| Edit the page in Notion | Replaces the PDF in place, if you haven't written on it. |
+| Edit a page you've annotated on the tablet | Leaves your annotated copy alone and sends `Title (v2).pdf` next to it. |
+| Edit only a property it doesn't print | Nothing. |
+| Delete the PDF on the tablet | Doesn't send it again while the page stays ticked. Untick and tick again to resend. |
+| Untick the page | Stops updating it. The PDF stays on the tablet until you delete it. |
+
+Annotations are checked through the service account: InkBridge shares its folder with the
+service account (read-only) when it creates it, so it can see the tablet's `.mark` annotation
+files. If it can't tell, it always makes a new version rather than risk overwriting your
+handwriting.
+
+Each PDF records which Notion block sits where on each page, so your handwriting can come
+back as proposed edits (section 9).
+
+Check a page's look without sending it: `inkbridge pdf <page link> --out page.pdf` on any
+machine with `NOTION_TOKEN` set.
+
+## 9. Annotations back to Notion (Phase 4)
+
+Write on a PDF InkBridge sent, and the change comes back to Notion as a proposal you approve.
+On by default when sending is set up; it needs nothing new beyond the service account key
+(already there) and `anthropic_api_key`. Turn it off with the `annotations` option.
+
+1. On the tablet, open a PDF from Document → InkBridge and write on it: strike out words and
+   write the new ones above, tick boxes, cross out a whole line, write in the margin, or use
+   the Notes page at the end. Close the document and let the tablet sync.
+2. On the next poll (or `POST /annotations` on the status port, or `inkbridge annotations`),
+   InkBridge reads the tablet's `.mark` file, finds the ink added since last time, and asks
+   Claude what each mark means.
+3. Each mark becomes a row in **Proposed edits**, a database InkBridge creates next to your
+   synced-pages database. The row shows the printed text, the proposed text, and a picture of
+   your handwriting on the line.
+4. Set **Status** to **Apply** or **Dismiss**. You can fix the Proposed text (or switch Change,
+   e.g. Note → Add text) before you pick Apply. InkBridge makes the change on its next poll
+   and sets the row to **Applied**.
+
+| Mark on the PDF | Proposed change |
+| --- | --- |
+| Words struck out, new words written in or above | Replace text (rest of the block kept, formatting too) |
+| Whole line or block crossed out | Delete block (restorable from page history) |
+| Box ticked / tick struck out | Tick / Untick the to-do |
+| Arrow or insertion with new text | Add text after the block |
+| Margin note, question, Notes page writing | Note; Apply adds it as a paragraph after the block (or at the end of the page) |
+
+If the block was edited in Notion after the PDF was printed, Apply leaves the page alone and
+sets the row to **Conflict**. The PDF and the `.mark` are only ever read. `/status` shows an
+`annotations` section with the database link, counts per status, and errors.
+`inkbridge annotations --dry-run` prints what would be proposed without writing anything.
+
 ## Alternative: a VPS with docker compose
 
 On any Ubuntu 24.04+ box with Docker:
@@ -305,6 +446,11 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
+To send Notion pages to the tablet (section 8) from a VPS: put the OAuth client file at
+`config/google-oauth-client.json`, set `INKBRIDGE_GOOGLE_OAUTH_CLIENT=/config/google-oauth-client.json`
+and `INKBRIDGE_SEND_DATABASES` / `INKBRIDGE_SEND_INBOX_PAGE` in `.env`, then run
+`docker compose exec inkbridge inkbridge drive-connect` once and follow its prompts.
+
 Update with `git pull && docker compose up -d --build`. The status page binds to localhost only;
 view it with `ssh -L 8765:localhost:8765 <host>` and open `http://localhost:8765/status`. Back up
 `data/`.
@@ -318,6 +464,10 @@ view it with `ssh -L 8765:localhost:8765 <host>` and open `http://localhost:8765
 | Notion `401 unauthorized` | Wrong or revoked Notion token. |
 | Notion `404 object_not_found` | The database isn't connected to the integration. |
 | `conflict` events | Someone edited that Notion page after InkBridge wrote it; InkBridge leaves it alone. |
+| `Send to Supernote: Google Drive isn't connected yet` | Do section 8.4. |
+| `Send to Supernote: Google Drive access was revoked or expired` | The OAuth app is still in Testing (8.1.3), or you removed its access. Publish it, then open `/drive?reconnect=1`. |
+| `Send to Supernote: Notion database …: 404` | Connect the integration to that database (8.2). |
+| PDFs never reach the tablet | The InkBridge folder isn't inside Supernote/Document (8.4.3), or the tablet hasn't synced. |
 | Nothing new appears | The tablet hasn't uploaded yet. Check the file's modified time in Drive and `modified_after`. |
 
 A file that fails is retried after 5 minutes, then 10, 20 and so on up to every 6 hours, until it

@@ -66,14 +66,31 @@ class Notifier:
 
 
 class Watcher:
-    def __init__(self, engine, state, poll_seconds: int, notifier: Notifier) -> None:
+    def __init__(
+        self, engine, state, poll_seconds: int, notifier: Notifier, outbox_factory=None,
+        annotations_factory=None,
+    ) -> None:
+        """`outbox_factory()` builds the Notion → Supernote sender (None: sending is off).
+        It is rebuilt after a failure, so connecting Drive later needs no restart."""
         self.engine = engine
         self.state = state
         self.poll_seconds = poll_seconds
         self.notifier = notifier
+        self.outbox_factory = outbox_factory
+        self._outbox = None
+        self.annotations_factory = annotations_factory
+        self._annotations = None
         self.stop = threading.Event()
 
     def poll_once(self) -> None:
+        errors = self._poll_notebooks()
+        if self.outbox_factory:
+            errors += self._poll_send()
+        if self.annotations_factory:
+            errors += self._poll_annotations()
+        self.notifier.report(errors)
+
+    def _poll_notebooks(self) -> list[str]:
         started = _now()
         self.state.set_meta(last_poll_at=started, poll_seconds=str(self.poll_seconds))
         try:
@@ -81,8 +98,7 @@ class Watcher:
         except Exception as exc:
             log.exception("poll failed")
             self.state.set_meta(last_poll_error=f"{started} {exc}"[:1000])
-            self.notifier.report([f"Could not read the source: {exc}"])
-            return
+            return [f"Could not read the source: {exc}"]
         self.state.set_meta(last_ok_at=_now(), last_poll_error=None)
         if (
             summary.created or summary.updated or summary.retagged
@@ -93,10 +109,50 @@ class Watcher:
                 summary.created, summary.updated, summary.retagged, summary.skipped,
                 summary.conflicts, summary.errors,
             )
-        failing = [
-            f"{f['rel_path']}: {f['last_error']}" for f in self.state.failing_files()
-        ]
-        self.notifier.report(failing)
+        return [f"{f['rel_path']}: {f['last_error']}" for f in self.state.failing_files()]
+
+    def _poll_send(self) -> list[str]:
+        from inkbridge.adapters.gdrive.writer import DriveAuthError
+
+        try:
+            if self._outbox is None:
+                self._outbox = self.outbox_factory()
+            s = self._outbox.run()
+        except DriveAuthError as exc:
+            self._outbox = None
+            self.state.set_meta(send_auth=str(exc)[:500], send_last_at=_now())
+            return [f"Send to Supernote: {exc}"]
+        except Exception as exc:
+            log.exception("send pass failed")
+            self._outbox = None
+            self.state.set_meta(send_last_errors=str(exc)[:1000], send_last_at=_now())
+            return [f"Send to Supernote: {exc}"]
+        self.state.set_meta(send_auth=None)
+        if s.sent or s.updated or s.versioned or s.removed or s.errors:
+            log.info(
+                "send: sent=%d updated=%d new-version=%d unchanged=%d removed=%d errors=%d",
+                s.sent, s.updated, s.versioned, s.unchanged, s.removed, s.errors,
+            )
+        return [f"Send to Supernote: {m}" for m in s.messages]
+
+    def _poll_annotations(self) -> list[str]:
+        try:
+            if self._annotations is None:
+                self._annotations = self.annotations_factory()
+            a = self._annotations.run()
+        except Exception as exc:
+            log.exception("annotation pass failed")
+            self._annotations = None
+            self.state.set_meta(marks_last_errors=str(exc)[:1000], marks_last_at=_now())
+            return [f"Annotations: {exc}"]
+        self.state.set_meta(marks_last_at=_now(), marks_last_errors="\n".join(a.messages[:10]) or None)
+        if a.files or a.applied or a.dismissed or a.conflicts or a.errors:
+            log.info(
+                "annotations: files=%d pages=%d proposed=%d applied=%d dismissed=%d "
+                "conflicts=%d errors=%d",
+                a.files, a.pages, a.proposed, a.applied, a.dismissed, a.conflicts, a.errors,
+            )
+        return [f"Annotations: {m}" for m in a.messages]
 
     def run_forever(self) -> None:
         log.info(
