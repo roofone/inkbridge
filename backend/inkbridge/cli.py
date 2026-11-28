@@ -1,5 +1,5 @@
 """Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync|list|watch|
-pdf|send|drive-connect`."""
+pdf|send|annotations|drive-connect`."""
 
 from __future__ import annotations
 
@@ -174,7 +174,16 @@ def _watch(args) -> int:
         def factory():
             return build_outbox(s, state)
 
-    Watcher(engine, state, s.poll_seconds, Notifier(s.notify_url), factory).run_forever()
+    marks = None
+    if s.annotations_enabled:
+        from inkbridge.runtime import build_annotations
+
+        def marks():
+            return build_annotations(s, state)
+
+    Watcher(
+        engine, state, s.poll_seconds, Notifier(s.notify_url), factory, annotations_factory=marks
+    ).run_forever()
     return 0
 
 
@@ -214,6 +223,22 @@ def _send(args) -> int:
     meta = state.get_meta()
     if url := meta.get("send_folder_url"):
         print(f"Drive folder: {url}  (it must sit inside Supernote/Document)")
+    return 1 if summary.errors else 0
+
+
+def _annotations(args) -> int:
+    """One Supernote → Notion pass: read pen marks on sent PDFs, propose edits, apply approved."""
+    from inkbridge.runtime import build_annotations
+    from inkbridge.storage.state import StateStore
+
+    s = Settings.from_env()
+    if not s.annotations_enabled:
+        print("Needs send_databases or send_inbox_page, the service account key, and "
+              "annotations on.", file=sys.stderr)
+        return 2
+    state = StateStore(s.db_path)
+    summary = build_annotations(s, state).run(dry_run=args.dry_run)
+    print(json.dumps(asdict(summary), indent=2, ensure_ascii=False))
     return 1 if summary.errors else 0
 
 
@@ -290,6 +315,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("send", help="send chosen Notion pages to the Supernote once")
     p.set_defaults(fn=_send)
+
+    p = sub.add_parser("annotations", help="turn pen marks on sent PDFs into proposed edits once")
+    p.add_argument("--dry-run", action="store_true",
+                   help="print what would be proposed; write nothing to Notion or state")
+    p.set_defaults(fn=_annotations)
 
     p = sub.add_parser("drive-connect", help="allow InkBridge to write its PDFs to Google Drive")
     p.set_defaults(fn=_drive_connect)

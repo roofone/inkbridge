@@ -87,6 +87,32 @@ CREATE TABLE IF NOT EXISTS tasks (
     done           INTEGER NOT NULL,
     updated_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mark_files (
+    drive_file_id  TEXT PRIMARY KEY,           -- the PDF this annotation file belongs to
+    mark_file_id   TEXT,
+    fingerprint    TEXT NOT NULL,              -- md5 of the .mark last read in full
+    updated_at     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mark_pages (
+    drive_file_id  TEXT NOT NULL,
+    pdf_page       INTEGER NOT NULL,
+    ink_png        BLOB NOT NULL,              -- ink already turned into proposals
+    updated_at     TEXT NOT NULL,
+    PRIMARY KEY (drive_file_id, pdf_page)
+);
+CREATE TABLE IF NOT EXISTS proposals (
+    row_id         TEXT PRIMARY KEY,           -- the Proposed edits row in Notion
+    drive_file_id  TEXT NOT NULL,
+    pdf_page       INTEGER NOT NULL,
+    notion_page_id TEXT NOT NULL,
+    block_id       TEXT,
+    action         TEXT NOT NULL,
+    printed        TEXT NOT NULL,
+    status         TEXT NOT NULL,              -- New | Applied | Dismissed | Conflict | Failed
+    result         TEXT,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -408,6 +434,72 @@ class StateStore:
             "SELECT * FROM sent_files WHERE drive_file_id = ?", (drive_file_id,)
         ).fetchone()
         return dict(row) if row else None
+
+    def sent_files(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM sent_files ORDER BY sent_at")]
+
+    # --- annotations (Phase 4) -----------------------------------------------------
+    def mark_fingerprint(self, drive_file_id: str) -> str | None:
+        row = self.db.execute(
+            "SELECT fingerprint FROM mark_files WHERE drive_file_id = ?", (drive_file_id,)
+        ).fetchone()
+        return row["fingerprint"] if row else None
+
+    def save_mark(self, drive_file_id: str, mark_file_id: str, fingerprint: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO mark_files VALUES (?,?,?,?)",
+            (drive_file_id, mark_file_id, fingerprint, _now()),
+        )
+        self.db.commit()
+
+    def mark_ink(self, drive_file_id: str, pdf_page: int) -> bytes | None:
+        row = self.db.execute(
+            "SELECT ink_png FROM mark_pages WHERE drive_file_id = ? AND pdf_page = ?",
+            (drive_file_id, pdf_page),
+        ).fetchone()
+        return row["ink_png"] if row else None
+
+    def save_mark_ink(self, drive_file_id: str, pdf_page: int, png: bytes) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO mark_pages VALUES (?,?,?,?)",
+            (drive_file_id, pdf_page, png, _now()),
+        )
+        self.db.commit()
+
+    def add_proposal(
+        self, row_id: str, drive_file_id: str, pdf_page: int, notion_page_id: str,
+        block_id: str | None, action: str, printed: str,
+    ) -> None:
+        now = _now()
+        self.db.execute(
+            "INSERT OR REPLACE INTO proposals VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (row_id, drive_file_id, pdf_page, notion_page_id, block_id, action, printed,
+             "New", None, now, now),
+        )
+        self.db.commit()
+
+    def get_proposal(self, row_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM proposals WHERE row_id = ?", (row_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_proposal(self, row_id: str, status: str, result: str | None = None) -> None:
+        self.db.execute(
+            "UPDATE proposals SET status = ?, result = ?, updated_at = ? WHERE row_id = ?",
+            (status, result, _now(), row_id),
+        )
+        self.db.commit()
+
+    def proposal_counts(self) -> dict[str, int]:
+        rows = self.db.execute("SELECT status, COUNT(*) n FROM proposals GROUP BY status")
+        return {r["status"]: r["n"] for r in rows}
+
+    def event(self, sync_key: str, action: str, detail: str | None = None) -> None:
+        """An event outside a notebook sync run (run 0), e.g. a Phase 4 conflict."""
+        self.db.execute(
+            "INSERT INTO events (run_id, at, sync_key, action, detail) VALUES (0,?,?,?,?)",
+            (_now(), sync_key, action, detail),
+        )
+        self.db.commit()
 
     # --- status -------------------------------------------------------------------
     def set_meta(self, **values: str | None) -> None:
