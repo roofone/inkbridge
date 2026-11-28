@@ -5,6 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from inkbridge.config import Settings
+from inkbridge.sync.selection import Selection
+
+
+def build_selection(s: Settings) -> Selection:
+    return Selection.from_strings(s.include, s.exclude)
 
 
 def build_source(s: Settings, source_dir: str | Path | None = None):
@@ -12,7 +17,7 @@ def build_source(s: Settings, source_dir: str | Path | None = None):
         from inkbridge.adapters.gdrive import DriveSource
 
         return DriveSource.from_service_account(
-            s.google_credentials, s.drive_folder_id, s.modified_after
+            s.google_credentials, s.drive_folder_id, s.modified_after, s.google_credentials_json
         )
     from inkbridge.adapters.supernote.source import LocalFolderSource
 
@@ -33,4 +38,5 @@ def build_engine(s: Settings, *, source_dir=None, page_limit: int | None = None,
         transcriber=build_transcriber(s.transcriber, s.anthropic_api_key, s.claude_model),
         state=state or StateStore(s.db_path),
         page_limit=s.page_limit if page_limit is None else page_limit,
+        selection=build_selection(s),
     )

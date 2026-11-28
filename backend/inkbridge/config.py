@@ -37,6 +37,8 @@ def load_options_file(path: str | None = None) -> None:
         name = key.upper()
         if not name.startswith("NOTION_"):
             name = f"INKBRIDGE_{name}"
+        if isinstance(value, list):  # HA list options, e.g. include: [Work, Journal]
+            value = "\n".join(str(v) for v in value)
         os.environ.setdefault(name, str(value))
 
 
@@ -63,6 +65,10 @@ class Settings:
     source: str = "local"
     drive_folder_id: str | None = None
     google_credentials: str | None = None
+    # The key file's contents (raw JSON or base64), for hosts that only offer env vars.
+    google_credentials_json: str | None = None
+    include: str | None = None
+    exclude: str | None = None
     modified_after: float | None = None
     poll_seconds: int = 1800
     notify_url: str | None = None
@@ -92,6 +98,9 @@ class Settings:
                 or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
                 or None
             ),
+            google_credentials_json=os.getenv("INKBRIDGE_GOOGLE_CREDENTIALS_JSON") or None,
+            include=os.getenv("INKBRIDGE_INCLUDE") or None,
+            exclude=os.getenv("INKBRIDGE_EXCLUDE") or None,
             modified_after=_date(os.getenv("INKBRIDGE_MODIFIED_AFTER")),
             poll_seconds=int(os.getenv("INKBRIDGE_POLL_SECONDS", "1800")),
             notify_url=os.getenv("INKBRIDGE_NOTIFY_URL") or None,
@@ -108,7 +117,9 @@ class Settings:
         if self.source == "gdrive":
             if not self.drive_folder_id:
                 out.append("INKBRIDGE_DRIVE_FOLDER_ID is not set")
-            if not self.google_credentials:
+            if self.google_credentials_json:
+                pass
+            elif not self.google_credentials:
                 out.append("INKBRIDGE_GOOGLE_CREDENTIALS (service account JSON path) is not set")
             elif not Path(self.google_credentials).is_file():
                 out.append(f"Google credentials file not found: {self.google_credentials}")
