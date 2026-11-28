@@ -24,7 +24,7 @@ database, and shows that reruns create no duplicates.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev,server]"
-cp .env.example .env          # fill in NOTION_TOKEN, NOTION_DATA_SOURCE_ID, optional ANTHROPIC_API_KEY
+cp .env.example .env          # fill in NOTION_TOKEN, NOTION_DATA_SOURCE_ID, optional INKBRIDGE_ANTHROPIC_API_KEY
 pytest                        # unit tests, no network
 
 inkbridge sample --out samples/sample.note   # synthetic notebook if you have no device file

@@ -7,7 +7,7 @@ name = "inkbridge"
 version = "0.0.1"
 description = "Private sync between Supernote notebooks and Notion"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 license = "Apache-2.0"
 dependencies = [
   "supernote>=0.28,<0.29",

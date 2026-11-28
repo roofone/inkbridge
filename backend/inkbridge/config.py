@@ -38,6 +38,10 @@ class Settings:
             notion_token=os.getenv("NOTION_TOKEN") or _injected_placeholder(),
             notion_data_source_id=os.getenv("NOTION_DATA_SOURCE_ID") or None,
             transcriber=os.getenv("INKBRIDGE_TRANSCRIBER", "auto"),
-            anthropic_api_key=os.getenv("ANTHROPIC_API_KEY") or None,
+            anthropic_api_key=(
+                os.getenv("INKBRIDGE_ANTHROPIC_API_KEY")
+                or os.getenv("ANTHROPIC_API_KEY")
+                or None
+            ),
             claude_model=os.getenv("INKBRIDGE_CLAUDE_MODEL", "claude-opus-5-5"),
         )
