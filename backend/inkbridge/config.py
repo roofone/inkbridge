@@ -95,6 +95,15 @@ class Settings:
     google_oauth_client: str | None = None
     google_oauth_client_json: str | None = None
     google_oauth_token: Path | None = None
+    # Phase 4: pen marks on sent PDFs -> rows in a "Proposed edits" database.
+    annotations: bool = True
+
+    @property
+    def annotations_enabled(self) -> bool:
+        has_sa = bool(self.google_credentials_json) or bool(
+            self.google_credentials and Path(self.google_credentials).is_file()
+        )
+        return self.annotations and self.send_enabled and has_sa
 
     @property
     def send_enabled(self) -> bool:
@@ -146,6 +155,7 @@ class Settings:
             google_oauth_token=(
                 Path(v) if (v := os.getenv("INKBRIDGE_GOOGLE_OAUTH_TOKEN")) else None
             ),
+            annotations=_bool(os.getenv("INKBRIDGE_ANNOTATIONS"), True),
         )
 
     def problems(self) -> list[str]:

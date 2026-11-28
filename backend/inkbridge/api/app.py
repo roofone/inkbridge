@@ -59,6 +59,22 @@ def status() -> dict:
             r for r in st.recent_runs(50) if r["created"] or r["updated"] or r["errors"]
         ][:10],
         "send_to_supernote": _send_status(st, meta),
+        "annotations": _marks_status(st, meta),
+    }
+
+
+def _marks_status(st: StateStore, meta: dict) -> dict:
+    s = Settings.from_env()
+    if not s.annotations_enabled:
+        return {"enabled": False}
+    ds = meta.get("review_data_source_id")
+    return {
+        "enabled": True,
+        "claude": "ok" if s.anthropic_api_key else "missing anthropic_api_key",
+        "review_database": f"https://www.notion.so/{ds.replace('-', '')}" if ds else None,
+        "last_run_at": meta.get("marks_last_at"),
+        "last_errors": (meta.get("marks_last_errors") or "").splitlines(),
+        "proposals": st.proposal_counts(),
     }
 
 
@@ -91,6 +107,17 @@ def send() -> dict:
     if not s.send_enabled:
         raise HTTPException(400, "set send_databases or send_inbox_page first")
     return asdict(build_outbox(s, _state()).run())
+
+
+@app.post("/annotations")
+def annotations() -> dict:
+    """Read new pen marks and apply approved edits now instead of waiting for the next poll."""
+    from inkbridge.runtime import build_annotations
+
+    s = Settings.from_env()
+    if not s.annotations_enabled:
+        raise HTTPException(400, "annotations need sending set up and the service account key")
+    return asdict(build_annotations(s, _state()).run())
 
 
 # --- connecting Google Drive for writing (one time) ---------------------------------

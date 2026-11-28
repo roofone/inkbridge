@@ -22,6 +22,9 @@ dependencies = [
   "requests>=2.31",
   # Phase 3: Notion page -> e-ink PDF. Needs Pango from the OS (see Dockerfile).
   "weasyprint>=66",
+  # Phase 4: rasterize a sent PDF page under the tablet's annotation layer.
+  "pypdfium2>=4.30",
+  "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
