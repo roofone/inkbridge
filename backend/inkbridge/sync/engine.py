@@ -13,6 +13,7 @@ from inkbridge.models import NotebookFile, RunSummary
 from inkbridge.rendering.png import render_page_png
 from inkbridge.storage.state import StateStore
 from inkbridge.sync.retry import retry
+from inkbridge.sync.selection import Selection
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ class SyncEngine:
         page_limit: int = 0,
         retry_attempts: int = 4,
         retry_delay: float = 2.0,
+        selection: Selection | None = None,
     ) -> None:
         self.source = source
         self.publisher = publisher
@@ -40,6 +42,7 @@ class SyncEngine:
         self.page_limit = page_limit
         self.retry_attempts = retry_attempts
         self.retry_delay = retry_delay
+        self.selection = selection or Selection()
 
     def _retry(self, fn, on_retry=None):
         return retry(fn, self.retry_attempts, self.retry_delay, on_retry=on_retry)
@@ -73,6 +76,8 @@ class SyncEngine:
         now = datetime.now(UTC)
         notebooks = self._retry(lambda: list(self.source.list_notebooks()))
         for nb_file in notebooks:
+            if not self.selection.wants(nb_file.rel_path):
+                continue
             if self.page_limit and worked >= self.page_limit:
                 break  # the rest waits for the next run; those files stay unmarked
             if self._file_is_current(nb_file, now):

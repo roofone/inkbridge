@@ -24,6 +24,8 @@ options:
   anthropic_api_key: ""
   drive_folder_id: ""
   modified_after: ""
+  include: []
+  exclude: []
   notify_url: ""
   poll_seconds: 1800
   transcriber: auto
@@ -33,6 +35,10 @@ schema:
   anthropic_api_key: password?
   drive_folder_id: str?
   modified_after: str?
+  include:
+    - str
+  exclude:
+    - str
   notify_url: str?
   poll_seconds: int(60,86400)
   transcriber: list(auto|claude|native|off)

@@ -30,6 +30,17 @@ class DriveError(RuntimeError):
     pass
 
 
+def parse_key(value: str) -> dict:
+    """Service account key as raw JSON or base64-encoded JSON."""
+    import base64
+    import json
+
+    text = value.strip()
+    if not text.startswith("{"):
+        text = base64.b64decode(text).decode()
+    return json.loads(text)
+
+
 def _ts(value: str) -> float:
     return datetime.fromisoformat(value).timestamp()
 
@@ -43,14 +54,24 @@ class DriveSource:
 
     @classmethod
     def from_service_account(
-        cls, credentials_file: str, folder_id: str, modified_after: float | None = None
+        cls,
+        credentials_file: str | None,
+        folder_id: str,
+        modified_after: float | None = None,
+        credentials_json: str | None = None,
     ) -> DriveSource:
+        """Key from a file, or from its contents (raw JSON or base64) when given."""
         from google.auth.transport.requests import AuthorizedSession
         from google.oauth2 import service_account
 
-        creds = service_account.Credentials.from_service_account_file(
-            credentials_file, scopes=SCOPES
-        )
+        if credentials_json:
+            creds = service_account.Credentials.from_service_account_info(
+                parse_key(credentials_json), scopes=SCOPES
+            )
+        else:
+            creds = service_account.Credentials.from_service_account_file(
+                credentials_file, scopes=SCOPES
+            )
         return cls(AuthorizedSession(creds), folder_id, modified_after)
 
     def _get(self, url: str, **params):
