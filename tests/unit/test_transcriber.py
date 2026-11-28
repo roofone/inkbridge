@@ -72,3 +72,12 @@ def test_prompt_points_at_marked_headings():
     )
     prompt = build_prompt(marked)
     assert prompt.index("level 1: box left=10, top=100") < prompt.index("level 2: box left=10, top=500")
+
+
+def test_prompt_points_at_stars_and_knows_serif_ones():
+    from inkbridge.ai.transcriber import PROMPT, build_prompt
+    from inkbridge.models import PageRecord
+
+    assert "draws 1 with serifs" in PROMPT
+    page = PageRecord("F", "n", "n.note", "P", 0, (), (), None, "h", True, ((10, 20, 30, 40),))
+    assert "star at left=10, top=20, right=30, bottom=40" in build_prompt(page)
