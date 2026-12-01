@@ -1,21 +1,94 @@
-"""Minimal HTTP surface: health, status, trigger a sync, run history.
+"""Minimal HTTP surface: health, status, trigger a sync, run history, Drive sign-in.
 
-`inkbridge watch` serves this on INKBRIDGE_HTTP_PORT. There is no auth: keep the port on
-your LAN (the Home Assistant app and docker-compose bind it that way).
+`inkbridge watch` serves this on INKBRIDGE_HTTP_PORT. The app has no login of its own. On
+Home Assistant it is opened through ingress (the sidebar), so HA's login guards it, and
+requests from anywhere else are refused unless `lan_access` is on. See `gate` below.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from inkbridge.config import Settings
 from inkbridge.storage.state import StateStore
 
-app = FastAPI(title="InkBridge", version="0.1.0")
+log = logging.getLogger(__name__)
+
+app = FastAPI(title="InkBridge", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+
+# Home Assistant's Supervisor proxies ingress (sidebar) requests from this address, after
+# checking the user's HA login.
+INGRESS_PROXY = "172.30.32.2"
+LOOPBACK = {"127.0.0.1", "::1"}
+
+
+def _host_ok(host: str, extra: tuple[str, ...]) -> bool:
+    """Hosts a DNS-rebinding page can't pose as: IP literals, single-label names
+    (homeassistant, localhost), mDNS/home names, and any the user allows."""
+    import ipaddress
+
+    name = host.strip().lower()
+    if name.startswith("["):  # [::1]:8080
+        name = name[1 : name.find("]")]
+    elif name.count(":") == 1:
+        name = name.rsplit(":", 1)[0]
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    name = name.rstrip(".")
+    return (
+        bool(name)
+        and ("." not in name or name.endswith((".local", ".home.arpa")) or name in extra)
+    )
+
+
+def check_request(
+    client: str | None, host: str, origin: str | None, method: str, s: Settings
+) -> str | None:
+    """Why a request is refused, or None to let it through."""
+    from urllib.parse import urlparse
+
+    if client == INGRESS_PROXY:
+        return None  # HA checked the login
+    if client not in LOOPBACK and not s.lan_access:
+        return ("Open InkBridge from the Home Assistant sidebar. Direct access is off "
+                "(app option lan_access).")
+    if not _host_ok(host, s.allowed_hosts):
+        return f"Unknown host {host!r}. Add it to the app option allowed_hosts if it's yours."
+    if method not in ("GET", "HEAD") and origin and urlparse(origin).netloc.lower() != host.lower():
+        return "Cross-site request refused."
+    return None
+
+
+@app.middleware("http")
+async def gate(request: Request, call_next):
+    s = Settings.from_env()
+    why = check_request(
+        request.client.host if request.client else None,
+        request.headers.get("host", ""),
+        request.headers.get("origin"),
+        request.method,
+        s,
+    )
+    if why:
+        return PlainTextResponse(why, status_code=403)
+    return await call_next(request)
+
+
+def _base(request: Request) -> str:
+    """Path prefix for links: HA ingress serves the app under /api/hassio_ingress/<token>."""
+    if request.client and request.client.host == INGRESS_PROXY:
+        import html
+
+        return html.escape(request.headers.get("x-ingress-path", "").rstrip("/"), quote=True)
+    return ""
 
 
 def _state() -> StateStore:
@@ -26,6 +99,16 @@ def _age(ts: str | None) -> float | None:
     if not ts:
         return None
     return (datetime.now(UTC) - datetime.fromisoformat(ts)).total_seconds()
+
+
+@app.get("/", response_class=HTMLResponse)
+def index(request: Request):
+    b = _base(request)
+    return _html(
+        f'<p><a href="{b}/status">Status</a> (JSON): last check, errors, what\'s on the '
+        f'tablet.</p><p><a href="{b}/drive">Google Drive for sending</a></p>',
+        title="InkBridge",
+    )
 
 
 @app.get("/health")
@@ -121,20 +204,20 @@ def annotations() -> dict:
 
 
 # --- connecting Google Drive for writing (one time) ---------------------------------
-_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>InkBridge: Google Drive</title>
+_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>InkBridge</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>body{{font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}}
 input[type=text]{{width:100%;padding:.5em;font-size:1em}}button{{padding:.5em 1.2em;font-size:1em}}
-code{{background:#eee;padding:0 .2em}}</style></head><body><h1>Google Drive for sending</h1>
+code{{background:#eee;padding:0 .2em}}</style></head><body><h1>{title}</h1>
 {body}</body></html>"""
 
 
-def _html(body: str, status: int = 200) -> HTMLResponse:
-    return HTMLResponse(_PAGE.format(body=body), status_code=status)
+def _html(body: str, status: int = 200, title: str = "Google Drive for sending") -> HTMLResponse:
+    return HTMLResponse(_PAGE.format(body=body, title=title), status_code=status)
 
 
 @app.get("/drive", response_class=HTMLResponse)
-def drive(reconnect: bool = False):
+def drive(request: Request, reconnect: bool = False):
     import html
     import json
 
@@ -151,6 +234,7 @@ def drive(reconnect: bool = False):
             "as <code>google-oauth-client.json</code> (next to the service account key), then "
             "reload this page. See docs/DEPLOYMENT.md, “Send Notion pages to the Supernote”.</p>"
         )
+    b = _base(request)
     st = _state()
     token = TokenStore(s.oauth_token_path).load()
     if token and not reconnect:
@@ -160,9 +244,12 @@ def drive(reconnect: bool = False):
             "sit inside <b>Supernote/Document</b> for the tablet to get the PDFs.</p>"
             if folder else "<p>The InkBridge folder appears in My Drive after the next check.</p>"
         )
+        account = token.get("account")
+        who = f" as <b>{html.escape(account)}</b>" if account else ""
         return _html(
-            f"<p>✅ Connected since {html.escape(token.get('connected_at', '?'))}.</p>{where}"
-            '<p><a href="/drive?reconnect=1">Connect again</a> (only if Google revoked access)</p>'
+            f"<p>✅ Connected{who} since {html.escape(token.get('connected_at', '?'))}.</p>"
+            f'{where}<p><a href="{b}/drive?reconnect=1">Connect again</a> (only if Google '
+            "revoked access)</p>"
         )
     url, pending = start_auth(client)
     st.set_meta(send_oauth_pending=json.dumps(pending))
@@ -172,38 +259,62 @@ def drive(reconnect: bool = False):
         "<li>Google then sends the browser to a <code>127.0.0.1</code> page that doesn't "
         "load. That's expected.</li>"
         "<li>Copy that page's full address from the address bar and paste it here:</li></ol>"
-        '<form action="/drive/finish" method="get"><input type="text" name="url" '
+        f'<form action="{b}/drive/finish" method="post"><input type="text" name="url" '
         'placeholder="http://127.0.0.1:8765/inkbridge?state=…&code=…" autofocus> '
         "<p><button>Connect</button></p></form>"
     )
 
 
-@app.get("/drive/finish", response_class=HTMLResponse)
-def drive_finish(url: str):
+@app.post("/drive/finish", response_class=HTMLResponse)
+async def drive_finish(request: Request):
+    """POST, so the pasted address (holding the one-time code) stays out of access logs."""
+    from urllib.parse import parse_qs
+
+    from starlette.concurrency import run_in_threadpool
+
+    form = parse_qs((await request.body()).decode(errors="replace"))
+    url = (form.get("url") or [""])[0]
+    return await run_in_threadpool(_drive_finish, url, _base(request))
+
+
+def _drive_finish(url: str, b: str) -> HTMLResponse:
     import html
     import json
 
     from inkbridge.adapters.gdrive.writer import (
         TokenStore,
+        account_email,
         finish_auth,
         load_client,
         parse_pasted,
     )
+    from inkbridge.sync.watcher import Notifier
 
     s = Settings.from_env()
     st = _state()
     pending = json.loads(st.get_meta().get("send_oauth_pending") or "null")
     if not pending:
-        return _html('<p>Start from <a href="/drive">/drive</a>.</p>', 400)
+        return _html(f'<p>Start from <a href="{b}/drive">the Drive page</a>.</p>', 400)
     try:
         client = load_client(s.google_oauth_client, s.google_oauth_client_json)
         code = parse_pasted(url, pending["state"])
-        TokenStore(s.oauth_token_path).save(finish_auth(client, code, pending["verifier"]))
+        token = finish_auth(client, code, pending["verifier"])
     except Exception as exc:  # noqa: BLE001 - show the reason, let them retry
         return _html(
-            f'<p>❌ {html.escape(str(exc))}</p><p><a href="/drive">Try again</a></p>', 400
+            f'<p>❌ {html.escape(str(exc))}</p><p><a href="{b}/drive">Try again</a></p>', 400
         )
+    token["account"] = account_email(client, token)
+    previous = (TokenStore(s.oauth_token_path).load() or {}).get("account")
+    TokenStore(s.oauth_token_path).save(token)
     st.set_meta(send_oauth_pending=None, send_auth=None)
+    who = token["account"] or "an unknown account"
+    msg = f"Google Drive sending is now connected as {who}"
+    if previous and previous != token["account"]:
+        msg += f" (was {previous})"
+    log.warning("%s", msg)
+    Notifier(s.notify_url).send(
+        "InkBridge: Google Drive connected", msg + ". If this wasn't you, reconnect now.", []
+    )
     folder = ""
     if s.send_enabled:
         try:
@@ -218,7 +329,8 @@ def drive_finish(url: str):
             )
         except Exception as exc:  # noqa: BLE001
             folder = f"<p>Connected, but the folder couldn't be made yet: {html.escape(str(exc))}</p>"
-    return _html(f"<p>✅ Google Drive connected.</p>{folder}")
+    shown = f" as <b>{html.escape(token['account'])}</b>" if token["account"] else ""
+    return _html(f"<p>✅ Google Drive connected{shown}.</p>{folder}")
 
 
 @app.get("/runs")

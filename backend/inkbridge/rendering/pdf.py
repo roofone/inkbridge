@@ -305,6 +305,51 @@ def content_hash(page_html_text: str) -> str:
     return hashlib.sha256(stable.encode()).hexdigest()
 
 
+MAX_REDIRECTS = 5
+
+
+def check_public_url(url: str, resolve=None) -> None:
+    """Refuse URLs that would make InkBridge call into the home network (SSRF): an image
+    link in a Notion page must be https and every address its host resolves to public."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    p = urlparse(url)
+    if p.scheme != "https" or not p.hostname:
+        raise ValueError("only https image links are fetched")
+    resolve = resolve or (lambda h, port: [i[4][0] for i in socket.getaddrinfo(h, port)])
+    addrs = resolve(p.hostname, p.port or 443)
+    if not addrs:
+        raise ValueError(f"{p.hostname} doesn't resolve")
+    for a in addrs:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        if not ip.is_global:
+            raise ValueError(f"{p.hostname} points into a private network ({ip})")
+
+
+def _download(url: str, timeout: float, resolve=None) -> bytes:
+    """GET with redirects followed by hand, so each hop is checked too."""
+    from urllib.parse import urljoin
+
+    import httpx
+
+    for _ in range(MAX_REDIRECTS + 1):
+        check_public_url(url, resolve)
+        with httpx.stream("GET", url, timeout=timeout, follow_redirects=False) as r:
+            if r.is_redirect:
+                url = urljoin(url, r.headers["location"])
+                continue
+            r.raise_for_status()
+            data = bytearray()
+            for chunk in r.iter_bytes():
+                data += chunk
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise ValueError("image too large")
+            return bytes(data)
+    raise ValueError("too many redirects")
+
+
 def fetch_image(url: str, timeout: float = 30) -> str | None:
     """Download an image and return a grayscale PNG/JPEG data URI no wider than the screen.
 
@@ -314,18 +359,11 @@ def fetch_image(url: str, timeout: float = 30) -> str | None:
     import base64
     import io
 
-    import httpx
     from PIL import Image
 
     try:
-        with httpx.stream("GET", url, timeout=timeout, follow_redirects=True) as r:
-            r.raise_for_status()
-            data = bytearray()
-            for chunk in r.iter_bytes():
-                data += chunk
-                if len(data) > MAX_IMAGE_BYTES:
-                    raise ValueError("image too large")
-        img = Image.open(io.BytesIO(bytes(data)))
+        data = _download(url, timeout)
+        img = Image.open(io.BytesIO(data))
         img.thumbnail((1600, 2200))
         img = img.convert("L")
         buf = io.BytesIO()
@@ -336,13 +374,31 @@ def fetch_image(url: str, timeout: float = 30) -> str | None:
         return None
 
 
+def _data_only_fetcher():
+    """WeasyPrint may load only the data: URIs InkBridge embedded; never file:// or the
+    network, whatever ends up in the HTML."""
+    try:
+        from weasyprint import URLFetcher
+
+        return URLFetcher(allowed_protocols=["data"])
+    except ImportError:  # WeasyPrint < 67
+        from weasyprint import default_url_fetcher
+
+        def fetch(url, *args, **kwargs):
+            if not url.startswith("data:"):
+                raise ValueError(f"InkBridge doesn't let the PDF load {url[:60]}")
+            return default_url_fetcher(url, *args, **kwargs)
+
+        return fetch
+
+
 def render(doc: PageDoc, notes_page: bool = True, fetch=fetch_image) -> RenderedPdf:
     from weasyprint import HTML
 
     stable, snapshot = page_html(doc, notes_page)
     images = {u: fetch(u) for u in dict.fromkeys(image_urls(doc.blocks))}
     markup, _ = page_html(doc, notes_page, image_src=lambda u: images.get(u) or "")
-    rendered = HTML(string=markup).render()
+    rendered = HTML(string=markup, url_fetcher=_data_only_fetcher()).render()
     page_map: dict[int, list[list]] = {}
     for n, page in enumerate(rendered.pages, start=1):
         rows = [

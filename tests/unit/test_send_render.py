@@ -300,5 +300,6 @@ def test_drive_page_without_client(tmp_path, monkeypatch):
     monkeypatch.setenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT", str(tmp_path / "c.json"))
     page = c.get("/drive").text
     assert "accounts.google.com" in page and "/drive/finish" in page
-    bad = c.get("/drive/finish", params={"url": "http://127.0.0.1:8765/inkbridge?state=x&code=y"})
+    assert 'method="post"' in page
+    bad = c.post("/drive/finish", data={"url": "http://127.0.0.1:8765/inkbridge?state=x&code=y"})
     assert bad.status_code == 400 and "older attempt" in bad.text
