@@ -82,6 +82,10 @@ Full steps: `docs/DEPLOYMENT.md`. Manifest: `config.yaml`; image: `Dockerfile`.
   (mounted as `/config` in the app). Other settings are the app's Configuration options.
 - Update: `git -C /local_apps/inkbridge pull`, then Settings → Apps → InkBridge → **Rebuild**.
   Sync state lives in the app's `/data` and survives rebuilds.
-- Status: `http://homeassistant.local:8765/status`. Defaults: poll every 1800 s, 25 pages per poll.
+- Web UI (status, Drive sign-in) opens from the HA sidebar via ingress (HA login, works over
+  Nabu Casa). Host port is closed by default; direct access needs a port plus `lan_access: true`.
+  `api/app.py` `gate` refuses non-ingress requests otherwise, bad `Host` headers (DNS
+  rebinding), and cross-site POSTs. Keep links prefix-aware (`_base()`), not absolute.
+  Defaults: poll every 1800 s, 25 pages per poll.
 - App options map to env vars (`x` → `INKBRIDGE_X`, `notion_*` → `NOTION_*`). A new option
   needs `config.yaml` (options + schema) and a matching `Settings` field in `config.py`.

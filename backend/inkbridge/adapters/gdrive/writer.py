@@ -109,17 +109,18 @@ def start_auth(client: dict) -> tuple[str, dict]:
 
 
 def parse_pasted(pasted: str, expected_state: str | None) -> str:
-    """The code from the pasted address (or a bare code)."""
+    """The code from the pasted address. The address must carry this attempt's `state`, so a
+    code from someone else's sign-in can't be slipped in (PKCE also stops that)."""
     text = pasted.strip()
-    if "code=" not in text:
-        if text and " " not in text and "/" not in text.split("?")[0][8:]:
-            return text  # a bare code
+    if "code=" not in text and "error=" not in text:
         raise ValueError("That isn't the address Google sent you to. It should contain code=")
     q = parse_qs(urlparse(text).query if "?" in text else text)
     if q.get("error"):
         raise ValueError(f"Google said: {q['error'][0]}")
-    if expected_state and q.get("state", [None])[0] != expected_state:
+    if not expected_state or q.get("state", [None])[0] != expected_state:
         raise ValueError("That address is from an older attempt. Start again.")
+    if not q.get("code", [""])[0]:
+        raise ValueError("That address has no code. Start again.")
     return q["code"][0]
 
 
@@ -147,6 +148,18 @@ def finish_auth(client: dict, code: str, verifier: str, post=None) -> dict:
                              "myaccount.google.com/permissions and connect again.")
     return {"refresh_token": data["refresh_token"], "scope": data.get("scope", SCOPE),
             "connected_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+
+
+def account_email(client: dict, token: dict, session=None) -> str | None:
+    """The Google account a token belongs to (shown on /drive and in the connect alert)."""
+    try:
+        sess = session or user_session(client, token)
+        resp = sess.get(f"{API}/about", params={"fields": "user(emailAddress)"}, timeout=30)
+        if resp.status_code == 200:
+            return (resp.json().get("user") or {}).get("emailAddress")
+    except Exception as exc:  # noqa: BLE001 - only used for display and alerts
+        log.warning("couldn't read the Drive account: %s", exc)
+    return None
 
 
 def user_session(client: dict, token: dict):

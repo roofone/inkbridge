@@ -136,13 +136,16 @@ On the app's **Configuration** tab:
 | `page_limit` | Most pages transcribed per poll (default `25`; `0` = no cap). Spreads a large first sync over several polls. |
 | `poll_seconds` | `1800` (30 min); 60 to 86400 |
 | `transcriber` | `auto` |
+| `lan_access` | `false` (default): the web UI opens only from the HA sidebar. See "Web UI" below. |
+| `allowed_hosts` | Leave empty. Extra host names for direct access, if you use one. |
 
 Save, then on the **Info** tab turn on **Start on boot** and **Watchdog**, and press **Start**.
 The **Log** tab should say `watching every 1800s`. If a setting is missing, the log lists exactly
 which one and the app stops.
 
-Status page on your LAN: `http://homeassistant.local:8765/status` (last poll, failing files,
-recent errors). `/health` returns 503 when no poll has succeeded in 3 intervals (90 minutes at the default).
+Status page: turn on **Show in sidebar** on the Info tab, then open **InkBridge** in the HA
+sidebar and click **Status** (last poll, failing files, recent errors). It works anywhere you can
+open Home Assistant, Nabu Casa included, and needs your HA login. `/health` returns 503 when no poll has succeeded in 3 intervals (90 minutes at the default).
 
 ## Choosing what syncs
 
@@ -361,7 +364,7 @@ Update the app (step 7), then on the **Configuration** tab:
 
 ### 8.4 Connect Google Drive and place the folder
 
-1. Open `http://homeassistant.local:8765/drive` and click **Open Google**. Pick your account
+1. Open **InkBridge** in the HA sidebar, click **Google Drive for sending**, then **Open Google**. Pick your account
    and allow access. If Google shows "Google hasn't verified this app", click **Advanced →
    Go to InkBridge**: it's your own app.
 2. Google then sends the browser to a `127.0.0.1` page that doesn't load. That's expected.
@@ -465,7 +468,7 @@ view it with `ssh -L 8765:localhost:8765 <host>` and open `http://localhost:8765
 | Notion `404 object_not_found` | The database isn't connected to the integration. |
 | `conflict` events | Someone edited that Notion page after InkBridge wrote it; InkBridge leaves it alone. |
 | `Send to Supernote: Google Drive isn't connected yet` | Do section 8.4. |
-| `Send to Supernote: Google Drive access was revoked or expired` | The OAuth app is still in Testing (8.1.3), or you removed its access. Publish it, then open `/drive?reconnect=1`. |
+| `Send to Supernote: Google Drive access was revoked or expired` | The OAuth app is still in Testing (8.1.3), or you removed its access. Publish it, then open InkBridge in the sidebar → Google Drive → **Connect again**. |
 | `Send to Supernote: Notion database …: 404` | Connect the integration to that database (8.2). |
 | PDFs never reach the tablet | The InkBridge folder isn't inside Supernote/Document (8.4.3), or the tablet hasn't synced. |
 | Nothing new appears | The tablet hasn't uploaded yet. Check the file's modified time in Drive and `modified_after`. |
@@ -473,3 +476,20 @@ view it with `ssh -L 8765:localhost:8765 <host>` and open `http://localhost:8765
 A file that fails is retried after 5 minutes, then 10, 20 and so on up to every 6 hours, until it
 succeeds or the file changes. Network errors, rate limits and 5xx responses are also retried a
 few times within a poll.
+
+## Web UI access (security)
+
+The web UI (status page, Google Drive sign-in) has no login of its own, so by default it opens
+only through Home Assistant ingress, the **InkBridge** sidebar entry, which needs your HA login.
+Requests from anywhere else are refused.
+
+If you need direct access on the LAN (for scripts or `curl`):
+
+1. On the app's **Network** tab, set a host port for `8080/tcp` (for example `8765`).
+2. Set the option `lan_access` to `true`, then **Save** and **Restart**.
+
+Anyone on your LAN can then use it, including reconnecting Google Drive to a different
+account. InkBridge still refuses requests whose `Host` isn't an IP address, a single-label
+name like `homeassistant`, or a `.local` name (this blocks DNS-rebinding web pages), and
+cross-site POSTs. Whenever Google Drive is connected, InkBridge logs the account and sends a
+`notify_url` alert, so a change you didn't make shows up.
