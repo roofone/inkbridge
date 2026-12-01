@@ -99,6 +99,11 @@ class Settings:
     google_oauth_token: Path | None = None
     # Phase 4: pen marks on sent PDFs -> rows in a "Proposed edits" database.
     annotations: bool = True
+    # Web UI: answer requests that don't come through Home Assistant ingress (direct port).
+    # On by default for docker-compose; the HA app defaults it to off.
+    lan_access: bool = True
+    # Extra host names (beyond IPs, single-label names and *.local) the web UI answers to.
+    allowed_hosts: tuple[str, ...] = ()
 
     @property
     def annotations_enabled(self) -> bool:
@@ -159,6 +164,12 @@ class Settings:
                 Path(v) if (v := os.getenv("INKBRIDGE_GOOGLE_OAUTH_TOKEN")) else None
             ),
             annotations=_bool(os.getenv("INKBRIDGE_ANNOTATIONS"), True),
+            # Off by default under Home Assistant (sidebar only), on for docker-compose.
+            lan_access=_bool(
+                os.getenv("INKBRIDGE_LAN_ACCESS"),
+                not Path(os.getenv("INKBRIDGE_OPTIONS_FILE", HA_OPTIONS_FILE)).is_file(),
+            ),
+            allowed_hosts=tuple(h.lower() for h in _list(os.getenv("INKBRIDGE_ALLOWED_HOSTS"))),
         )
 
     def problems(self) -> list[str]:
