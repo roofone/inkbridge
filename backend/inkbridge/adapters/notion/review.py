@@ -116,6 +116,17 @@ def _clean(r: dict) -> dict | None:
     return out
 
 
+def decision(status: str | None, result: str) -> str | None:
+    """Apply or Dismiss from the Status column, or from the word Apply/Dismiss typed alone
+    into Result on a New row (an easy slip: Result is a text column next to Status)."""
+    if status in (APPLY, DISMISS):
+        return status
+    word = result.strip().strip(".!").lower()
+    if status == NEW and word in ("apply", "dismiss"):
+        return APPLY if word == "apply" else DISMISS
+    return None
+
+
 class ReviewBoard:
     def __init__(self, client) -> None:
         self.client = client
@@ -233,6 +244,9 @@ class ReviewBoard:
                 "filter": {"or": [
                     {"property": "Status", "select": {"equals": APPLY}},
                     {"property": "Status", "select": {"equals": DISMISS}},
+                    # People also type the word into Result; decision() checks the rest.
+                    {"property": "Result", "rich_text": {"contains": "apply"}},
+                    {"property": "Result", "rich_text": {"contains": "dismiss"}},
                 ]},
                 "page_size": 100,
             }
@@ -241,9 +255,15 @@ class ReviewBoard:
             res = self.client.data_sources.query(**kwargs)
             for row in res["results"]:
                 p = row.get("properties", {})
+                status = decision(
+                    ((p.get("Status") or {}).get("select") or {}).get("name"),
+                    plain((p.get("Result") or {}).get("rich_text")),
+                )
+                if status is None:
+                    continue
                 out.append({
                     "row_id": row["id"],
-                    "status": ((p.get("Status") or {}).get("select") or {}).get("name"),
+                    "status": status,
                     "proposed": plain((p.get("Proposed") or {}).get("rich_text")),
                     "change": ((p.get("Change") or {}).get("select") or {}).get("name"),
                 })

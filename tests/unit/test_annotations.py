@@ -296,3 +296,14 @@ def test_decisions_apply_dismiss_and_conflict(tmp_path):
     board.applied.clear()
     ann.run()
     assert board.applied == []
+
+
+def test_decision_reads_status_or_a_typed_word_in_result():
+    assert rv.decision(rv.APPLY, "") == rv.APPLY
+    assert rv.decision(rv.DISMISS, "") == rv.DISMISS
+    assert rv.decision(rv.NEW, " Apply ") == rv.APPLY
+    assert rv.decision(rv.NEW, "dismiss.") == rv.DISMISS
+    # InkBridge's own notes in Result never count as a decision.
+    assert rv.decision(rv.NEW, "Not applied: the block was edited") is None
+    assert rv.decision(rv.CONFLICT, "Apply") is None
+    assert rv.decision(rv.NEW, "") is None

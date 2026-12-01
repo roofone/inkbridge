@@ -415,7 +415,8 @@ On by default when sending is set up; it needs nothing new beyond the service ac
 3. Each mark becomes a row in **Proposed edits**, a database InkBridge creates next to your
    synced-pages database. The row shows the printed text, the proposed text, and a picture of
    your handwriting on the line.
-4. Set **Status** to **Apply** or **Dismiss**. You can fix the Proposed text (or switch Change,
+4. Set **Status** to **Apply** or **Dismiss** (typing just "Apply" or "Dismiss" into the
+   Result column of a New row works too). You can fix the Proposed text (or switch Change,
    e.g. Note → Add text) before you pick Apply. InkBridge makes the change on its next poll
    and sets the row to **Applied**.
 
