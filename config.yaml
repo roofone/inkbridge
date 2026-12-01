@@ -1,7 +1,7 @@
 # Home Assistant local app (add-on) manifest. Clone this repo into /local_apps/inkbridge
 # (/addons on older HA) and it appears under Local apps. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.4.0"
+version: "0.5.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -15,10 +15,17 @@ init: false
 # /addon_configs/local_inkbridge on older HA. The manifest key is still addon_config.
 map:
   - addon_config:ro
+# The web UI (status, Google Drive sign-in) opens from the HA sidebar, behind HA's login and
+# reachable through Nabu Casa. Direct LAN access is off: to turn it on, set a host port on the
+# Network tab AND the lan_access option (anyone on the LAN can then use it, no login).
+ingress: true
+ingress_port: 8080
+panel_icon: mdi:notebook-edit
+panel_title: InkBridge
 ports:
-  8080/tcp: 8765
+  8080/tcp: null
 ports_description:
-  8080/tcp: Status page (/status, /health). LAN only, no login.
+  8080/tcp: Direct web UI (no login). Needs the lan_access option; prefer the sidebar.
 options:
   notion_token: ""
   notion_data_source_id: ""
@@ -38,6 +45,8 @@ options:
   send_inbox_page: ""
   send_notes_page: true
   annotations: true
+  lan_access: false
+  allowed_hosts: []
 schema:
   notion_token: password?
   notion_data_source_id: str?
@@ -51,7 +60,8 @@ schema:
     - str
   split:
     - str
-  notify_url: str?
+  # A webhook URL is a secret: anyone who has it can trigger the automation.
+  notify_url: password?
   poll_seconds: int(60,86400)
   page_limit: int(0,10000)
   transcriber: list(auto|claude|native|off)
@@ -63,3 +73,7 @@ schema:
   send_notes_page: bool
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
+  # Web UI without HA's login, through the host port (off: sidebar only).
+  lan_access: bool
+  allowed_hosts:
+    - str

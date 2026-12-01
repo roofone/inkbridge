@@ -32,7 +32,7 @@ class Notifier:
         self._last_at = 0.0
         self.failing = False
 
-    def _send(self, title: str, message: str, errors: list[str]) -> None:
+    def send(self, title: str, message: str, errors: list[str]) -> None:
         if not self.url:
             return
         try:
@@ -49,14 +49,14 @@ class Notifier:
         now = time.time() if now is None else now
         if not errors:
             if self.failing:
-                self._send("InkBridge recovered", "Sync is working again.", [])
+                self.send("InkBridge recovered", "Sync is working again.", [])
             self.failing = False
             self._last_sig = None
             return
         sig = "\n".join(sorted(errors))
         if sig != self._last_sig or now - self._last_at >= self.repeat_seconds:
             n = len(errors)
-            self._send(
+            self.send(
                 "InkBridge sync error",
                 f"{n} problem{'s' if n != 1 else ''}: {errors[0][:300]}",
                 errors[:10],

@@ -191,6 +191,7 @@ def _pdf(args) -> int:
     """Render one Notion page to a local PDF, to check the layout. Needs only NOTION_TOKEN."""
     from inkbridge.adapters.notion.reader import NotionReader, notion_id
     from inkbridge.rendering.pdf import render
+    from inkbridge.sync.outbox import file_stem
 
     s = Settings.from_env()
     if not s.notion_token:
@@ -198,7 +199,7 @@ def _pdf(args) -> int:
         return 2
     doc = NotionReader.from_token(s.notion_token).fetch(notion_id(args.page))
     out = render(doc, s.send_notes_page)
-    dest = Path(args.out or f"{doc.title[:60] or 'page'}.pdf")
+    dest = Path(args.out or f"{file_stem(doc.title)[:60] or 'page'}.pdf")
     dest.write_bytes(out.pdf)
     print(f"{dest}  ({out.pages} pages, {len(out.snapshot)} blocks)")
     return 0
