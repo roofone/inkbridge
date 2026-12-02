@@ -43,6 +43,10 @@ TASK_SCHEMA = {
 
 SPLIT_COLUMN = "Split by heading"
 
+# Views of a notebook's pages shown in the body of its Notebooks row, so the pages can be
+# browsed like sub-pages: a list in page order, and the scans as a gallery.
+PAGE_VIEWS = (("Pages", "list", None), ("Scans", "gallery", {"type": "page_content"}))
+
 # Columns of the Notebooks database (one row per .note file). "Name" is its title column.
 NOTEBOOK_SCHEMA = {
     "Folder": {"select": {}},
@@ -281,7 +285,78 @@ class NotionPublisher:
             properties=props,
             icon={"type": "emoji", "emoji": "📓"},
         )
+        self.add_page_views(created["id"])
         return created["id"]
+
+    def add_page_views(self, notebook_page_id: str) -> bool:
+        """Put a linked view of the notebook's synced pages in the body of its Notebooks row,
+        filtered to that notebook and in page order. Does nothing if the row already has a
+        view of the pages database (so a view the owner changed is left alone). Never raises:
+        the view is a convenience and must not stop a sync. Returns True if one was added."""
+        try:
+            if self._has_page_view(notebook_page_id):
+                return False
+            match = {
+                "filter": {"property": NOTEBOOK_RELATION, "relation": {"contains": notebook_page_id}},
+                "sorts": [{"property": "Page", "direction": "ascending"}],
+            }
+            linked_db = None
+            for name, kind, cover in PAGE_VIEWS:
+                where = (
+                    {"database_id": linked_db}
+                    if linked_db
+                    else {"create_database": {"parent": {"type": "page_id", "page_id": notebook_page_id}}}
+                )
+                config = {"type": kind, **({"cover": cover} if cover else {})}
+                view = self.client.views.create(
+                    data_source_id=self.data_source_id,
+                    name=name,
+                    type=kind,
+                    configuration=config,
+                    **where,
+                    **match,
+                )
+                linked_db = linked_db or view["parent"]["database_id"]
+            return True
+        except Exception as exc:  # noqa: BLE001 - the page list is optional
+            log.warning("couldn't add the page list to notebook %s: %s", notebook_page_id, exc)
+            return False
+
+    def _has_page_view(self, notebook_page_id: str) -> bool:
+        cursor = None
+        while True:
+            kwargs = {"block_id": notebook_page_id, "page_size": 100}
+            if cursor:
+                kwargs["start_cursor"] = cursor
+            res = self.client.blocks.children.list(**kwargs)
+            for b in res["results"]:
+                if b.get("type") != "child_database" or b.get("in_trash"):
+                    continue
+                views = self.client.views.list(database_id=b["id"])
+                for v in views.get("results", []):
+                    full = v if "data_source_id" in v else self.client.views.retrieve(v["id"])
+                    if full.get("data_source_id") == self.data_source_id:
+                        return True
+            if not res.get("has_more"):
+                return False
+            cursor = res["next_cursor"]
+
+    def add_all_page_views(self) -> int:
+        """Add the page list to every notebook row that lacks one. Returns how many were added."""
+        if not self.notebooks_data_source_id:
+            return 0
+        added, cursor = 0, None
+        while True:
+            kwargs = {"start_cursor": cursor} if cursor else {}
+            res = self.client.data_sources.query(
+                data_source_id=self.notebooks_data_source_id, page_size=100, **kwargs
+            )
+            for r in res["results"]:
+                if not (r.get("in_trash") or r.get("archived")):
+                    added += self.add_page_views(r["id"])
+            if not res.get("has_more"):
+                return added
+            cursor = res["next_cursor"]
 
     def split_notebooks(self) -> set[str] | None:
         """Notebook IDs (the tablet's FILE_ID) whose "Split by heading" box is ticked.

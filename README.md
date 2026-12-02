@@ -35,7 +35,7 @@ pytest                        # unit tests, no network
 inkbridge sample --out samples/sample.note   # synthetic notebook if you have no device file
 inkbridge inspect samples/sample.note        # page IDs, headings, keywords
 inkbridge render samples/sample.note --out out/
-inkbridge notion-setup                       # adds InkBridge columns to the test database
+inkbridge notion-setup                       # adds InkBridge columns, and a page list to each notebook
 inkbridge sync --limit 1                     # run twice: second run skips the file
 inkbridge watch --port 8080                  # run forever; /status shows progress
 inkbridge pdf <notion page link>             # preview a page as a tablet PDF

@@ -70,8 +70,10 @@ def _notion_setup(args) -> int:
     if not (s.notion_token and s.notion_data_source_id):
         print("Set NOTION_TOKEN and NOTION_DATA_SOURCE_ID first.", file=sys.stderr)
         return 2
-    added = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id).ensure_schema()
+    pub = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    added = pub.ensure_schema()
     print("added columns:", ", ".join(added) or "none")
+    print("notebooks given a page list:", pub.add_all_page_views())
     return 0
 
 
@@ -289,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="./samples/sample.note")
     p.set_defaults(fn=_sample)
 
-    p = sub.add_parser("notion-setup", help="add InkBridge columns to the Notion database")
+    p = sub.add_parser("notion-setup", help="add InkBridge columns, and a page list to each notebook, in Notion")
     p.set_defaults(fn=_notion_setup)
 
     p = sub.add_parser("sync", help="sync notebooks in the source folder to Notion")
