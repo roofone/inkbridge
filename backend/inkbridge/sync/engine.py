@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from dataclasses import replace
@@ -108,8 +109,13 @@ class SyncEngine:
         self.retry_attempts = retry_attempts
         self.retry_delay = retry_delay
         self.selection = selection or Selection()
-        # Notebooks published as one record per marked heading. None: no notebook is split.
+        # Notebooks published as one record per marked heading: those whose "Split by heading"
+        # box is ticked in the Notebooks database, plus any matching the older `split` option
+        # (their box gets ticked, so the choice moves to Notion).
         self.split = split
+        self._split_ids: set[str] = set()
+        self._split_fetched = False
+        self._ticked: set[str] = set()
 
     def _retry(self, fn, on_retry=None):
         return retry(fn, self.retry_attempts, self.retry_delay, on_retry=on_retry)
@@ -167,10 +173,58 @@ class SyncEngine:
             self.state.finish_run(run_id, summary)
         return summary
 
-    def _splits(self, rel_path: str) -> bool:
-        return bool(self.split and self.split.include and self.split.wants(rel_path))
+    def _split_option(self) -> str:
+        return ",".join(self.split.include) if self.split and self.split.include else ""
+
+    def _load_split_choice(self) -> None:
+        """Read which notebooks are ticked "Split by heading" in Notion. Ticking or unticking a
+        box doesn't change the file, so when the choice changed since last run every file is
+        read again once (unchanged pages are still skipped without transcribing)."""
+        stored = self.state.get_meta().get("split_state")
+        fetch = getattr(self.publisher, "split_notebooks", None)
+        ids = None
+        if fetch is not None:
+            try:
+                ids = self._retry(fetch)
+            except Exception as exc:  # noqa: BLE001 - keep last run's choice
+                log.warning("couldn't read Split by heading from Notion: %s", exc)
+        self._split_fetched = ids is not None
+        if ids is None:  # Notion unreachable or no Notebooks database: keep the last choice
+            self._split_ids = set(json.loads(stored)["ids"]) if stored else set()
+            return
+        self._split_ids = set(ids)
+        current = json.dumps({"ids": sorted(ids), "option": self._split_option()})
+        first_run_nothing_split = stored is None and not ids and not self._split_option()
+        if current != stored and not first_run_nothing_split:
+            self.state.invalidate_files()
+
+    def _save_split_choice(self) -> None:
+        if self._split_fetched:
+            ids = sorted(self._split_ids | self._ticked)
+            self.state.set_meta(
+                split_state=json.dumps({"ids": ids, "option": self._split_option()})
+            )
+
+    def _splits(self, parsed, notebook: str | None) -> bool:
+        if parsed.file_id in self._split_ids:
+            return True
+        if not (self.split and self.split.include and self.split.wants(parsed.rel_path)):
+            return False
+        tick = getattr(self.publisher, "tick_split", None)
+        if notebook and tick is not None and parsed.file_id not in self._ticked:
+            try:
+                self._retry(lambda: tick(notebook))
+                self._ticked.add(parsed.file_id)
+            except Exception as exc:  # noqa: BLE001 - still split; tick again next time
+                log.warning("couldn't tick Split by heading for %s: %s", parsed.rel_path, exc)
+        return True
 
     def _run(self, run_id: int, summary: RunSummary) -> None:
+        self._load_split_choice()
+        self._run_files(run_id, summary)
+        self._save_split_choice()
+
+    def _run_files(self, run_id: int, summary: RunSummary) -> None:
         worked = 0  # pages rendered/transcribed/published this run (what page_limit caps)
         now = datetime.now(UTC)
         notebooks = self._retry(lambda: list(self.source.list_notebooks()))
@@ -205,7 +259,7 @@ class SyncEngine:
                     file_errors.append(f"notebook row: {exc}")
                     self.state.log(run_id, nb_file.rel_path, "error", f"notebook row: {exc}")
                     log.exception("failed to update notebook row for %s", nb_file.rel_path)
-            if wanted and self._splits(nb_file.rel_path):
+            if wanted and self._splits(parsed, notebook):
                 budget = self.page_limit - worked if self.page_limit else 0
                 used, truncated = self._sync_split(
                     run_id, parsed, wanted, notebook, summary, file_errors, budget

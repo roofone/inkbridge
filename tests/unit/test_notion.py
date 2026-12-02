@@ -263,3 +263,35 @@ def test_reformat_blocks_rewrites_only_marked_text():
     assert NotionPublisher(c, "ds").reformat_blocks("p1") is True
     assert [kw["block_id"] for kw in updated] == ["b1"]
     assert updated[0]["paragraph"]["rich_text"][0]["annotations"] == {"bold": True}
+
+
+def test_split_by_heading_column_is_read_and_ticked():
+    c = _client_with_parent(relation="nbds")
+    pub = NotionPublisher(c, "ds")
+    pub.ensure_schema()
+    added = [kw["properties"] for n, kw in c.data_sources.log
+             if n == "update" and kw["data_source_id"] == "nbds"]
+    assert any(p.get("Split by heading") == {"checkbox": {}} for p in added)
+
+    def row(file_id, trashed=False):
+        return {"in_trash": trashed, "properties": {"Notebook ID": {"rich_text": [
+            {"plain_text": file_id, "text": {"content": file_id}}]}}}
+
+    pages = iter([
+        {"results": [row("F1"), row("F9", trashed=True)], "has_more": True, "next_cursor": "c2"},
+        {"results": [row("F2")], "has_more": False},
+    ])
+    c.data_sources.responses["query"] = lambda **kw: next(pages)
+    assert pub.split_notebooks() == {"F1", "F2"}
+    queries = [kw for n, kw in c.data_sources.log if n == "query"]
+    assert queries[0]["filter"] == {"property": "Split by heading", "checkbox": {"equals": True}}
+    assert queries[1]["start_cursor"] == "c2"
+
+    pub.tick_split("nbrow")
+    assert c.pages.log[-1] == (
+        "update", {"page_id": "nbrow", "properties": {"Split by heading": {"checkbox": True}}}
+    )
+
+
+def test_split_notebooks_is_none_without_notebooks_database():
+    assert NotionPublisher(_client(), "ds").split_notebooks() is None
