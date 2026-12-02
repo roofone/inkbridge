@@ -48,8 +48,16 @@ def _client():
     file_uploads = Recorder(create={"id": "up1"}, send={})
     children = Recorder()
     blocks = SimpleNamespace(children=children, delete=Recorder())
+    views = Recorder(
+        create=lambda **kw: {"id": "v-" + kw["name"], "parent": {"database_id": "linkeddb"}},
+        list={"results": []},
+    )
     return SimpleNamespace(
-        data_sources=data_sources, pages=pages, file_uploads=file_uploads, blocks=blocks
+        data_sources=data_sources,
+        pages=pages,
+        file_uploads=file_uploads,
+        blocks=blocks,
+        views=views,
     )
 
 
@@ -295,3 +303,65 @@ def test_split_by_heading_column_is_read_and_ticked():
 
 def test_split_notebooks_is_none_without_notebooks_database():
     assert NotionPublisher(_client(), "ds").split_notebooks() is None
+
+
+def test_new_notebook_row_gets_a_page_list():
+    c = _client_with_parent(relation="nbds")
+    pub = NotionPublisher(c, "ds")
+    pub.ensure_schema()
+    c.data_sources.responses["query"] = {"results": []}
+    c.pages.responses["create"] = {"id": "nbrow"}
+    c.blocks.children.responses["list"] = {"results": [], "has_more": False}
+    assert pub.upsert_notebook("F1", "My Notebook", "", "My Notebook.note") == "nbrow"
+    first, second = [kw for name, kw in c.views.log if name == "create"]
+    assert first["create_database"] == {"parent": {"type": "page_id", "page_id": "nbrow"}}
+    assert (first["name"], first["type"], first["data_source_id"]) == ("Pages", "list", "ds")
+    assert first["filter"] == {"property": "Notebook page", "relation": {"contains": "nbrow"}}
+    assert first["sorts"] == [{"property": "Page", "direction": "ascending"}]
+    # The gallery is a second tab on the same linked database, not a second block.
+    assert second["database_id"] == "linkeddb" and "create_database" not in second
+    assert second["configuration"] == {"type": "gallery", "cover": {"type": "page_content"}}
+
+
+def test_page_list_is_not_added_twice():
+    c = _client()
+    c.blocks.children.responses["list"] = {
+        "results": [{"id": "linkeddb", "type": "child_database"}],
+        "has_more": False,
+    }
+    c.views.responses["list"] = {"results": [{"id": "v1", "data_source_id": "ds"}]}
+    pub = NotionPublisher(c, "ds")
+    assert pub.add_page_views("nbrow") is False
+    assert not [n for n, _ in c.views.log if n == "create"]
+
+
+def test_page_list_failure_does_not_stop_sync():
+    c = _client_with_parent(relation="nbds")
+    pub = NotionPublisher(c, "ds")
+    pub.ensure_schema()
+    c.data_sources.responses["query"] = {"results": []}
+    c.pages.responses["create"] = {"id": "nbrow"}
+
+    def boom(**kw):
+        raise RuntimeError("views API unavailable")
+
+    c.blocks.children.responses["list"] = boom
+    assert pub.upsert_notebook("F1", "My Notebook", "", "My Notebook.note") == "nbrow"
+
+
+def test_backfill_adds_page_list_to_rows_without_one():
+    c = _client_with_parent(relation="nbds")
+    pub = NotionPublisher(c, "ds")
+    pub.ensure_schema()
+    c.data_sources.responses["query"] = {
+        "results": [{"id": "a"}, {"id": "b", "in_trash": True}, {"id": "c"}],
+        "has_more": False,
+    }
+    c.blocks.children.responses["list"] = {"results": [], "has_more": False}
+    assert pub.add_all_page_views() == 2
+    parents = [
+        kw["create_database"]["parent"]["page_id"]
+        for n, kw in c.views.log
+        if n == "create" and "create_database" in kw
+    ]
+    assert parents == ["a", "c"]
