@@ -63,8 +63,16 @@ class FakePublisher:
             (k for k, v in self.notebooks.items() if v["file_id"] == file_id), None
         )
         nid = nid or f"nb-{next(self._ids)}"
-        self.notebooks[nid] = {"file_id": file_id, "name": name, "folder": folder}
+        split = self.notebooks.get(nid, {}).get("split", False)
+        self.notebooks[nid] = {"file_id": file_id, "name": name, "folder": folder, "split": split}
         return nid
+
+    def split_notebooks(self):
+        return {v["file_id"] for v in self.notebooks.values() if v.get("split")}
+
+    def tick_split(self, nid):
+        self.calls.append("tick_split")
+        self.notebooks[nid]["split"] = True
 
     def create(self, page, transcript, png, notebook=None):
         self.calls.append("create")
