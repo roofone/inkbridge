@@ -41,11 +41,15 @@ TASK_SCHEMA = {
     "Notebook": {"select": {}},
 }
 
+SPLIT_COLUMN = "Split by heading"
+
 # Columns of the Notebooks database (one row per .note file). "Name" is its title column.
 NOTEBOOK_SCHEMA = {
     "Folder": {"select": {}},
     "Notebook ID": {"rich_text": {}},
     "Path": {"rich_text": {}},
+    # Ticked by the owner: publish this notebook as one record per marked heading.
+    SPLIT_COLUMN: {"checkbox": {}},
 }
 
 
@@ -278,6 +282,38 @@ class NotionPublisher:
             icon={"type": "emoji", "emoji": "📓"},
         )
         return created["id"]
+
+    def split_notebooks(self) -> set[str] | None:
+        """Notebook IDs (the tablet's FILE_ID) whose "Split by heading" box is ticked.
+        None when there is no Notebooks database."""
+        if not self.notebooks_data_source_id:
+            return None
+        ids: set[str] = set()
+        cursor = None
+        while True:
+            kwargs = {"start_cursor": cursor} if cursor else {}
+            res = self.client.data_sources.query(
+                data_source_id=self.notebooks_data_source_id,
+                filter={"property": SPLIT_COLUMN, "checkbox": {"equals": True}},
+                page_size=100,
+                **kwargs,
+            )
+            for r in res["results"]:
+                if r.get("in_trash") or r.get("archived"):
+                    continue
+                runs = r["properties"].get("Notebook ID", {}).get("rich_text", [])
+                file_id = "".join(x.get("plain_text") or x["text"]["content"] for x in runs)
+                if file_id:
+                    ids.add(file_id)
+            if not res.get("has_more"):
+                return ids
+            cursor = res["next_cursor"]
+
+    def tick_split(self, notebook_page_id: str) -> None:
+        """Tick the notebook row's "Split by heading" box."""
+        self.client.pages.update(
+            page_id=notebook_page_id, properties={SPLIT_COLUMN: {"checkbox": True}}
+        )
 
     @property
     def title_prop(self) -> str:

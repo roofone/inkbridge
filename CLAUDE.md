@@ -23,8 +23,9 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
   options. `.env.example` lists names only.
 - **No personal data in the repo.** The repo is public. Never commit the owner's real notebook,
   folder or page names, Notion/Drive IDs, emails, hostnames or handwriting samples, in code,
-  defaults, docs, tests or PR text. Notebook-specific behaviour is an option with an empty
-  default (e.g. `split`); tests and docs use generic names like `My Notebook`.
+  defaults, docs, tests or PR text. Per-notebook choices live in Notion (e.g. the Notebooks
+  database's "Split by heading" box), not in repo defaults; tests and docs use generic names
+  like `My Notebook`.
 - The owner merges PRs. Ask before merging.
 
 ## Layout and flow
@@ -90,6 +91,7 @@ Full steps: `docs/DEPLOYMENT.md`. Manifest: `config.yaml`; image: `Dockerfile`.
   Nabu Casa). Host port is closed by default; direct access needs a port plus `lan_access: true`.
   `api/app.py` `gate` refuses non-ingress requests otherwise, bad `Host` headers (DNS
   rebinding), and cross-site POSTs. Keep links prefix-aware (`_base()`), not absolute.
-  Defaults: poll every 1800 s, 25 pages per poll, `split` empty (the owner sets their notebooks).
+  Defaults: poll every 1800 s, 25 pages per poll, `split` empty (legacy; the "Split by heading"
+  box in the Notebooks database is the way to choose notebooks, and the option only ticks it).
 - App options map to env vars (`x` → `INKBRIDGE_X`, `notion_*` → `NOTION_*`). A new option
   needs `config.yaml` (options + schema) and a matching `Settings` field in `config.py`.
