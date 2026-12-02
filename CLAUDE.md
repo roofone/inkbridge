@@ -37,7 +37,7 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
 
 - `backend/inkbridge/adapters/gdrive/` Drive source (service account, skips files with unchanged md5)
 - `adapters/supernote/` local-folder source + parser (`supernote` lib)
-- `adapters/notion/` publisher (data sources API, file uploads) and Markdown → blocks
+- `adapters/notion/` publisher (data sources API, file uploads, linked page-list views in each Notebooks row) and Markdown → blocks
 - `ai/transcriber.py` chain for `auto`: tablet's own recognized text first, then Claude vision, else none
 - `rendering/png.py` page → PNG (uploaded as the original image)
 - `storage/state.py` SQLite state. Bump `META_VERSION` to backfill tag/link columns without re-transcribing
