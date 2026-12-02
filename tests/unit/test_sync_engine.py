@@ -257,7 +257,10 @@ def test_drive_move_and_rename_update_notebook_and_pages(notebook_v1, publisher,
     summary = engine.run()
     assert summary.retagged == 2 and transcriber.calls == 2
     assert publisher.notebooks == {
-        nb_id: {"file_id": notebook_v1.file_id, "name": "Standups", "folder": "Personal"}
+        nb_id: {
+            "file_id": notebook_v1.file_id, "name": "Standups", "folder": "Personal",
+            "split": False,
+        }
     }
     assert {p["folder"] for p in publisher.pages.values()} == {"Personal"}
     assert engine.run().files_skipped == 1
@@ -437,7 +440,85 @@ def test_turning_split_on_and_off_replaces_records(tmp_path, publisher):
     split.run()
     assert tr.calls == 6  # stored transcripts reused
 
-    state.db.execute("UPDATE files SET fingerprint = 'z'")
+    # The option ticked the box in Notion, so splitting stops only when the box is unticked.
+    assert all(v["split"] for v in publisher.notebooks.values())
+    for v in publisher.notebooks.values():
+        v["split"] = False
     plain.run()
     assert not [p for p in publisher.pages.values() if "#" in p["sync_key"]]
     assert len(publisher.pages) == 3  # back to one record per page (the edited one reused)
+
+
+def _notebook_row(publisher, name):
+    return next(k for k, v in publisher.notebooks.items() if v["name"] == name)
+
+
+def test_split_by_heading_checkbox_in_notion(tmp_path, publisher):
+    from supernote.testing.notebook_fixtures import build_synthetic_notebook
+
+    src = tmp_path / "supernote"
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "My Notebook.note")
+    tr = PageScriptTranscriber(SPLIT_V1)
+    engine = SyncEngine(LocalFolderSource(src), publisher, tr, StateStore(":memory:"))
+    engine.run()
+    assert sum("#" in p["sync_key"] for p in publisher.pages.values()) == 0  # one per page
+
+    # Ticking the box doesn't change the file; the next run still splits it.
+    publisher.notebooks[_notebook_row(publisher, "My Notebook")]["split"] = True
+    engine.run()
+    assert sorted(p["sync_key"].count("#") for p in publisher.pages.values()) == [1, 1, 1]
+
+    # Nothing changed: the file is skipped again.
+    assert engine.run().files_skipped == 1
+
+    # Unticking goes back to one record per page.
+    publisher.notebooks[_notebook_row(publisher, "My Notebook")]["split"] = False
+    engine.run()
+    assert sum("#" in p["sync_key"] for p in publisher.pages.values()) == 0
+    assert len(publisher.pages) == 3
+
+
+def test_old_split_option_ticks_the_box_once(tmp_path, publisher):
+    from supernote.testing.notebook_fixtures import build_synthetic_notebook
+
+    src = tmp_path / "supernote"
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "My Notebook.note")
+    build_synthetic_notebook(["# Other\n\nx"], seed=7).write_to(src / "Other.note")
+    tr = PageScriptTranscriber(SPLIT_V1)
+    state = StateStore(":memory:")
+    SyncEngine(LocalFolderSource(src), publisher, tr, state).run()  # before the upgrade
+
+    engine = _split_engine(src, publisher, tr)
+    engine.state = state
+    engine.run()  # option is new: every file is read again, the notebook's box gets ticked
+    assert publisher.notebooks[_notebook_row(publisher, "My Notebook")]["split"] is True
+    assert publisher.notebooks[_notebook_row(publisher, "Other")]["split"] is False
+    assert sum("#" in p["sync_key"] for p in publisher.pages.values()) == 3
+    assert publisher.calls.count("tick_split") == 1
+
+    summary = engine.run()  # same choice as last run: nothing re-read, no second tick
+    assert summary.files_skipped == 2 and publisher.calls.count("tick_split") == 1
+
+
+def test_notion_unreachable_keeps_last_split_choice(tmp_path, publisher):
+    from supernote.testing.notebook_fixtures import build_synthetic_notebook
+
+    src = tmp_path / "supernote"
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "My Notebook.note")
+    tr = PageScriptTranscriber(SPLIT_V1)
+    engine = SyncEngine(LocalFolderSource(src), publisher, tr, StateStore(":memory:"),
+                        retry_attempts=1, retry_delay=0)
+    engine.run()
+    publisher.notebooks[_notebook_row(publisher, "My Notebook")]["split"] = True
+    engine.run()
+    sections = {k for k, p in publisher.pages.items() if "#" in p["sync_key"]}
+    assert len(sections) == 3
+
+    def down():
+        raise RuntimeError("Notion down")
+
+    publisher.split_notebooks = down
+    build_synthetic_notebook(SPLIT_V2).write_to(src / "My Notebook.note")
+    tr.scripts = SPLIT_V2
+    engine.run()
+    assert {k for k, p in publisher.pages.items() if "#" in p["sync_key"]} == sections

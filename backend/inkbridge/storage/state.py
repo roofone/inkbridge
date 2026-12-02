@@ -385,6 +385,11 @@ class StateStore:
         d["complete"] = bool(d["complete"])
         return FileState(**d)
 
+    def invalidate_files(self) -> None:
+        """Make the next run read every file again (pages with unchanged ink still skip)."""
+        self.db.execute("UPDATE files SET fingerprint = ''")
+        self.db.commit()
+
     def file_done(self, nb) -> None:
         self.db.execute(
             """INSERT INTO files (source_id, rel_path, fingerprint, complete, attempts, updated_at,
