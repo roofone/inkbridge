@@ -3,7 +3,7 @@
 Status: accepted · 2026-11-28
 
 ## Context
-Phase 1 must sync new and changed pages to Notion hands-off. Chief chose a 30-minute default
+Phase 1 must sync new and changed pages to Notion hands-off. The owner chose a 30-minute default
 latency (2026-11-28); minutes-level latency remains a config change. The tablet
 (A5 X2 Manta) uploads notebooks to Google Drive.
 

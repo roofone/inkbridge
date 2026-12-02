@@ -35,8 +35,7 @@ options:
   keyword: ""
   include: []
   exclude: []
-  split:
-    - "El Plan - BH"
+  split: []
   notify_url: ""
   poll_seconds: 1800
   page_limit: 25

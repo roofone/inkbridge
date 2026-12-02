@@ -16,9 +16,9 @@ SQLAlchemy, Gemini OCR, MCP), and test fixtures that generate valid `.note` file
 ## Decision
 Option 2. We get maintained parsing and rendering without inheriting OPC's server, database and
 AI stack, and we keep the spec's FastAPI + adapter design. Option 3 contradicts the spec's "avoid
-reverse engineering". Option 1 stays open for Phase 1: if Chief runs OPC as their sync server,
+reverse engineering". Option 1 stays open for Phase 1: if the owner runs OPC as their sync server,
 InkBridge can read from OPC's storage or REST API through a new source adapter.
 
 ## Consequences
 - Pin `supernote` to a minor version; its parser API changes between releases.
-- Firmware support is whatever the library supports. Must be validated on Chief's device.
+- Firmware support is whatever the library supports. Must be validated on the owner's device.

@@ -357,7 +357,7 @@ class PageScriptTranscriber:
     def transcribe(self, page, png):
         from inkbridge.models import Transcript
 
-        if page.notebook_name != "El Plan - BH":
+        if page.notebook_name != "My Notebook":
             return Transcript(markdown=self.other, source="test")
         self.calls += 1
         return Transcript(markdown=self.scripts[page.page_index], source="test")
@@ -368,7 +368,7 @@ def _split_engine(source_dir, publisher, transcriber):
 
     return SyncEngine(
         LocalFolderSource(source_dir), publisher, transcriber, StateStore(":memory:"),
-        split=Selection.from_strings("El Plan - BH"),
+        split=Selection.from_strings("My Notebook"),
     )
 
 
@@ -376,7 +376,7 @@ def test_split_notebook_becomes_one_record_per_heading(tmp_path, publisher):
     from supernote.testing.notebook_fixtures import build_synthetic_notebook
 
     src = tmp_path / "supernote"
-    build_synthetic_notebook(SPLIT_V1).write_to(src / "Work" / "El Plan - BH.note")
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "Work" / "My Notebook.note")
     build_synthetic_notebook(["# Other\n\nx"], seed=7).write_to(src / "Work" / "Other.note")
     tr = PageScriptTranscriber(SPLIT_V1)
     engine = _split_engine(src, publisher, tr)
@@ -392,7 +392,7 @@ def test_split_notebook_becomes_one_record_per_heading(tmp_path, publisher):
 
     # Page 2 changes: only Meeting A is republished, and only page 2 is transcribed again.
     tr.scripts = SPLIT_V2
-    build_synthetic_notebook(SPLIT_V2).write_to(src / "Work" / "El Plan - BH.note")
+    build_synthetic_notebook(SPLIT_V2).write_to(src / "Work" / "My Notebook.note")
     summary = engine.run()
     assert (summary.updated, summary.created, summary.skipped) == (1, 0, 2)
     assert tr.calls == 4
@@ -415,7 +415,7 @@ def test_turning_split_on_and_off_replaces_records(tmp_path, publisher):
     from inkbridge.sync.selection import Selection
 
     src = tmp_path / "supernote"
-    build_synthetic_notebook(SPLIT_V1).write_to(src / "El Plan - BH.note")
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "My Notebook.note")
     tr = PageScriptTranscriber(SPLIT_V1)
     state = StateStore(":memory:")
     plain = SyncEngine(LocalFolderSource(src), publisher, tr, state)
@@ -425,7 +425,7 @@ def test_turning_split_on_and_off_replaces_records(tmp_path, publisher):
     publisher.user_edits(next(iter(page_rows)))  # this one holds the user's own edits
 
     split = SyncEngine(
-        LocalFolderSource(src), publisher, tr, state, split=Selection.from_strings("el plan - bh")
+        LocalFolderSource(src), publisher, tr, state, split=Selection.from_strings("my notebook")
     )
     state.db.execute("UPDATE files SET fingerprint = 'x'")
     split.run()
