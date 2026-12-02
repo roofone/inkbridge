@@ -14,6 +14,6 @@ Mode via `INKBRIDGE_TRANSCRIBER` = `auto | native | claude | off`. Claude call: 
 Markdown and marks illegible words. Unchanged pages are never re-transcribed (cost control).
 
 ## Open
-- Accuracy and cost per page to be measured on Chief's real pages, then compared with a cheaper
+- Accuracy and cost per page to be measured on the owner's real pages, then compared with a cheaper
   model and with Flowstate.
 - OpenRouter / other providers are one more class implementing `Transcriber`.

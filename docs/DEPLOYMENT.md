@@ -130,7 +130,7 @@ On the app's **Configuration** tab:
 | `include` | Folders or notebooks to sync, one per line. Empty (the default) means every notebook. |
 | `exclude` | Folders or notebooks to leave out, even inside an included folder. |
 | `keyword` | Only sync pages tagged with this Supernote keyword (for example `notion`). Empty means every page. |
-| `split` | Notebooks published as one Notion record per marked heading instead of one per page (same patterns as `include`). Preset to `El Plan - BH`. |
+| `split` | Notebooks published as one Notion record per marked heading instead of one per page (same patterns as `include`), e.g. `My Notebook`. Empty by default. |
 | `modified_after` | Blank syncs every notebook. A date (`YYYY-MM-DD`) skips notebooks last changed before it. |
 | `notify_url` | `http://homeassistant:8123/api/webhook/<your-webhook-id>` (step 6), or blank |
 | `page_limit` | Most pages transcribed per poll (default `25`; `0` = no cap). Spreads a large first sync over several polls. |

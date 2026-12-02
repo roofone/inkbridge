@@ -93,8 +93,8 @@ class FakeNotion:
 
 
 def test_notion_id_from_urls():
-    raw = "425cf5ee5faf81448b8bf7b7675f9362"
-    want = "425cf5ee-5faf-8144-8b8b-f7b7675f9362"
+    raw = "0123456789ab4cdef0123456789abcde"
+    want = "01234567-89ab-4cde-f012-3456789abcde"
     assert notion_id(raw) == want
     assert notion_id(f"https://app.notion.com/p/Some-Title-{raw}?pvs=4") == want
     assert notion_id(want) == want
@@ -104,16 +104,16 @@ def test_notion_id_from_urls():
 
 def test_ensure_schema_resolves_database_and_adds_columns():
     n = FakeNotion()
-    added = NotionReader(n).ensure_send_schema("425cf5ee5faf81448b8bf7b7675f9362")
+    added = NotionReader(n).ensure_send_schema("0123456789ab4cdef0123456789abcde")
     assert added == ["Send to Supernote", "Sent to Supernote"]
     assert n.updated[0][0] == "ds-1"
 
 
 def test_inbox_collects_children_links_and_mentions_once():
     r = NotionReader(FakeNotion())
-    assert [c.page_id for c in r.inbox("425cf5ee5faf81448b8bf7b7675f9362")] == []  # empty page
-    r.client.children["425cf5ee-5faf-8144-8b8b-f7b7675f9362"] = r.client.children["inbox"]
-    got = r.inbox("425cf5ee5faf81448b8bf7b7675f9362")
+    assert [c.page_id for c in r.inbox("0123456789ab4cdef0123456789abcde")] == []  # empty page
+    r.client.children["01234567-89ab-4cde-f012-3456789abcde"] = r.client.children["inbox"]
+    got = r.inbox("0123456789ab4cdef0123456789abcde")
     assert [c.page_id for c in got] == ["c1", "p2", "p3"]
     assert got[0].via == "inbox" and not got[0].has_sent_prop
 
