@@ -437,6 +437,30 @@ sets the row to **Conflict**. The PDF and the `.mark` are only ever read. `/stat
 `annotations` section with the database link, counts per status, and errors.
 `inkbridge annotations --dry-run` prints what would be proposed without writing anything.
 
+## 10. Checkbox tasks in Todoist
+
+Checkboxes already become rows in the **Tasks** database. With a Todoist token set, each new
+row also becomes a Todoist task, and ticking it off on either side carries over.
+
+1. In Todoist, open Settings → Integrations → Developer and copy the API token.
+2. Paste it into the app's `todoist_token` option. Optionally set `todoist_project` (created
+   if it doesn't exist); empty sends tasks to the Inbox. Save and restart the app.
+3. On the next poll, open checkbox tasks written from now on appear in Todoist. Each task's
+   description links to its Tasks row and the page it was written on, and the Tasks row gets a
+   **Todoist** link column.
+
+How it behaves:
+
+- **No duplicates.** Each row's Todoist ID is kept in the state DB; a re-synced page reuses it.
+- **Completion both ways.** Ticking the box on the tablet or Done in Notion completes the
+  Todoist task (unticking reopens it). Completing a task in Todoist ticks Done in Notion. If
+  both sides changed between polls, Notion wins.
+- **Backlog.** Open tasks from before the token was set are skipped. To add them once, run
+  `inkbridge todoist --backlog` (try `--dry-run` first to see the list).
+- Tasks already done when first seen aren't added. A task deleted in Todoist stays deleted;
+  a row deleted in Notion leaves its Todoist task alone. At most 50 new tasks per poll.
+- `/status` has a `todoist` section; `POST /todoist` runs a pass now.
+
 ## Alternative: a VPS with docker compose
 
 On any Ubuntu 24.04+ box with Docker:

@@ -99,6 +99,10 @@ class Settings:
     google_oauth_token: Path | None = None
     # Phase 4: pen marks on sent PDFs -> rows in a "Proposed edits" database.
     annotations: bool = True
+    # Checkbox tasks -> Todoist, completion both ways. Off until a token is set.
+    todoist_token: str | None = None
+    # Project for new tasks (created if missing); empty = Inbox.
+    todoist_project: str | None = None
     # Web UI: answer requests that don't come through Home Assistant ingress (direct port).
     # On by default for docker-compose; the HA app defaults it to off.
     lan_access: bool = True
@@ -111,6 +115,10 @@ class Settings:
             self.google_credentials and Path(self.google_credentials).is_file()
         )
         return self.annotations and self.send_enabled and has_sa
+
+    @property
+    def todoist_enabled(self) -> bool:
+        return bool(self.todoist_token)
 
     @property
     def send_enabled(self) -> bool:
@@ -164,6 +172,8 @@ class Settings:
                 Path(v) if (v := os.getenv("INKBRIDGE_GOOGLE_OAUTH_TOKEN")) else None
             ),
             annotations=_bool(os.getenv("INKBRIDGE_ANNOTATIONS"), True),
+            todoist_token=os.getenv("INKBRIDGE_TODOIST_TOKEN") or None,
+            todoist_project=os.getenv("INKBRIDGE_TODOIST_PROJECT") or None,
             # Off by default under Home Assistant (sidebar only), on for docker-compose.
             lan_access=_bool(
                 os.getenv("INKBRIDGE_LAN_ACCESS"),

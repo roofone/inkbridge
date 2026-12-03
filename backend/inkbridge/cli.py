@@ -1,5 +1,5 @@
 """Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync|list|watch|
-pdf|send|annotations|drive-connect`."""
+pdf|send|annotations|todoist|drive-connect`."""
 
 from __future__ import annotations
 
@@ -183,8 +183,16 @@ def _watch(args) -> int:
         def marks():
             return build_annotations(s, state)
 
+    todo = None
+    if s.todoist_enabled:
+        from inkbridge.runtime import build_todoist
+
+        def todo():
+            return build_todoist(s, state)
+
     Watcher(
-        engine, state, s.poll_seconds, Notifier(s.notify_url), factory, annotations_factory=marks
+        engine, state, s.poll_seconds, Notifier(s.notify_url), factory,
+        annotations_factory=marks, todoist_factory=todo,
     ).run_forever()
     return 0
 
@@ -241,6 +249,21 @@ def _annotations(args) -> int:
         return 2
     state = StateStore(s.db_path)
     summary = build_annotations(s, state).run(dry_run=args.dry_run)
+    print(json.dumps(asdict(summary), indent=2, ensure_ascii=False))
+    return 1 if summary.errors else 0
+
+
+def _todoist(args) -> int:
+    """One Todoist pass: add new checkbox tasks, sync completion both ways."""
+    from inkbridge.runtime import build_todoist
+    from inkbridge.storage.state import StateStore
+
+    s = Settings.from_env()
+    if not s.todoist_enabled:
+        print("Set todoist_token (INKBRIDGE_TODOIST_TOKEN) first.", file=sys.stderr)
+        return 2
+    state = StateStore(s.db_path)
+    summary = build_todoist(s, state).run(backlog=args.backlog, dry_run=args.dry_run)
     print(json.dumps(asdict(summary), indent=2, ensure_ascii=False))
     return 1 if summary.errors else 0
 
@@ -323,6 +346,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true",
                    help="print what would be proposed; write nothing to Notion or state")
     p.set_defaults(fn=_annotations)
+
+    p = sub.add_parser("todoist", help="send checkbox tasks to Todoist and sync completion once")
+    p.add_argument("--backlog", action="store_true",
+                   help="also add open tasks from before Todoist was turned on")
+    p.add_argument("--dry-run", action="store_true",
+                   help="print what would change; write nothing")
+    p.set_defaults(fn=_todoist)
 
     p = sub.add_parser("drive-connect", help="allow InkBridge to write its PDFs to Google Drive")
     p.set_defaults(fn=_drive_connect)
