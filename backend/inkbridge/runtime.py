@@ -131,3 +131,14 @@ def build_outbox(s: Settings, state):
         limit=s.send_limit,
         notes_page=s.send_notes_page,
     )
+
+
+def build_todoist(s: Settings, state):
+    """Checkbox tasks <-> Todoist. Uses its own Notion client to find the Tasks database."""
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.adapters.todoist import TodoistClient
+    from inkbridge.sync.todoist import TodoistSync
+
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    publisher.ensure_schema()
+    return TodoistSync(TodoistClient(s.todoist_token), publisher, state, s.todoist_project)

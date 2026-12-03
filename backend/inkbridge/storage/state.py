@@ -130,6 +130,12 @@ CREATE TABLE IF NOT EXISTS meta (
 MIGRATIONS = {
     "pages": {"meta_hash": "TEXT"},
     "files": {"meta_version": "INTEGER NOT NULL DEFAULT 0"},
+    # Todoist (see sync/todoist.py). created_at is NULL for rows saved before it existed.
+    "tasks": {
+        "created_at": "TEXT",
+        "todoist_id": "TEXT",
+        "todoist_status": "TEXT",  # open | done (last state both sides agreed) | skipped | gone
+    },
 }
 
 # Bump when PageRecord gains a tag column. Files synced under an older version are re-read once
@@ -316,11 +322,27 @@ class StateStore:
         return {r["task_id"]: (r["notion_page_id"], bool(r["done"])) for r in rows}
 
     def save_task(self, task_id: str, sync_key: str, notion_page_id: str, done: bool) -> None:
+        now = _now()
         self.db.execute(
-            """INSERT INTO tasks VALUES (?,?,?,?,?)
+            """INSERT INTO tasks (task_id, sync_key, notion_page_id, done, updated_at, created_at)
+               VALUES (?,?,?,?,?,?)
                ON CONFLICT(task_id) DO UPDATE SET notion_page_id=excluded.notion_page_id,
                  done=excluded.done, updated_at=excluded.updated_at""",
-            (task_id, sync_key, notion_page_id, int(done), _now()),
+            (task_id, sync_key, notion_page_id, int(done), now, now),
+        )
+        self.db.commit()
+
+    def todoist_tasks(self) -> list[sqlite3.Row]:
+        """Every Tasks row with its Todoist link, oldest first."""
+        return self.db.execute(
+            """SELECT task_id, notion_page_id, created_at, todoist_id, todoist_status
+               FROM tasks ORDER BY COALESCE(created_at, updated_at), task_id"""
+        ).fetchall()
+
+    def set_todoist(self, task_id: str, todoist_id: str | None, status: str) -> None:
+        self.db.execute(
+            "UPDATE tasks SET todoist_id = ?, todoist_status = ? WHERE task_id = ?",
+            (todoist_id, status, task_id),
         )
         self.db.commit()
 

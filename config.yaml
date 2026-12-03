@@ -1,7 +1,7 @@
 # Home Assistant local app (add-on) manifest. Clone this repo into /local_apps/inkbridge
 # (/addons on older HA) and it appears under Local apps. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.5.0"
+version: "0.6.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -44,6 +44,8 @@ options:
   send_inbox_page: ""
   send_notes_page: true
   annotations: true
+  todoist_token: ""
+  todoist_project: ""
   lan_access: false
   allowed_hosts: []
 schema:
@@ -72,6 +74,10 @@ schema:
   send_notes_page: bool
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
+  # Checkbox tasks -> Todoist (API token from Todoist Settings -> Integrations -> Developer).
+  # Empty token = off. Project: where new tasks go (created if missing); empty = Inbox.
+  todoist_token: password?
+  todoist_project: str?
   # Web UI without HA's login, through the host port (off: sidebar only).
   lan_access: bool
   allowed_hosts:

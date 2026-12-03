@@ -39,6 +39,8 @@ TASK_SCHEMA = {
     "Done": {"checkbox": {}},
     "Task ID": {"rich_text": {}},
     "Notebook": {"select": {}},
+    # Link to the task in Todoist, when the Todoist option is on.
+    "Todoist": {"url": {}},
 }
 
 SPLIT_COLUMN = "Split by heading"
@@ -92,6 +94,10 @@ def _option(name: str) -> str:
 
 def _rich_runs(value: str) -> list[dict]:
     return [{"type": "text", "text": {"content": value[:2000]}}] if value else []
+
+
+def notion_url(page_id: str) -> str:
+    return f"https://www.notion.so/{page_id.replace('-', '')}"
 
 
 def _text(value: str) -> dict:
@@ -247,6 +253,40 @@ class NotionPublisher:
 
     def set_task_done(self, task_page_id: str, done: bool) -> None:
         self.client.pages.update(page_id=task_page_id, properties={"Done": {"checkbox": done}})
+
+    def set_task_link(self, task_page_id: str, url: str) -> None:
+        self.client.pages.update(page_id=task_page_id, properties={"Todoist": {"url": url}})
+
+    def list_tasks(self) -> dict[str, dict]:
+        """Every live row of the Tasks database: page ID -> {title, done, source, notebook}."""
+        if not self.tasks_data_source_id:
+            return {}
+        out: dict[str, dict] = {}
+        cursor = None
+        while True:
+            kwargs = {"data_source_id": self.tasks_data_source_id, "page_size": 100}
+            if cursor:
+                kwargs["start_cursor"] = cursor
+            res = self.client.data_sources.query(**kwargs)
+            for r in res["results"]:
+                if r.get("in_trash") or r.get("archived"):
+                    continue
+                props = r["properties"]
+                title = "".join(
+                    t.get("plain_text", "") for t in props.get(self._tasks_title, {}).get("title", [])
+                )
+                source = (props.get(TASK_SOURCE) or {}).get("relation") or []
+                notebook = (props.get("Notebook") or {}).get("select") or {}
+                out[r["id"]] = {
+                    "title": title,
+                    "done": bool((props.get("Done") or {}).get("checkbox")),
+                    "source": source[0]["id"] if source else None,
+                    "notebook": notebook.get("name") or "",
+                    "url": r.get("url") or notion_url(r["id"]),
+                }
+            if not res.get("has_more"):
+                return out
+            cursor = res["next_cursor"]
 
     # --- notebooks ----------------------------------------------------------------
     def upsert_notebook(
