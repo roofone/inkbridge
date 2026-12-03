@@ -68,7 +68,7 @@ class Notifier:
 class Watcher:
     def __init__(
         self, engine, state, poll_seconds: int, notifier: Notifier, outbox_factory=None,
-        annotations_factory=None,
+        annotations_factory=None, todoist_factory=None,
     ) -> None:
         """`outbox_factory()` builds the Notion → Supernote sender (None: sending is off).
         It is rebuilt after a failure, so connecting Drive later needs no restart."""
@@ -80,6 +80,8 @@ class Watcher:
         self._outbox = None
         self.annotations_factory = annotations_factory
         self._annotations = None
+        self.todoist_factory = todoist_factory
+        self._todoist = None
         self.stop = threading.Event()
 
     def poll_once(self) -> None:
@@ -88,6 +90,8 @@ class Watcher:
             errors += self._poll_send()
         if self.annotations_factory:
             errors += self._poll_annotations()
+        if self.todoist_factory:
+            errors += self._poll_todoist()
         self.notifier.report(errors)
 
     def _poll_notebooks(self) -> list[str]:
@@ -153,6 +157,27 @@ class Watcher:
                 a.files, a.pages, a.proposed, a.applied, a.dismissed, a.conflicts, a.errors,
             )
         return [f"Annotations: {m}" for m in a.messages]
+
+    def _poll_todoist(self) -> list[str]:
+        try:
+            if self._todoist is None:
+                self._todoist = self.todoist_factory()
+            t = self._todoist.run()
+        except Exception as exc:
+            log.exception("todoist pass failed")
+            self._todoist = None
+            self.state.set_meta(todoist_last_errors=str(exc)[:1000], todoist_last_at=_now())
+            return [f"Todoist: {exc}"]
+        self.state.set_meta(
+            todoist_last_at=_now(), todoist_last_errors="\n".join(t.messages[:10]) or None
+        )
+        if t.pushed or t.closed or t.reopened or t.ticked or t.unticked or t.gone or t.errors:
+            log.info(
+                "todoist: added=%d closed=%d reopened=%d ticked=%d unticked=%d deleted=%d "
+                "errors=%d",
+                t.pushed, t.closed, t.reopened, t.ticked, t.unticked, t.gone, t.errors,
+            )
+        return [f"Todoist: {m}" for m in t.messages] if t.errors else []
 
     def run_forever(self) -> None:
         log.info(

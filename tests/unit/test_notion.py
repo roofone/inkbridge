@@ -365,3 +365,34 @@ def test_backfill_adds_page_list_to_rows_without_one():
         if n == "create" and "create_database" in kw
     ]
     assert parents == ["a", "c"]
+
+
+def test_list_tasks_reads_rows_and_pages():
+    def row(i, done, trashed=False):
+        return {
+            "id": f"r{i}", "in_trash": trashed, "url": f"https://www.notion.so/r{i}",
+            "properties": {
+                "Name": {"title": [{"plain_text": f"Task {i}"}]},
+                "Done": {"checkbox": done},
+                "Source page": {"relation": [{"id": "pg"}]},
+                "Notebook": {"select": {"name": "My Notebook"}},
+            },
+        }
+
+    pages = iter([
+        {"results": [row(1, False), row(2, True, trashed=True)], "has_more": True,
+         "next_cursor": "c"},
+        {"results": [row(3, True)], "has_more": False},
+    ])
+    c = _client()
+    c.data_sources.responses["query"] = lambda **kw: next(pages)
+    p = NotionPublisher(c, "ds")
+    assert p.list_tasks() == {}  # no Tasks database
+    p.tasks_data_source_id = "tasks"
+    rows = p.list_tasks()
+    assert sorted(rows) == ["r1", "r3"]
+    assert rows["r3"] == {
+        "title": "Task 3", "done": True, "source": "pg", "notebook": "My Notebook",
+        "url": "https://www.notion.so/r3",
+    }
+    assert c.data_sources.log[-1][1]["start_cursor"] == "c"

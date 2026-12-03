@@ -143,6 +143,18 @@ def status() -> dict:
         ][:10],
         "send_to_supernote": _send_status(st, meta),
         "annotations": _marks_status(st, meta),
+        "todoist": _todoist_status(meta),
+    }
+
+
+def _todoist_status(meta: dict) -> dict:
+    if not Settings.from_env().todoist_enabled:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "since": meta.get("todoist_since"),
+        "last_run_at": meta.get("todoist_last_at"),
+        "last_errors": (meta.get("todoist_last_errors") or "").splitlines(),
     }
 
 
@@ -201,6 +213,17 @@ def annotations() -> dict:
     if not s.annotations_enabled:
         raise HTTPException(400, "annotations need sending set up and the service account key")
     return asdict(build_annotations(s, _state()).run())
+
+
+@app.post("/todoist")
+def todoist() -> dict:
+    """Run one Todoist pass now instead of waiting for the next poll."""
+    from inkbridge.runtime import build_todoist
+
+    s = Settings.from_env()
+    if not s.todoist_enabled:
+        raise HTTPException(400, "set todoist_token first")
+    return asdict(build_todoist(s, _state()).run())
 
 
 # --- connecting Google Drive for writing (one time) ---------------------------------
