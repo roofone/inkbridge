@@ -99,6 +99,8 @@ class Settings:
     google_oauth_token: Path | None = None
     # Phase 4: pen marks on sent PDFs -> rows in a "Proposed edits" database.
     annotations: bool = True
+    # Add the owner's "Writing preferences" Notion page to Claude's prompts.
+    preferences: bool = True
     # Checkbox tasks -> Todoist, completion both ways. Off until a token is set.
     todoist_token: str | None = None
     # Project for new tasks (created if missing); empty = Inbox.
@@ -172,6 +174,7 @@ class Settings:
                 Path(v) if (v := os.getenv("INKBRIDGE_GOOGLE_OAUTH_TOKEN")) else None
             ),
             annotations=_bool(os.getenv("INKBRIDGE_ANNOTATIONS"), True),
+            preferences=_bool(os.getenv("INKBRIDGE_PREFERENCES"), True),
             todoist_token=os.getenv("INKBRIDGE_TODOIST_TOKEN") or None,
             todoist_project=os.getenv("INKBRIDGE_TODOIST_PROJECT") or None,
             # Off by default under Home Assistant (sidebar only), on for docker-compose.

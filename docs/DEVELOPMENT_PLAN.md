@@ -9,6 +9,7 @@
 | 4 | Annotation extraction → proposed Notion edits | built (ADR 0008): `.mark` → Claude → "Proposed edits" DB → Apply; needs a check with a real `.mark` |
 | 5 | Native plugin | |
 | – | Checkbox tasks → Todoist (opt-in) | built (ADR 0009): Tasks rows → Todoist tasks, completion both ways |
+| – | Writing preferences | built (ADR 0010): a Notion page of handwriting quirks, languages, name, added to Claude's prompts |
 | 6 | Security, dashboard, docs, hardening | |
 
 ## Phase 0 exit checklist
