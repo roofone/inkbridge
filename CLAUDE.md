@@ -39,6 +39,9 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
 - `adapters/supernote/` local-folder source + parser (`supernote` lib)
 - `adapters/notion/` publisher (data sources API, file uploads, linked page-list views in each Notebooks row) and Markdown → blocks
 - `ai/transcriber.py` chain for `auto`: tablet's own recognized text first, then Claude vision, else none
+- `adapters/notion/preferences.py` the owner's "Writing preferences" Notion page (handwriting
+  quirks, languages, name), added to both Claude prompts (ADR 0010). Writer-specific rules go
+  there, never in prompts in the repo
 - `rendering/png.py` page → PNG (uploaded as the original image)
 - `storage/state.py` SQLite state. Bump `META_VERSION` to backfill tag/link columns without re-transcribing
 - `sync/engine.py` change detection and publish; `watcher.py` poll loop + webhook alerts;

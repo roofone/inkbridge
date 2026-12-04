@@ -24,6 +24,15 @@ def build_source(s: Settings, source_dir: str | Path | None = None):
     return LocalFolderSource(Path(source_dir or s.source_dir))
 
 
+def build_preferences(s: Settings, state):
+    """Reads the Writing preferences page in Notion (None when preferences are off)."""
+    if not s.preferences or not (s.notion_token and s.notion_data_source_id):
+        return None
+    from inkbridge.adapters.notion.preferences import Preferences
+
+    return Preferences.from_token(s.notion_token, s.notion_data_source_id, state).text
+
+
 def build_engine(s: Settings, *, source_dir=None, page_limit: int | None = None, state=None):
     from inkbridge.adapters.notion.publisher import NotionPublisher
     from inkbridge.ai.transcriber import build_transcriber
@@ -32,11 +41,15 @@ def build_engine(s: Settings, *, source_dir=None, page_limit: int | None = None,
 
     publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
     publisher.ensure_schema()
+    state = state or StateStore(s.db_path)
+    transcriber = build_transcriber(
+        s.transcriber, s.anthropic_api_key, s.claude_model, build_preferences(s, state)
+    )
     return SyncEngine(
         source=build_source(s, source_dir),
         publisher=publisher,
-        transcriber=build_transcriber(s.transcriber, s.anthropic_api_key, s.claude_model),
-        state=state or StateStore(s.db_path),
+        transcriber=transcriber,
+        state=state,
         page_limit=s.page_limit if page_limit is None else page_limit,
         selection=build_selection(s),
         split=Selection.from_strings(s.split) if s.split else None,
@@ -100,7 +113,11 @@ def build_annotations(s: Settings, state):
     return Annotations(
         folder=DriveFolder(_sa_session(s)),
         board=ReviewBoard.from_token(s.notion_token),
-        reader=ClaudeAnnotationReader(api_key=s.anthropic_api_key, model=s.claude_model),
+        reader=ClaudeAnnotationReader(
+            api_key=s.anthropic_api_key,
+            model=s.claude_model,
+            preferences=build_preferences(s, state),
+        ),
         state=state,
         pages_data_source_id=s.notion_data_source_id,
     )

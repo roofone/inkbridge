@@ -461,6 +461,27 @@ How it behaves:
   a row deleted in Notion leaves its Todoist task alone. At most 50 new tasks per poll.
 - `/status` has a `todoist` section; `POST /todoist` runs a pass now.
 
+## 11. Writing preferences (how Claude reads your handwriting)
+
+On its first poll after this update, InkBridge creates a **Writing preferences** page on the
+Notion page that holds Synced pages (next to Notebooks and Tasks). Whatever you write there
+is added to what Claude reads before it transcribes a page or reads your pen marks on a sent
+PDF. Use it for things Claude can't know or keeps getting wrong, for example:
+
+- how you form a letter or digit ("my 1 has a flag at the top and a short foot; it is not a 2")
+- the languages you write in, and whether you mix them on one page
+- your name and initials, names of people and places you write often
+- abbreviations you use ("w/" = with, "mtg" = meeting)
+
+Write under the headings in plain sentences or bullets. The gray callout at the top is help
+text and isn't sent; a page with only headings counts as empty. Edits apply within about
+10 minutes, to pages read after that: pages already in Notion aren't re-read. Keep it short
+(the first 4,000 characters are used). Pages the tablet recognized itself (notebooks with
+handwriting recognition on) use the tablet's text, so preferences don't change those.
+
+Moving or renaming the page is fine: InkBridge remembers it by ID. If you delete it, it is
+created again, empty. Turn the feature off with the `preferences` option.
+
 ## Alternative: a VPS with docker compose
 
 On any Ubuntu 24.04+ box with Docker:

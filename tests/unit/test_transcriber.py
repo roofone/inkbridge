@@ -74,10 +74,24 @@ def test_prompt_points_at_marked_headings():
     assert prompt.index("level 1: box left=10, top=100") < prompt.index("level 2: box left=10, top=500")
 
 
-def test_prompt_points_at_stars_and_knows_serif_ones():
-    from inkbridge.ai.transcriber import PROMPT, build_prompt
+def test_prompt_points_at_stars():
+    from inkbridge.ai.transcriber import build_prompt
     from inkbridge.models import PageRecord
 
-    assert "draws 1 with serifs" in PROMPT
     page = PageRecord("F", "n", "n.note", "P", 0, (), (), None, "h", True, ((10, 20, 30, 40),))
     assert "star at left=10, top=20, right=30, bottom=40" in build_prompt(page)
+
+
+def test_preferences_go_into_the_prompt():
+    msgs = FakeMessages()
+    client = SimpleNamespace(beta=SimpleNamespace(messages=msgs))
+    t = ClaudeTranscriber(client=client, preferences=lambda: "- I cross my sevens.")
+    t.transcribe(PAGE, b"x")
+    prompt = msgs.kwargs["messages"][0]["content"][1]["text"]
+    assert "<writer_preferences>\n- I cross my sevens.\n</writer_preferences>" in prompt
+
+
+def test_no_preferences_leaves_prompt_alone():
+    from inkbridge.ai.transcriber import PROMPT, build_prompt
+
+    assert build_prompt(PAGE, "") == PROMPT
