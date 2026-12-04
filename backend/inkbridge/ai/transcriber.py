@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from typing import Protocol
 
+from inkbridge.adapters.notion.preferences import prompt_section
 from inkbridge.models import PageRecord, Transcript
 
 PROMPT = """Transcribe this handwritten notebook page to Markdown.
@@ -19,9 +21,7 @@ Rules:
   heavier as **text**.
 - A hand-drawn five-pointed star marks the passage beside it as important. Don't transcribe the
   star itself; start the first line of that passage with "⭐ ".
-- Digits: this writer draws 1 with serifs (a flag at the top, often a short foot), so a 1 can
-  look like a 2 or a 7. A 2 has a curved top and a flat base stroke; a 1 is one straight
-  vertical stroke. Check digits carefully, especially in dates and numbers.
+- Check digits carefully, especially in dates and numbers.
 - Write [illegible] for words you cannot read, and [sketch: short description] for drawings.
 - Ignore printed page furniture such as page numbers and ruled lines.
 Return only the Markdown."""
@@ -31,8 +31,9 @@ def _box(rect: tuple[int, int, int, int]) -> str:
     return f"left={rect[0]}, top={rect[1]}, right={rect[2]}, bottom={rect[3]}"
 
 
-def build_prompt(page: PageRecord) -> str:
-    """The base prompt, plus where the tablet says headings and stars are (if anywhere).
+def build_prompt(page: PageRecord, preferences: str = "") -> str:
+    """The base prompt, plus where the tablet says headings and stars are (if anywhere), plus
+    the writer's own notes from their Writing preferences page in Notion.
 
     Supernote stores marked headings and stars as boxes only (no text), in the same pixel space
     as the rendered page image, so the model is told where to look.
@@ -65,7 +66,7 @@ def build_prompt(page: PageRecord) -> str:
             " the passage each one sits beside with \"⭐ \" as described above:\n"
             + "\n".join(lines)
         )
-    return prompt
+    return prompt + prompt_section(preferences)
 
 
 class Transcriber(Protocol):
@@ -87,13 +88,20 @@ class NativeTextTranscriber:
 
 
 class ClaudeTranscriber:
-    def __init__(self, api_key: str | None = None, model: str = "claude-opus-5-5", client=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str = "claude-opus-5-5",
+        client=None,
+        preferences: Callable[[], str] | None = None,
+    ):
         if client is None:
             import anthropic
 
             client = anthropic.Anthropic(api_key=api_key)
         self.client = client
         self.model = model
+        self.preferences = preferences
 
     def transcribe(self, page: PageRecord, png: bytes) -> Transcript | None:
         response = self.client.beta.messages.create(
@@ -115,7 +123,7 @@ class ClaudeTranscriber:
                                 "data": base64.standard_b64encode(png).decode(),
                             },
                         },
-                        {"type": "text", "text": build_prompt(page)},
+                        {"type": "text", "text": build_prompt(page, self._preferences())},
                     ],
                 }
             ],
@@ -124,6 +132,9 @@ class ClaudeTranscriber:
             return None
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
         return Transcript(markdown=text.strip(), source="claude", model=response.model)
+
+    def _preferences(self) -> str:
+        return self.preferences() if self.preferences else ""
 
 
 class ChainTranscriber:
@@ -140,16 +151,22 @@ class ChainTranscriber:
         return Transcript(markdown="", source="none")
 
 
-def build_transcriber(mode: str, anthropic_api_key: str | None, model: str) -> Transcriber:
+def build_transcriber(
+    mode: str,
+    anthropic_api_key: str | None,
+    model: str,
+    preferences: Callable[[], str] | None = None,
+) -> Transcriber:
+    """`preferences()` returns the writer's notes to add to Claude's prompt ("" for none)."""
     if mode == "off":
         return NullTranscriber()
     if mode == "native":
         return ChainTranscriber(NativeTextTranscriber())
     if mode == "claude":
-        return ChainTranscriber(ClaudeTranscriber(api_key=anthropic_api_key, model=model))
+        return ChainTranscriber(ClaudeTranscriber(api_key=anthropic_api_key, model=model, preferences=preferences))
     if mode == "auto":
         if anthropic_api_key:
-            claude = ClaudeTranscriber(api_key=anthropic_api_key, model=model)
+            claude = ClaudeTranscriber(api_key=anthropic_api_key, model=model, preferences=preferences)
             return ChainTranscriber(NativeTextTranscriber(), claude)
         return ChainTranscriber(NativeTextTranscriber())
     raise ValueError(f"unknown transcriber mode: {mode}")
