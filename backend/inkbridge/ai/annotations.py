@@ -11,8 +11,10 @@ import base64
 import io
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from inkbridge.adapters.notion.preferences import prompt_section
 from inkbridge.sync.ink import Region
 
 log = logging.getLogger(__name__)
@@ -117,13 +119,24 @@ def parse(raw: str, ids: dict[str, str]) -> list[Proposal]:
 
 
 class ClaudeAnnotationReader:
-    def __init__(self, api_key: str | None = None, model: str = "claude-opus-5-5", client=None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str = "claude-opus-5-5",
+        client=None,
+        preferences: Callable[[], str] | None = None,
+    ):
         if client is None:
             import anthropic
 
             client = anthropic.Anthropic(api_key=api_key)
         self.client = client
         self.model = model
+        self.preferences = preferences
+
+    def prompt(self, blocks: str) -> str:
+        prefs = self.preferences() if self.preferences else ""
+        return PROMPT.format(blocks=blocks) + prompt_section(prefs)
 
     def read(self, image, regs: list[Region]) -> list[Proposal]:
         blocks, ids = block_list(regs)
@@ -150,7 +163,7 @@ class ClaudeAnnotationReader:
                                 "data": base64.standard_b64encode(buf.getvalue()).decode(),
                             },
                         },
-                        {"type": "text", "text": PROMPT.format(blocks=blocks)},
+                        {"type": "text", "text": self.prompt(blocks)},
                     ],
                 }
             ],
