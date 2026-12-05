@@ -165,6 +165,10 @@ def _watch(args) -> int:
         threading.Thread(target=server.run, daemon=True).start()
         logging.getLogger(__name__).info("status on http://0.0.0.0:%d/status", port)
 
+    from inkbridge.storage.migrate import import_state
+
+    if src := os.getenv("INKBRIDGE_IMPORT_DIR"):
+        import_state(s.db_path, s.oauth_token_path, Path(src))
     state = StateStore(s.db_path)
     # Watch mode default: no per-run cap, unless INKBRIDGE_PAGE_LIMIT is set explicitly.
     limit = s.page_limit if os.getenv("INKBRIDGE_PAGE_LIMIT") else 0

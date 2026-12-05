@@ -1,12 +1,21 @@
 name: docker
-# Build the image for both architectures the Home Assistant app declares (the HA Green is
-# aarch64). Build only; nothing is pushed.
+# Pull requests: build for both architectures the Home Assistant app declares (the HA Green is
+# aarch64) and smoke-test arm64. Nothing is pushed.
+# main: when inkbridge/config.yaml has a version with no image yet, build, smoke-test and push
+# ghcr.io/<owner>/{aarch64,amd64}-inkbridge:<version>. Home Assistant then offers the update.
 on:
   push:
     branches: [main]
-    paths: [Dockerfile, .dockerignore, pyproject.toml, "backend/**", config.yaml]
+    paths: [Dockerfile, .dockerignore, pyproject.toml, "backend/**", inkbridge/config.yaml]
   pull_request:
-    paths: [Dockerfile, .dockerignore, pyproject.toml, "backend/**", config.yaml]
+    paths: [Dockerfile, .dockerignore, pyproject.toml, "backend/**", inkbridge/config.yaml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,15 +23,52 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - name: Read app version
+        id: v
+        run: |
+          version=$(python3 -c "import yaml; print(yaml.safe_load(open('inkbridge/config.yaml'))['version'])")
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "repo=ghcr.io/$owner" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: false
-          tags: inkbridge:ci
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Is this version already published?
+        id: published
+        if: github.event_name != 'pull_request'
+        run: |
+          if docker manifest inspect "${{ steps.v.outputs.repo }}/aarch64-inkbridge:${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${{ steps.v.outputs.version }} is already published. Bump inkbridge/config.yaml to ship this change."
+          fi
       - name: Smoke test (arm64)
+        if: steps.published.outputs.yes != 'true'
         run: |
           docker buildx build --platform linux/arm64 --load -t inkbridge:arm64 .
           docker run --rm --platform linux/arm64 inkbridge:arm64 python -c "import inkbridge.cli, numpy, PIL; print('ok')"
           # Pango and fonts for the Notion → PDF renderer are OS packages: prove they load.
           docker run --rm --platform linux/arm64 inkbridge:arm64 python -c "from weasyprint import HTML; HTML(string='<p style=\"font-family: Charis SIL\">Hi ☐ ☑</p>').write_pdf('/tmp/x.pdf'); print('pdf ok')"
+      - name: Build amd64 (pull requests)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+      - name: Push images
+        if: github.event_name != 'pull_request' && steps.published.outputs.yes != 'true'
+        run: |
+          for arch in aarch64 amd64; do
+            platform=linux/arm64; [ "$arch" = amd64 ] && platform=linux/amd64
+            image="${{ steps.v.outputs.repo }}/$arch-inkbridge"
+            docker buildx build --platform "$platform" --push \
+              --label io.hass.type=addon \
+              --label io.hass.arch="$arch" \
+              --label io.hass.version="${{ steps.v.outputs.version }}" \
+              --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
+              -t "$image:${{ steps.v.outputs.version }}" -t "$image:latest" .
+          done
