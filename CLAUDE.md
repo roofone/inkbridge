@@ -82,16 +82,22 @@ Use `inkbridge sample` for a synthetic notebook. Don't commit real `.note` files
 - Docker builds need the proxy CA copied into a scratch build context plus `--network host`.
   Keep the repo `Dockerfile` clean.
 
-## Deploy (Home Assistant Green, local app)
+## Deploy (Home Assistant Green, app from this repo)
 
-Full steps: `docs/DEPLOYMENT.md`. Manifest: `config.yaml`; image: `Dockerfile`.
+Full steps: `docs/DEPLOYMENT.md`. The repo is an HA app repository (`repository.yaml`); the app
+is `inkbridge/` (`config.yaml`, `DOCS.md`, `CHANGELOG.md`). HA pulls a prebuilt image,
+`ghcr.io/roofone/{arch}-inkbridge:<version>`, built from the root `Dockerfile` (ADR 0011).
 
-- Repo is cloned to `/local_apps/inkbridge` (older HA: `/addons`), pulled with a read-only
-  deploy key at `/local_apps/.inkbridge_deploy_key`, set via `git config core.sshCommand`.
-- Google service-account key: `/app_configs/local_inkbridge/google-service-account.json`
-  (mounted as `/config` in the app). Other settings are the app's Configuration options.
-- Update: `git -C /local_apps/inkbridge pull`, then Settings → Apps → InkBridge → **Rebuild**.
-  Sync state lives in the app's `/data` and survives rebuilds.
+- **Every PR that changes the app bumps `version` in `inkbridge/config.yaml` and adds a
+  `inkbridge/CHANGELOG.md` entry.** CI fails otherwise. On merge, `docker.yml` pushes the
+  images for that version (~10 min); HA then offers the update. Pushes never overwrite a
+  published version.
+- Update on HA: Settings → Updates → InkBridge → **Update** (or Auto update). No Terminal.
+- Google key files: `/app_configs/<repo-hash>_inkbridge/` (mounted as `/config`). Other settings
+  are the app's Configuration options. Sync state lives in the app's `/data` and survives updates.
+- `INKBRIDGE_IMPORT_DIR` (`/config/import` in the image): on a first start with no state,
+  `storage/migrate.py` copies `inkbridge.db*` and the Drive token from there. Used to move from
+  the old local app (`local_inkbridge`, `/local_apps/inkbridge` clone); see DEPLOYMENT.md.
 - Web UI (status, Drive sign-in) opens from the HA sidebar via ingress (HA login, works over
   Nabu Casa). Host port is closed by default; direct access needs a port plus `lan_access: true`.
   `api/app.py` `gate` refuses non-ingress requests otherwise, bad `Host` headers (DNS

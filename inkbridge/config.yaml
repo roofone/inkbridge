@@ -1,18 +1,21 @@
-# Home Assistant local app (add-on) manifest. Clone this repo into /local_apps/inkbridge
-# (/addons on older HA) and it appears under Local apps. See docs/DEPLOYMENT.md.
+# Home Assistant app (add-on) manifest. Install by adding this repo as an app repository
+# (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
+# `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.7.0"
+version: "0.8.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
+# Built and pushed by .github/workflows/docker.yml when `version` changes on main.
+image: ghcr.io/roofone/{arch}-inkbridge
 arch:
   - aarch64
   - amd64
 startup: application
 boot: auto
 init: false
-# /config inside the app = /app_configs/local_inkbridge on the host (holds the Google key);
-# /addon_configs/local_inkbridge on older HA. The manifest key is still addon_config.
+# /config inside the app = /app_configs/<repo-hash>_inkbridge on the host (/addon_configs on
+# older HA). It holds the Google key files, and import/ when moving state from another install.
 map:
   - addon_config:ro
 # The web UI (status, Google Drive sign-in) opens from the HA sidebar, behind HA's login and
