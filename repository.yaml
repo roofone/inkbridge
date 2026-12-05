@@ -1,0 +1,5 @@
+# Home Assistant app (add-on) repository. Add https://github.com/roofone/inkbridge under
+# Settings → Apps → App store → ⋮ → Repositories. The app itself is in inkbridge/.
+name: InkBridge
+url: https://github.com/roofone/inkbridge
+maintainer: InkBridge

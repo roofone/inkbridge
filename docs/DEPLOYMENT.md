@@ -11,7 +11,7 @@ re-transcribed on each poll. A longer interval transcribes it once. Set `poll_se
 
 ## Where to run it
 
-**Pick: your Home Assistant Green, as a local app (add-on).**
+**Pick: your Home Assistant Green, as an app (add-on) installed from this repository.**
 
 - It is already on 24/7, so there is nothing new to buy or patch.
 - Your Notion, Google and Anthropic keys stay on a box in your house.
@@ -80,42 +80,65 @@ test and make a new one for the Home Assistant box.
 
 ## 3. Install on Home Assistant
 
-You need the **Terminal & SSH** app (already installed on your Green).
+InkBridge installs from this GitHub repository like any community app. Home Assistant pulls a
+prebuilt image (`ghcr.io/roofone/aarch64-inkbridge` on the Green), so installing and updating
+take about a minute, with no build on the box.
 
-Paths below use the current Home Assistant names, `/local_apps` and `/app_configs`. On older
-versions, where apps were called add-ons, the same folders are `/addons` and `/addon_configs`.
-Run `ls /` in the terminal to see which you have.
+Paths below use the current Home Assistant names, `/app_configs`. On older versions, where apps
+were called add-ons, the same folder is `/addon_configs`.
 
-1. Open **Terminal & SSH** and create a read-only deploy key for this private repo:
-
-   ```sh
-   ssh-keygen -t ed25519 -N "" -C ha-inkbridge -f /local_apps/.inkbridge_deploy_key
-   cat /local_apps/.inkbridge_deploy_key.pub
-   ```
-
-2. On GitHub: **roofone/inkbridge → Settings → Deploy keys → Add deploy key**. Paste the
-   `.pub` line, leave "Allow write access" off.
-3. Back in the terminal, clone the repo where Home Assistant looks for local apps:
-
-   ```sh
-   cd /local_apps
-   GIT_SSH_COMMAND="ssh -i /local_apps/.inkbridge_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
-     git clone git@github.com:roofone/inkbridge.git inkbridge
-   git -C inkbridge config core.sshCommand "ssh -i /local_apps/.inkbridge_deploy_key -o IdentitiesOnly=yes"
-   ```
-
-4. Put the Google key where the app can read it. Run the first line, paste the whole JSON
-   file's contents, then press Enter and Ctrl-D:
+1. **Settings → Apps → App store** (Add-ons on older versions) **→ ⋮ → Repositories**, add
+   `https://github.com/roofone/inkbridge`, **Add**, close.
+2. Find **InkBridge** in the store (under the InkBridge repository) → **Install**. Don't start it
+   yet.
+3. Note the app's folder name: `/app_configs/<hash>_inkbridge`, where `<hash>` is the prefix
+   Home Assistant gave the repository (shown in the app's URL, e.g. `.../app/ad041d88_inkbridge`).
+   The Terminal commands below call it `$APP`.
+4. Put the Google key where the app can read it. In the **Terminal & SSH** app, run the first
+   two lines, paste the whole JSON file's contents, then press Enter and Ctrl-D:
 
    ```sh
-   mkdir -p /app_configs/local_inkbridge
-   cat > /app_configs/local_inkbridge/google-service-account.json
-   chmod 600 /app_configs/local_inkbridge/google-service-account.json
+   APP=/app_configs/ad041d88_inkbridge      # your app's folder from step 3
+   cat > $APP/google-service-account.json
+   chmod 600 $APP/google-service-account.json
    ```
 
-5. **Settings → Apps → App store** (called Add-ons on older versions) → **⋮ → Check for
-   updates**. **InkBridge** appears under **Local apps**. Open it → **Install**. The first build
-   takes several minutes on the Green.
+### Moving from the old local app
+
+Earlier installs ran InkBridge as a local app cloned into `/local_apps/inkbridge`
+(slug `local_inkbridge`). The repository app has a new slug, so its options, config folder and
+`/data` start empty. Sync state is worth keeping: without it every page is transcribed again
+(Claude cost) and pen marks on sent PDFs lose their page map. To move:
+
+1. Install the repository app as above (steps 1–3). Don't start it.
+2. Copy the options: open the old app's **Configuration** tab → **⋮ → Edit in YAML**, copy all,
+   paste into the new app's YAML editor, **Save**.
+3. **Stop** the old app (so its database is quiet), then **Settings → System → Backups →
+   Create backup**, choose a partial (manual) backup of only the old InkBridge, with encryption
+   off.
+4. In the Terminal app, copy the Google files and the old state into the new app's folder.
+   Set `BK` to the new backup's file (newest in `ls -t /backup`):
+
+   ```sh
+   APP=/app_configs/ad041d88_inkbridge      # new app's folder
+   BK=/backup/<backup-file>.tar
+   cp /app_configs/local_inkbridge/*.json $APP/ && chmod 600 $APP/*.json
+   rm -rf /tmp/ib && mkdir /tmp/ib && tar -xf $BK -C /tmp/ib
+   tar -xzf "$(find /tmp/ib -name '*inkbridge*.tar.gz' | head -1)" -C /tmp/ib
+   mkdir -p $APP/import
+   cp /tmp/ib/data/inkbridge.db* $APP/import/
+   cp /tmp/ib/data/google-oauth-token.json $APP/import/ 2>/dev/null
+   ls -l $APP $APP/import && rm -rf /tmp/ib
+   ```
+
+5. Start the new app. The log says `imported state from /config/import: ...` and then
+   `watching every ...s`. The import runs only when the app has no state yet, so a second start
+   never overwrites anything. Turn on **Start on boot**, **Watchdog** and **Show in sidebar**.
+6. After a poll or two looks right on the Status page, uninstall the old app and remove the
+   clone: `rm -rf /local_apps/inkbridge /local_apps/.inkbridge_deploy_key*` and
+   `rm -rf $APP/import`. Delete the deploy key under the repo's **Settings → Deploy keys**.
+
+If anything goes wrong, stop the new app and start the old one: it is untouched until step 6.
 
 ## 4. Configure and start
 
@@ -288,12 +311,15 @@ Use the same `webhook_id` in `notify_url`.
 
 ## 7. Updating
 
-```sh
-git -C /local_apps/inkbridge pull
-```
+Updates appear in **Settings → Updates** (and on the app's page) like any other app: press
+**Update**. Turn on **Auto update** on the app's Info tab to skip even that. Home Assistant
+checks the repository every few hours; **Settings → Apps → App store → ⋮ → Check for updates**
+looks now.
 
-Then **Settings → Apps → InkBridge → Rebuild**. Sync state lives in the app's `/data` and survives
-rebuilds and restores from backup.
+How a release ships: a merged pull request that bumps `version` in `inkbridge/config.yaml`
+triggers the `docker` workflow, which pushes `ghcr.io/roofone/{aarch64,amd64}-inkbridge:<version>`
+(about 10 minutes). If you press Update before that finishes, the pull fails; try again later.
+Sync state lives in the app's `/data` and survives updates and restores from backup.
 
 ## 8. Send Notion pages to the Supernote (Phase 3)
 
@@ -327,12 +353,12 @@ In [console.cloud.google.com](https://console.cloud.google.com), pick the InkBri
 4. **Clients** → **Create client** → type **Desktop app**, name `InkBridge` → **Create** →
    **Download JSON**.
 5. Put that file next to the service account key, the same way as step 3.4. In the
-   Terminal app run the first line, paste the downloaded file's contents, then press Enter and
+   Terminal app set `APP` as in step 3.4, run the first line, paste the downloaded file's contents, then press Enter and
    Ctrl-D:
 
    ```sh
-   cat > /app_configs/local_inkbridge/google-oauth-client.json
-   chmod 600 /app_configs/local_inkbridge/google-oauth-client.json
+   cat > $APP/google-oauth-client.json
+   chmod 600 $APP/google-oauth-client.json
    ```
 
    The client secret in this file only identifies the app; it can't reach your Drive without

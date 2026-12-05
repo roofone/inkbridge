@@ -1,5 +1,5 @@
-# InkBridge sync service. Used as-is by docker compose and by the Home Assistant local app
-# (HA passes a BUILD_FROM arg, which this file ignores on purpose: one image for both).
+# InkBridge sync service. Used as-is by docker compose, and built by CI into the prebuilt
+# images the Home Assistant app pulls (see inkbridge/config.yaml).
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -25,7 +25,8 @@ ENV INKBRIDGE_SOURCE=gdrive \
     INKBRIDGE_GOOGLE_CREDENTIALS=/config/google-service-account.json \
     INKBRIDGE_GOOGLE_OAUTH_CLIENT=/config/google-oauth-client.json \
     INKBRIDGE_HTTP_PORT=8080 \
-    INKBRIDGE_POLL_SECONDS=1800
+    INKBRIDGE_POLL_SECONDS=1800 \
+    INKBRIDGE_IMPORT_DIR=/config/import
 
 VOLUME ["/data"]
 EXPOSE 8080

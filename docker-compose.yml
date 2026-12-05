@@ -1,5 +1,5 @@
-# For a VPS or any Docker host. On Home Assistant OS, use the local app instead
-# (config.yaml in this folder); see docs/DEPLOYMENT.md.
+# For a VPS or any Docker host. On Home Assistant OS, install the app from this repo instead
+# (inkbridge/config.yaml); see docs/DEPLOYMENT.md.
 services:
   inkbridge:
     build: .

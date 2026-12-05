@@ -20,7 +20,7 @@ docker compose).
 | Real device notebook | parsed and rendered: A5 X2 Manta sample (2 pages) |
 | Watch Google Drive; sync only changed files and pages | done (Phase 1) |
 | Retries, backoff, `/health`, `/status`, webhook alerts | done (Phase 1) |
-| Docker image, docker compose, Home Assistant local app | done (Phase 1) |
+| Docker image, docker compose, Home Assistant app (installs and updates from this repo) | done |
 | Notion → Supernote PDF: tick a page, it lands in Document/InkBridge on the tablet | built (Phase 3); setup in DEPLOYMENT.md §8 |
 | Annotations back: pen marks on those PDFs become "Proposed edits" rows you Apply or Dismiss | built (Phase 4); DEPLOYMENT.md §9, real `.mark` check pending |
 
