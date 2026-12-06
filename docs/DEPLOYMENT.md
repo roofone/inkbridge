@@ -113,22 +113,22 @@ Earlier installs ran InkBridge as a local app cloned into `/local_apps/inkbridge
 1. Install the repository app as above (steps 1–3). Don't start it.
 2. Copy the options: open the old app's **Configuration** tab → **⋮ → Edit in YAML**, copy all,
    paste into the new app's YAML editor, **Save**.
-3. **Stop** the old app (so its database is quiet), then **Settings → System → Backups →
-   Create backup**, choose a partial (manual) backup of only the old InkBridge, with encryption
-   off.
-4. In the Terminal app, copy the Google files and the old state into the new app's folder.
-   Set `BK` to the new backup's file (newest in `ls -t /backup`):
+3. **Stop** the old app, so its database is quiet.
+4. In the Terminal app, back up the old app and copy its Google files and state into the new
+   app's folder. The backup is made with the `ha` command line on purpose: a backup made from
+   the Backups page is encrypted with your backup key, which Terminal can't open.
 
    ```sh
    APP=/app_configs/ad041d88_inkbridge      # new app's folder
-   BK=/backup/<backup-file>.tar
-   cp /app_configs/local_inkbridge/*.json $APP/ && chmod 600 $APP/*.json
-   rm -rf /tmp/ib && mkdir /tmp/ib && tar -xf $BK -C /tmp/ib
-   tar -xzf "$(find /tmp/ib -name '*inkbridge*.tar.gz' | head -1)" -C /tmp/ib
    mkdir -p $APP/import
+   ha backups new --name inkbridge-plain --addons local_inkbridge
+   BK=$(ls -t /backup/*.tar | head -1); echo "$BK"
+   cp /app_configs/local_inkbridge/*.json $APP/ && chmod 600 $APP/*.json
+   rm -rf /tmp/ib && mkdir /tmp/ib && tar -xf "$BK" -C /tmp/ib
+   tar -xzf "$(find /tmp/ib -name '*inkbridge*.tar.gz' | head -1)" -C /tmp/ib
    cp /tmp/ib/data/inkbridge.db* $APP/import/
    cp /tmp/ib/data/google-oauth-token.json $APP/import/ 2>/dev/null
-   ls -l $APP $APP/import && rm -rf /tmp/ib
+   ls -l $APP $APP/import; rm -rf /tmp/ib
    ```
 
 5. Start the new app. The log says `imported state from /config/import: ...` and then
@@ -136,7 +136,9 @@ Earlier installs ran InkBridge as a local app cloned into `/local_apps/inkbridge
    never overwrites anything. Turn on **Start on boot**, **Watchdog** and **Show in sidebar**.
 6. After a poll or two looks right on the Status page, uninstall the old app and remove the
    clone: `rm -rf /local_apps/inkbridge /local_apps/.inkbridge_deploy_key*` and
-   `rm -rf $APP/import`. Delete the deploy key under the repo's **Settings → Deploy keys**.
+   `rm -rf $APP/import`. Delete the deploy key under the repo's **Settings → Deploy keys**, and
+   delete the `inkbridge-plain` backup: it is unencrypted and holds the old app's options,
+   API keys included.
 
 If anything goes wrong, stop the new app and start the old one: it is untouched until step 6.
 
