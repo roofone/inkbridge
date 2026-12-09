@@ -22,7 +22,7 @@ docker compose).
 | Retries, backoff, `/health`, `/status`, webhook alerts | done (Phase 1) |
 | Docker image, docker compose, Home Assistant app (installs and updates from this repo) | done |
 | Notion → Supernote PDF: tick a page, it lands in Document/InkBridge on the tablet | built (Phase 3); setup in DEPLOYMENT.md §8 |
-| Annotations back: pen marks on those PDFs become "Proposed edits" rows you Apply or Dismiss | built (Phase 4); DEPLOYMENT.md §9, real `.mark` check pending |
+| Annotations back: pen marks on those PDFs are applied when Claude is sure (with Undo), else become "Proposed edits" rows you Apply or Dismiss | built (Phase 4); DEPLOYMENT.md §9, real `.mark` check pending |
 
 ## Quick start
 
