@@ -133,8 +133,13 @@ class Outbox:
         self._schema_done = complete
         if self.inbox_page:
             try:
-                for c in self.reader.inbox(self.inbox_page):
+                skipped: list[str] = []
+                for c in self.reader.inbox(self.inbox_page, skipped):
                     found.setdefault(c.page_id, c)
+                if skipped:
+                    complete = False  # don't release a page we merely failed to read
+                    summary.errors += len(skipped)
+                    summary.messages.extend(f"Send inbox page: {m}" for m in skipped)
             except Exception as exc:  # noqa: BLE001
                 complete = False
                 summary.errors += 1

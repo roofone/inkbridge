@@ -118,6 +118,26 @@ def test_inbox_collects_children_links_and_mentions_once():
     assert got[0].via == "inbox" and not got[0].has_sent_prop
 
 
+def test_inbox_skips_a_page_it_cannot_read():
+    n = FakeNotion()
+    n.children["01234567-89ab-4cde-f012-3456789abcde"] = n.children["inbox"]
+    good = n._page
+
+    def page(page_id):
+        if page_id == "p2":
+            raise RuntimeError("Could not find page with ID: p2. Make sure ... shared")
+        return good(page_id)
+
+    n.pages = Endpoint(retrieve=page, update=n._page_update)
+    r = NotionReader(n)
+    with pytest.raises(RuntimeError):
+        r.inbox("0123456789ab4cdef0123456789abcde")
+    errors: list[str] = []
+    got = r.inbox("0123456789ab4cdef0123456789abcde", errors)
+    assert [c.page_id for c in got] == ["c1", "p3"]
+    assert len(errors) == 1 and "p2" in errors[0] and "Connections" in errors[0]
+
+
 def test_fetch_expands_children_and_skips_send_columns():
     doc = NotionReader(FakeNotion()).fetch("p2")
     assert doc.title == "Title p2"
