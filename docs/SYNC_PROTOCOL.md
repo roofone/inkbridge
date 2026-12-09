@@ -49,6 +49,22 @@ column filled in. Tag-only writes don't count toward the page limit.
 own write. Notion rounds this to the minute, so an edit in the same minute as a sync can be
 missed. Phase 4 replaces this with block-level diffing and proposed edits.
 
+Moved page: the tablet keeps a page's `PAGEID` when it is moved to another notebook, so a page
+with no local state whose `PAGEID` already has a record under another notebook is a candidate
+move. If that notebook no longer holds the page (read this run, or read now if it changed, or
+gone from the source), the record is handed over: local state, stored transcript and task rows
+are re-keyed, and the Notion page's `Sync key`, `Page`, notebook and tag columns are rewritten.
+No new transcription, and links to the page keep working. If the old notebook still holds the
+page it was copied, and the new notebook gets its own record. A record edited in Notion is not
+handed over (the move gets a new record, and the edited one is kept).
+
+Removed page: when a notebook is read in full, records for its pages that are no longer in it
+are queued (`gone_keys` in `meta`). At the end of a run in which every changed file was read to
+the end (none deferred by the page limit, none failed), queued records not claimed by a move,
+and records of notebooks no longer listed by the source, are moved to Notion's trash
+(restorable for 30 days). One edited in Notion since our last write is kept and InkBridge stops
+tracking it. An empty listing removes nothing.
+
 Recovery case: if the local DB is lost, existing Notion pages are found by `Sync key` and updated
 (not duplicated). They are treated as InkBridge-owned in that case.
 
@@ -76,6 +92,7 @@ Each poll, after the notebook sync:
 ## Never
 
 - Open a source notebook for writing.
-- Delete a Notion page.
+- Delete a Notion page outright. Records InkBridge replaced, or whose page is gone from the
+  tablet, go to Notion's trash, and only if nobody edited them in Notion.
 - Overwrite a Notion page someone edited after our last write.
 - Write to Drive outside InkBridge's own folder, or replace a PDF that has tablet annotations.

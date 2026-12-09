@@ -127,7 +127,9 @@ def test_update_tags_leaves_title_and_body_alone():
     assert edited == "T1"
     name, kwargs = c.pages.log[0]
     assert name == "update"
-    assert set(kwargs["properties"]) == {"Notebook", "Keywords", "Folder", "Starred"}
+    assert set(kwargs["properties"]) == {
+        "Notebook", "Keywords", "Folder", "Starred", "Sync key", "Page"
+    }
     assert c.blocks.children.log == [] and c.file_uploads.log == []
 
 
