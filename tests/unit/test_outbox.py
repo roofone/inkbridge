@@ -43,7 +43,7 @@ class FakeReader:
             for pid in self.ticked_ids
         ]
 
-    def inbox(self, ref):
+    def inbox(self, ref, errors=None):
         return []
 
     def fetch(self, pid):
@@ -217,6 +217,25 @@ def test_notion_failure_does_not_release_pages(env):
     reader.ticked = boom
     s = ob.run()
     assert s.errors == 1 and "not shared" in s.messages[0]
+    assert state.get_sent("p1").status == "active"
+
+
+def test_unreadable_inbox_link_skips_only_that_page(env):
+    reader, writer, state, ob, _ = env
+    reader.add("p1", "Trip plan", "Pack bags")
+    ob.run()
+    reader.pages["p2"] = {"title": "Notes", "edited": reader.tick(), "text": "Hi"}
+    ob.inbox_page = "inbox"
+
+    def inbox(ref, errors=None):
+        errors.append("Linked page p9 isn't shared with the Notion integration.")
+        return [Candidate("p2", "Notes", reader.pages["p2"]["edited"], "inbox", False)]
+
+    reader.inbox = inbox
+    reader.ticked_ids = []  # p1 no longer ticked, but the pass is incomplete
+    s = ob.run()
+    assert (s.sent, s.errors) == (1, 1) and "p9" in s.messages[0]
+    assert {f["name"] for f in writer.files.values()} == {"Trip plan.pdf", "Notes.pdf"}
     assert state.get_sent("p1").status == "active"
 
 
