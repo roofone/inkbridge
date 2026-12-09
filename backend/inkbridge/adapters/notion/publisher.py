@@ -469,6 +469,9 @@ class NotionPublisher:
             "Keywords": {"multi_select": [{"name": k} for k in keywords]},
             "Folder": {"select": {"name": folder} if folder else None},
             "Starred": {"checkbox": page.starred},
+            # A page moved to another notebook or place keeps its record: key and number follow.
+            "Sync key": _text(page.sync_key),
+            "Page": {"number": page.page_index + 1},
         }
         if self.notebooks_data_source_id:
             props[NOTEBOOK_RELATION] = {"relation": [{"id": notebook}] if notebook else []}
@@ -479,9 +482,7 @@ class NotionPublisher:
             self.title_prop: {
                 "title": [{"type": "text", "text": {"content": _title(page, transcript)}}]
             },
-            "Sync key": _text(page.sync_key),
             **self._tag_properties(page, notebook),
-            "Page": {"number": page.page_index + 1},
             "Content hash": _text(page.content_hash),
             "Highlights": {"rich_text": _rich_runs("\n".join(transcript.highlights))},
             "Transcription": {"select": {"name": transcript.source}},

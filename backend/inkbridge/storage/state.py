@@ -140,7 +140,8 @@ MIGRATIONS = {
 
 # Bump when PageRecord gains a tag column. Files synced under an older version are re-read once
 # (a download and parse, no transcription) so their Notion tag columns get backfilled.
-META_VERSION = 2  # 1: Keywords/Folder/Starred. 2: link to the Notebooks database.
+META_VERSION = 3  # 1: Keywords/Folder/Starred. 2: link to the Notebooks database.
+# 3: Page number kept current, and pages removed from a notebook found on the first pass.
 
 # Failed files are retried after BASE * 2**(attempts-1) seconds, capped.
 RETRY_BASE_SECONDS = 300
@@ -305,6 +306,55 @@ class StateStore:
 
     def delete_page(self, sync_key: str) -> None:
         self.db.execute("DELETE FROM pages WHERE sync_key = ?", (sync_key,))
+        self.db.commit()
+
+    def moved_page(self, page) -> dict | None:
+        """The record of this tablet page under another notebook, if there is one. The tablet
+        keeps a page's PAGEID when it is moved to another notebook, so this finds a move."""
+        if page.page_id.startswith("index-"):  # no PAGEID: can't tell pages apart
+            return None
+        row = self.db.execute(
+            "SELECT sync_key, notebook_file_id, notebook_rel_path, notion_page_id,"
+            " notion_last_edited FROM pages WHERE page_id = ? AND notebook_file_id != ?"
+            " ORDER BY synced_at DESC LIMIT 1",
+            (page.page_id, page.notebook_file_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def rekey(self, old_key: str, page) -> None:
+        """Hand a record (and its stored transcript and task rows) to the page's new notebook.
+        The tag hash is cleared so the next step rewrites the Notion columns."""
+        new_key = page.sync_key
+        self.db.execute(
+            "UPDATE pages SET sync_key=?, notebook_file_id=?, notebook_rel_path=?, page_index=?,"
+            " meta_hash='' WHERE sync_key=?",
+            (new_key, page.notebook_file_id, page.notebook_rel_path, page.page_index, old_key),
+        )
+        self.db.execute("UPDATE transcripts SET sync_key=? WHERE sync_key=?", (new_key, old_key))
+        self.db.execute(
+            "UPDATE tasks SET task_id = ? || substr(task_id, ?), sync_key = ? WHERE sync_key = ?",
+            (new_key, len(old_key) + 1, new_key, old_key),
+        )
+        self.db.commit()
+
+    def page_files(self) -> list[tuple[str, str, str]]:
+        """(sync key, notebook FILE_ID, notebook path) of every record."""
+        rows = self.db.execute(
+            "SELECT sync_key, notebook_file_id, notebook_rel_path FROM pages"
+        ).fetchall()
+        return [tuple(r) for r in rows]
+
+    def set_file_path(self, file_id: str, rel_path: str) -> None:
+        """Where the notebook is now, on all its records (also ones left alone in a conflict)."""
+        self.db.execute(
+            "UPDATE pages SET notebook_rel_path = ? WHERE notebook_file_id = ?", (rel_path, file_id)
+        )
+        self.db.commit()
+
+    def forget_page(self, sync_key: str) -> None:
+        """Stop tracking a record (it stays in Notion), with its transcript and task rows."""
+        for table in ("pages", "transcripts", "tasks"):
+            self.db.execute(f"DELETE FROM {table} WHERE sync_key = ?", (sync_key,))
         self.db.commit()
 
     def keys_for_file(self, file_id: str) -> list[str]:
