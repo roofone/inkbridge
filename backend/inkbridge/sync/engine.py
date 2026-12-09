@@ -79,8 +79,10 @@ def _sections(pages, transcripts):
 
 
 def _tag_hash(page, notebook: str | None) -> str:
-    """What the page's Notion tag columns should hold, including its notebook link."""
-    return hashlib.sha256(f"{page.meta_hash}:{notebook or ''}".encode()).hexdigest()
+    """What the page's Notion tag columns should hold, including its notebook link and page
+    number (pages are renumbered when one is moved out, added or reordered)."""
+    key = f"{page.meta_hash}:{notebook or ''}:{page.page_index}"
+    return hashlib.sha256(key.encode()).hexdigest()
 
 
 class Source(Protocol):
@@ -221,17 +223,24 @@ class SyncEngine:
 
     def _run(self, run_id: int, summary: RunSummary) -> None:
         self._load_split_choice()
-        self._run_files(run_id, summary)
+        complete = self._run_files(run_id, summary)
         self._save_split_choice()
+        self._remove_gone(run_id, summary, complete)
 
-    def _run_files(self, run_id: int, summary: RunSummary) -> None:
+    def _run_files(self, run_id: int, summary: RunSummary) -> bool:
+        """Sync every changed file. True when every file was read to the end, so pages missing
+        from a notebook really are gone (moved elsewhere or deleted), not just not read yet."""
         worked = 0  # pages rendered/transcribed/published this run (what page_limit caps)
+        complete = True
         now = datetime.now(UTC)
         notebooks = self._retry(lambda: list(self.source.list_notebooks()))
+        self._listing = notebooks
+        self._page_ids: dict[str, set[str]] = {}  # FILE_ID -> PAGEIDs, for files read this run
         for nb_file in notebooks:
             if not self.selection.wants(nb_file.rel_path):
                 continue
             if self.page_limit and worked >= self.page_limit:
+                complete = False
                 break  # the rest waits for the next run; those files stay unmarked
             if self._file_is_current(nb_file, now):
                 summary.files_skipped += 1
@@ -241,14 +250,18 @@ class SyncEngine:
                 data = self._retry(lambda nb=nb_file: self.source.read_bytes(nb))
                 parsed = parse_notebook(data, nb_file.rel_path)
             except Exception as exc:  # one bad file must not stop the run
+                complete = False
                 summary.errors += 1
                 self.state.log(run_id, nb_file.rel_path, "error", f"read/parse: {exc}")
                 self.state.file_failed(nb_file, f"read/parse: {exc}")
                 log.exception("failed to read %s", nb_file.rel_path)
                 continue
 
+            self._page_ids[parsed.file_id] = {p.page_id for p in parsed.pages}
+            self.state.set_file_path(parsed.file_id, parsed.rel_path)
             file_errors: list[str] = []
             truncated = False
+            split = False
             wanted = [p for p in parsed.pages if self.selection.wants_page(p.keywords)]
             notebook = None
             if wanted:
@@ -266,9 +279,16 @@ class SyncEngine:
                 )
                 worked += used
                 wanted = []  # handled as sections
+                split = True
             for page in wanted:
                 key = page.sync_key
                 prev = self.state.get(key)
+                if not prev:
+                    try:
+                        prev = self._adopt_moved(run_id, page, summary)
+                    except Exception as exc:  # noqa: BLE001 - publish it as a new page instead
+                        self.state.log(run_id, key, "error", f"move: {exc}")
+                        log.warning("couldn't check %s for a move: %s", key, exc)
                 tag_hash = _tag_hash(page, notebook)
 
                 if prev and prev.content_hash == page.content_hash:
@@ -308,10 +328,86 @@ class SyncEngine:
                 # Section records from when this notebook was split are now duplicates.
                 keys = self.state.keys_for_file(parsed.file_id)
                 self._retire(run_id, [k for k in keys if _is_section(k)])
+            if not split and not file_errors and not truncated:
+                # Pages no longer in this notebook: moved to another one or deleted on the
+                # tablet. Removed at the end of the run, once a move has had its chance to
+                # hand the record to the new notebook.
+                present = {p.sync_key for p in parsed.pages}
+                gone = [
+                    k for k in self.state.keys_for_file(parsed.file_id)
+                    if not _is_section(k) and k not in present
+                ]
+                self._add_gone(gone)
             if file_errors:
+                complete = False
                 self.state.file_failed(nb_file, "; ".join(file_errors))
-            elif not truncated:
+            elif truncated:
+                complete = False
+            else:
                 self.state.file_done(nb_file)
+        return complete
+
+    # --- pages moved between notebooks, or deleted, on the tablet -----------------------
+    def _add_gone(self, keys) -> None:
+        if not keys:
+            return
+        stored = json.loads(self.state.get_meta().get("gone_keys") or "[]")
+        self.state.set_meta(gone_keys=json.dumps(sorted(set(stored) | set(keys))))
+
+    def _still_has(self, file_id: str, rel_path: str, page_id: str) -> bool:
+        """Does the notebook a record came from still hold this page? A copy keeps it there;
+        a move takes it out. A notebook no longer on the tablet holds nothing."""
+        if file_id in self._page_ids:
+            return page_id in self._page_ids[file_id]
+        nb_file = next((f for f in self._listing if f.rel_path == rel_path), None)
+        if nb_file is None:
+            return False  # deleted, or renamed and changed: either way not read as that file
+        if self._file_is_current(nb_file, datetime.now(UTC)):
+            return True  # unchanged since its pages were synced
+        data = self._retry(lambda: self.source.read_bytes(nb_file))
+        parsed = parse_notebook(data, nb_file.rel_path)
+        self._page_ids[parsed.file_id] = {p.page_id for p in parsed.pages}
+        if parsed.file_id != file_id:
+            return False  # another notebook now sits at that path
+        return page_id in self._page_ids[file_id]
+
+    def _adopt_moved(self, run_id, page, summary: RunSummary):
+        """A page moved to this notebook on the tablet keeps its PAGEID. Hand its existing
+        record over (no new transcription, Notion links kept) instead of making a second one.
+        A record edited in Notion stays where it is."""
+        old = self.state.moved_page(page)
+        if not old:
+            return None
+        if self._still_has(old["notebook_file_id"], old["notebook_rel_path"], page.page_id):
+            return None  # copied, not moved: both notebooks get a record
+        notion_id = old["notion_page_id"]
+        current = self._retry(lambda: self.publisher.last_edited(notion_id))
+        if old["notion_last_edited"] and current != old["notion_last_edited"]:
+            self.state.log(run_id, page.sync_key, "kept", f"moved, but {notion_id} edited in Notion")
+            return None
+        self.state.rekey(old["sync_key"], page)
+        self.state.log(run_id, page.sync_key, "moved", f"from {old['sync_key']}")
+        summary.moved += 1
+        summary.details.append(f"moved {page.notebook_name} p{page.page_index + 1}")
+        return self.state.get(page.sync_key)
+
+    def _remove_gone(self, run_id, summary: RunSummary, complete: bool) -> None:
+        """Trash the records of pages no longer on the tablet, once every file was read in
+        full (so a move has been seen at both ends). Covers notebooks deleted from Drive too."""
+        if not complete:
+            return
+        gone = set(json.loads(self.state.get_meta().get("gone_keys") or "[]"))
+        paths = {f.rel_path for f in self._listing}
+        # Only a full listing says a notebook is gone: not an empty one (more likely a glitch)
+        # nor one filtered by modification date.
+        if self._listing and not getattr(self.source, "modified_after", None):
+            for key, file_id, rel_path in self.state.page_files():
+                if file_id not in self._page_ids and rel_path not in paths:
+                    gone.add(key)  # its notebook is no longer on the tablet
+        self.state.set_meta(gone_keys=None)  # any that fail are added back for next run
+        keys = [k for k in sorted(gone) if self.state.get(k)]
+        if keys:
+            summary.removed += self._retire(run_id, keys, forget_kept=True)
 
     # --- notebooks split into one record per marked heading ---------------------------
     def _sync_split(self, run_id, parsed, wanted, notebook, summary, file_errors, budget):
@@ -404,9 +500,12 @@ class SyncEngine:
                 self.state.log(run_id, key, "orphaned", "section no longer on the tablet")
         return used, False
 
-    def _retire(self, run_id, keys) -> None:
+    def _retire(self, run_id, keys, forget_kept: bool = False) -> int:
         """Move records InkBridge replaced to Notion's trash (restorable there for 30 days).
-        A record edited in Notion is kept, since it holds the user's own work."""
+        A record edited in Notion is kept, since it holds the user's own work; with forget_kept
+        InkBridge also stops tracking it (its page is gone from the tablet). Returns how many
+        were trashed."""
+        trashed = 0
         for key in keys:
             prev = self.state.get(key)
             if not prev:
@@ -414,14 +513,29 @@ class SyncEngine:
             try:
                 current = self._retry(lambda n=prev.notion_page_id: self.publisher.last_edited(n))
                 if prev.notion_last_edited and current != prev.notion_last_edited:
-                    self.state.log(run_id, key, "kept", "replaced, but edited in Notion")
+                    if forget_kept:
+                        self.state.forget_page(key)
+                        self.state.log(run_id, key, "kept", "gone from tablet, edited in Notion")
+                    else:
+                        self.state.log(run_id, key, "kept", "replaced, but edited in Notion")
                     continue
                 self._retry(lambda n=prev.notion_page_id: self.publisher.trash(n))
             except Exception as exc:  # noqa: BLE001 - try again next time the file changes
+                if forget_kept and getattr(exc, "status", None) == 404:
+                    self.state.forget_page(key)  # already deleted in Notion
+                    self.state.log(run_id, key, "forgotten", "gone from tablet and Notion")
+                    continue
                 self.state.log(run_id, key, "error", f"retire: {exc}")
+                if forget_kept:
+                    self._add_gone([key])
                 continue
-            self.state.delete_page(key)
+            if forget_kept:
+                self.state.forget_page(key)
+            else:
+                self.state.delete_page(key)
             self.state.log(run_id, key, "trashed", prev.notion_page_id)
+            trashed += 1
+        return trashed
 
     def _notebook(self, parsed) -> str | None:
         """Notion row for this notebook in the Notebooks database, kept in step with renames

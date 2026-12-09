@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+
+- A page moved to another notebook on the tablet keeps its Notion record: it moves to the new
+  notebook (page number, notebook link and columns updated) instead of being published twice.
+  No new transcription.
+- A page deleted on the tablet, or a notebook deleted from Drive, has its record moved to
+  Notion's trash (restorable for 30 days). Records edited in Notion are kept.
+- The Page column now follows pages when a notebook's pages are renumbered.
+- First start after updating re-reads every notebook once (no transcription) to catch moves and
+  deletions that happened before this version.
+
 ## 0.8.1
 
 - Send to Supernote: a page linked from the inbox that the Notion integration can't read is
