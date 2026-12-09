@@ -129,6 +129,8 @@ class RunSummary:
     skipped: int = 0
     conflicts: int = 0
     tasks: int = 0  # new rows in the Tasks database
+    moved: int = 0  # records handed to the notebook a page was moved to on the tablet
+    removed: int = 0  # records trashed because the page is gone from the tablet
     errors: int = 0
     files_skipped: int = 0
     details: list[str] = field(default_factory=list)

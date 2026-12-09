@@ -98,7 +98,7 @@ class FakePublisher:
     def update_tags(self, pid, page, notebook=None):
         self.calls.append("update_tags")
         self.pages[pid].update(
-            notebook=notebook,
+            notebook=notebook, sync_key=page.sync_key, page=page.page_index + 1,
             keywords=page.keywords, folder=page.folder, starred=page.starred,
             last_edited=self._tick(),
         )
