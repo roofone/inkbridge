@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.8.0"
+version: "0.8.1"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge

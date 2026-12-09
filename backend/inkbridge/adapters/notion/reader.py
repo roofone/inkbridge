@@ -66,6 +66,15 @@ class PageDoc:
     truncated: bool = False
 
 
+def _unreadable(page_id: str, exc: Exception) -> str:
+    if getattr(exc, "code", None) == "object_not_found" or "Could not find page" in str(exc):
+        return (
+            f"Linked page {page_id} isn't shared with the Notion integration. Open the page, "
+            "then ••• → Connections, and add the integration (or add it to a parent page)."
+        )
+    return f"Linked page {page_id}: {exc}"
+
+
 def plain(rich: list[dict] | None) -> str:
     return "".join(r.get("plain_text", "") for r in rich or [])
 
@@ -190,8 +199,12 @@ class NotionReader:
                 return out
             cursor = res["next_cursor"]
 
-    def inbox(self, ref: str) -> list[Candidate]:
-        """Pages linked from the inbox page, in order, without duplicates."""
+    def inbox(self, ref: str, errors: list[str] | None = None) -> list[Candidate]:
+        """Pages linked from the inbox page, in order, without duplicates.
+
+        A linked page InkBridge can't read (not shared with the integration) is skipped and
+        reported in ``errors`` instead of stopping the whole inbox. Without ``errors`` it raises.
+        """
         ids: list[str] = []
         for b in self._children(notion_id(ref)):
             t = b["type"]
@@ -211,7 +224,13 @@ class NotionReader:
             if pid in seen:
                 continue
             seen.add(pid)
-            page = self.client.pages.retrieve(page_id=pid)
+            try:
+                page = self.client.pages.retrieve(page_id=pid)
+            except Exception as exc:  # one bad link must not block the rest
+                if errors is None:
+                    raise
+                errors.append(_unreadable(pid, exc))
+                continue
             if page.get("in_trash") or page.get("archived"):
                 continue
             out.append(

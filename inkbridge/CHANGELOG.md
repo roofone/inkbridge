@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1
+
+- Send to Supernote: a page linked from the inbox that the Notion integration can't read is
+  skipped with a clear message (share it via ••• → Connections). Other inbox pages still send.
+
 ## 0.8.0
 
 - Installs from the GitHub repository and updates from Home Assistant's own updater. No more
