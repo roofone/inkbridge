@@ -150,11 +150,12 @@ class Watcher:
             self.state.set_meta(marks_last_errors=str(exc)[:1000], marks_last_at=_now())
             return [f"Annotations: {exc}"]
         self.state.set_meta(marks_last_at=_now(), marks_last_errors="\n".join(a.messages[:10]) or None)
-        if a.files or a.applied or a.dismissed or a.conflicts or a.errors:
+        if a.files or a.applied or a.dismissed or a.undone or a.conflicts or a.errors:
             log.info(
-                "annotations: files=%d pages=%d proposed=%d applied=%d dismissed=%d "
-                "conflicts=%d errors=%d",
-                a.files, a.pages, a.proposed, a.applied, a.dismissed, a.conflicts, a.errors,
+                "annotations: files=%d pages=%d proposed=%d auto_applied=%d applied=%d "
+                "undone=%d dismissed=%d conflicts=%d errors=%d",
+                a.files, a.pages, a.proposed, a.auto_applied, a.applied, a.undone, a.dismissed,
+                a.conflicts, a.errors,
             )
         return [f"Annotations: {m}" for m in a.messages]
 

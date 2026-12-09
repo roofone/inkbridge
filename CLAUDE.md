@@ -14,9 +14,11 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
   unchanged after a sync. Keep it that way. Phase 3 writes to Drive only through OAuth
   `drive.file` (InkBridge's own folder and PDFs), and never replaces a PDF that has a `.mark`
   annotation file (ADR 0007).
-- **Annotations are proposals.** Pen marks become rows in the "Proposed edits" database; a page
-  changes only after the owner sets a row to Apply, and only if the block still reads as
-  printed (else Conflict).
+- **Annotations are logged and reversible.** Every pen mark becomes a row in the "Proposed
+  edits" database. A page changes only when Claude's confidence meets `auto_apply` (never for
+  margin notes or `[illegible]` text) or the owner sets the row to Apply, and only if the block
+  still reads as printed (else Conflict). Every change stores how to revert it; Undo reverts
+  only if the block still reads as InkBridge left it (ADR 0012).
 - **On conflict, propose, don't overwrite.** If a Notion page was edited after InkBridge wrote
   it (`last_edited_time` check in the publisher), leave it alone and log a `conflict` event.
 - **No secrets in source.** Config comes from env vars (`.env`, git-ignored) or the HA app's
@@ -52,7 +54,8 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   (OAuth drive.file uploads, `/drive` sign-in), `sync/outbox.py` (change detection, versions)
 - Phase 4 (annotations → Notion, ADR 0008): `adapters/supernote/mark.py` (`.mark` → ink per PDF
   page), `sync/ink.py` (new ink, block bands), `ai/annotations.py` (Claude reads the marks),
-  `adapters/notion/review.py` ("Proposed edits" DB, apply on approval with conflict check),
+  `adapters/notion/review.py` ("Proposed edits" DB and its To review/Done tabs, apply and
+  undo with conflict checks),
   `sync/annotations.py` (the pass, run by the watcher after sending)
 - Todoist (opt-in, ADR 0009): `adapters/todoist.py` (REST v1 client), `sync/todoist.py` (Tasks
   rows → Todoist tasks, completion both ways; runs after annotations when `todoist_token` is set)

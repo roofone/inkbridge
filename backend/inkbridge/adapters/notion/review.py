@@ -1,11 +1,15 @@
-"""Proposed edits from the tablet, and applying the ones the user approves (Phase 4).
+"""Proposed edits from the tablet: applying them, and undoing them (Phase 4, ADR 0012).
 
-InkBridge never edits a page on its own. Each annotation becomes a row in a "Proposed
-edits" database next to the synced-pages database. The user reads it (the row shows the
-printed text, the proposed text, and a crop of the handwriting), can fix the proposed text,
-and sets Status to Apply or Dismiss. Only then does InkBridge change the page, and only if
-the block still reads exactly as it did when it was printed; otherwise the row becomes
-Conflict and the page is left alone.
+Each annotation becomes a row in a "Proposed edits" database next to the synced-pages
+database (the row shows the printed text, the proposed text, and a crop of the handwriting).
+An edit Claude is sure enough of (the `auto_apply` option) is applied at once and logged as
+Auto-applied; the rest wait for the user to set Status to Apply or Dismiss. Either way a
+change is made only if the block still reads exactly as it did when it was printed;
+otherwise the row becomes Conflict and the page is left alone.
+
+Every change saves how to put the block back. Status Undo reverts it, and Apply on an
+applied row with corrected Proposed text swaps in the correction; both only if the block
+still reads as InkBridge left it.
 """
 
 from __future__ import annotations
@@ -20,6 +24,22 @@ TITLE = "Proposed edits"
 NEW, APPLY, DISMISS, APPLIED, CONFLICT, FAILED = (
     "New", "Apply", "Dismiss", "Applied", "Conflict", "Failed"
 )
+AUTO_APPLIED, UNDO, UNDONE = "Auto-applied", "Undo", "Undone"
+DONE_STATES = (APPLIED, AUTO_APPLIED)  # the page carries the change
+OPEN_STATES = (NEW, CONFLICT, FAILED)  # what the "To review" tab shows
+# Tabs InkBridge adds to the database: name -> filter and sort.
+REVIEW_VIEWS = {
+    "To review": {
+        "filter": {"or": [{"property": "Status", "select": {"equals": s}} for s in OPEN_STATES]},
+        "sorts": [{"property": "Created", "direction": "ascending"}],
+    },
+    "Done": {
+        "filter": {"and": [
+            {"property": "Status", "select": {"does_not_equal": s}} for s in OPEN_STATES
+        ]},
+        "sorts": [{"property": "Created", "direction": "descending"}],
+    },
+}
 LABELS = {
     "replace_text": "Replace text",
     "delete_block": "Delete block",
@@ -35,9 +55,12 @@ def _opts(names, colors):
     return {"select": {"options": [{"name": n, "color": c} for n, c in zip(names, colors, strict=True)]}}
 
 
+STATUS_OPTIONS = {
+    NEW: "blue", APPLY: "green", DISMISS: "gray", APPLIED: "default", CONFLICT: "red",
+    FAILED: "orange", AUTO_APPLIED: "brown", UNDO: "purple", UNDONE: "pink",
+}
 SCHEMA = {
-    "Status": _opts([NEW, APPLY, DISMISS, APPLIED, CONFLICT, FAILED],
-                    ["blue", "green", "gray", "default", "red", "orange"]),
+    "Status": _opts(list(STATUS_OPTIONS), list(STATUS_OPTIONS.values())),
     "Change": _opts(list(LABELS.values()), ["purple", "red", "green", "yellow", "blue", "gray"]),
     "Page": {"rich_text": {}},
     "Block": {"url": {}},
@@ -47,6 +70,8 @@ SCHEMA = {
     "Confidence": _opts(["high", "medium", "low"], ["green", "yellow", "red"]),
     "Source": {"rich_text": {}},
     "Result": {"rich_text": {}},
+    # The tabs sort by it (the views API ignores a created_time timestamp sort).
+    "Created": {"created_time": {}},
 }
 
 TEXT_BLOCKS = {
@@ -117,14 +142,24 @@ def _clean(r: dict) -> dict | None:
 
 
 def decision(status: str | None, result: str) -> str | None:
-    """Apply or Dismiss from the Status column, or from the word Apply/Dismiss typed alone
-    into Result on a New row (an easy slip: Result is a text column next to Status)."""
-    if status in (APPLY, DISMISS):
+    """Apply, Dismiss or Undo from the Status column, or from the word typed alone into
+    Result (an easy slip: Result is a text column next to Status): Apply/Dismiss on a New
+    row, Undo on an applied one."""
+    if status in (APPLY, DISMISS, UNDO):
         return status
     word = result.strip().strip(".!").lower()
     if status == NEW and word in ("apply", "dismiss"):
         return APPLY if word == "apply" else DISMISS
+    if status in DONE_STATES and word == "undo":
+        return UNDO
     return None
+
+
+def auto_ok(action: str, confidence: str, text: str, threshold: str) -> bool:
+    """Whether a fresh proposal is applied without review. Margin notes are comments, not
+    edits, so they always wait; so does anything Claude couldn't fully read."""
+    levels = {"high": ("high",), "medium": ("high", "medium")}.get(threshold, ())
+    return action != "note" and confidence in levels and "[illegible]" not in (text or "")
 
 
 class ReviewBoard:
@@ -147,12 +182,16 @@ class ReviewBoard:
                 ds = self.client.data_sources.retrieve(data_source_id=known_id)
                 if not ds.get("in_trash") and not ds.get("archived"):
                     missing = {k: v for k, v in SCHEMA.items() if k not in ds["properties"]}
+                    status = _missing_status_options(ds["properties"].get("Status"))
+                    if status:
+                        missing["Status"] = status
                     if missing:
                         self.client.data_sources.update(data_source_id=known_id, properties=missing)
                     self.title_prop = next(
                         k for k, v in ds["properties"].items() if v["type"] == "title"
                     )
                     self.data_source_id = known_id
+                    self.ensure_views((ds.get("parent") or {}).get("database_id"))
                     return known_id
             except Exception as exc:  # noqa: BLE001 - deleted or unshared: make a new one
                 log.warning("Proposed edits database %s unavailable (%s); creating one", known_id, exc)
@@ -176,7 +215,32 @@ class ReviewBoard:
         self.data_source_id = db["data_sources"][0]["id"]
         self.title_prop = "Name"
         log.info("created the Proposed edits database %s", db["id"])
+        self.ensure_views(db["id"])
         return self.data_source_id
+
+    def ensure_views(self, database_id: str | None) -> list[str]:
+        """Add the "To review" and "Done" tabs where no tab has that name (a deleted one comes
+        back on the next start; rename it to opt out). Never raises: tabs are a convenience.
+        Returns the names added."""
+        if not database_id:
+            return []
+        added = []
+        try:
+            have = set()
+            for v in self.client.views.list(database_id=database_id).get("results", []):
+                # The list returns bare ids; the name needs a retrieve.
+                have.add(v["name"] if "name" in v else self.client.views.retrieve(v["id"]).get("name"))
+            for name, spec in REVIEW_VIEWS.items():
+                if name in have:
+                    continue
+                self.client.views.create(
+                    database_id=database_id, data_source_id=self.data_source_id, name=name,
+                    type="table", configuration={"type": "table"}, **spec,
+                )
+                added.append(name)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("couldn't add the review tabs to Proposed edits: %s", exc)
+        return added
 
     def _existing(self, page_id: str) -> str | None:
         """A "Proposed edits" database already on the page (made by an earlier install)."""
@@ -206,10 +270,11 @@ class ReviewBoard:
     def add(
         self, *, summary: str, action: str, page_id: str, page_title: str, block_id: str | None,
         printed: str, proposed: str, confidence: str, source: str, crop: bytes | None,
+        status: str = NEW, result: str | None = None,
     ) -> str:
         props = {
             self.title_prop: {"title": _rt(summary or LABELS[action])},
-            "Status": {"select": {"name": NEW}},
+            "Status": {"select": {"name": status}},
             "Change": {"select": {"name": LABELS[action]}},
             "Page": {"rich_text": [
                 {"type": "mention", "mention": {"type": "page", "page": {"id": page_id}},
@@ -221,6 +286,8 @@ class ReviewBoard:
             "Confidence": {"select": {"name": confidence}},
             "Source": {"rich_text": _rt(source)},
         }
+        if result:
+            props["Result"] = {"rich_text": _rt(result)}
         if crop:
             try:
                 fid = self._upload_png(crop, "handwriting.png")
@@ -244,9 +311,11 @@ class ReviewBoard:
                 "filter": {"or": [
                     {"property": "Status", "select": {"equals": APPLY}},
                     {"property": "Status", "select": {"equals": DISMISS}},
+                    {"property": "Status", "select": {"equals": UNDO}},
                     # People also type the word into Result; decision() checks the rest.
                     {"property": "Result", "rich_text": {"contains": "apply"}},
                     {"property": "Result", "rich_text": {"contains": "dismiss"}},
+                    {"property": "Result", "rich_text": {"contains": "undo"}},
                 ]},
                 "page_size": 100,
             }
@@ -278,8 +347,10 @@ class ReviewBoard:
         self.client.pages.update(page_id=row_id, properties=props)
 
     # --- applying ---------------------------------------------------------------------
-    def apply(self, action: str, page_id: str, block_id: str | None, printed: str, text: str) -> str:
-        """Make one approved change. Raises ConflictError if the block moved on."""
+    def apply(self, action: str, page_id: str, block_id: str | None, printed: str,
+              text: str) -> tuple[str, dict]:
+        """Make one change. Returns a message for the row and how to undo it. Raises
+        ConflictError if the block moved on since it was printed."""
         if action in ("add_text", "note"):
             return self._add(page_id, block_id, text)
         block = self._current(block_id)
@@ -290,20 +361,63 @@ class ReviewBoard:
             raise ConflictError("the block was edited in Notion after it was printed")
         if action == "delete_block":
             self.client.blocks.delete(block_id=block_id)
-            return "Block deleted (restore it from the page's history if needed)."
+            return "Block deleted.", {"kind": "deleted", "block_id": block_id}
         if action in ("check", "uncheck"):
             if t != "to_do":
                 raise ConflictError(f"the block is a {t}, not a to-do")
-            self.client.blocks.update(block_id=block_id, to_do={"checked": action == "check"})
-            return "Ticked." if action == "check" else "Unticked."
+            want = action == "check"
+            undo = {"kind": "checked", "block_id": block_id, "was": bool(data.get("checked")),
+                    "now": want}
+            self.client.blocks.update(block_id=block_id, to_do={"checked": want})
+            return ("Ticked." if want else "Unticked."), undo
         if action == "replace_text":
             if t not in TEXT_BLOCKS or rich is None:
                 raise ConflictError(f"InkBridge can't edit the text of a {t} block")
             if not text.strip():
                 raise ConflictError("the proposed text is empty; use Delete block instead")
+            original = [x for x in (_clean(r) for r in rich) if x is not None]
             self.client.blocks.update(block_id=block_id, **{t: {"rich_text": splice(rich, printed, text)}})
-            return "Text replaced."
+            undo = {"kind": "text", "block_id": block_id, "type": t, "rich": original,
+                    "now": text}
+            return "Text replaced.", undo
         raise ValueError(f"unknown change {action}")
+
+    def undo(self, record: dict) -> str:
+        """Put a block back as it was before apply(). Raises ConflictError if it was edited
+        in Notion since InkBridge changed it."""
+        kind, block_id = record["kind"], record["block_id"]
+        if kind == "deleted":
+            try:
+                block = self.client.blocks.retrieve(block_id=block_id)
+            except Exception as exc:
+                raise ConflictError(f"the deleted block can't be found: {exc}") from exc
+            if block.get("in_trash") or block.get("archived"):
+                self.client.blocks.update(block_id=block_id, in_trash=False)
+            return "Block restored."
+        if kind == "added":
+            try:
+                block = self._current(block_id)
+            except ConflictError:
+                return "The added text was already removed."
+            t = block["type"]
+            if plain((block.get(t) or {}).get("rich_text")) != record["now"]:
+                raise ConflictError("the added text was edited in Notion")
+            self.client.blocks.delete(block_id=block_id)
+            return "Added text removed."
+        block = self._current(block_id)
+        t = block["type"]
+        data = block.get(t) or {}
+        if kind == "checked":
+            if bool(data.get("checked")) != record["now"]:
+                raise ConflictError("the checkbox was changed in Notion")
+            self.client.blocks.update(block_id=block_id, to_do={"checked": record["was"]})
+            return "Tick undone."
+        if kind == "text":
+            if t != record["type"] or plain(data.get("rich_text")) != record["now"]:
+                raise ConflictError("the block was edited in Notion after InkBridge changed it")
+            self.client.blocks.update(block_id=block_id, **{t: {"rich_text": record["rich"]}})
+            return "Printed text restored."
+        raise ValueError(f"unknown undo {kind}")
 
     def _current(self, block_id: str | None) -> dict:
         if not block_id:
@@ -316,7 +430,7 @@ class ReviewBoard:
             raise ConflictError("the block was deleted in Notion")
         return block
 
-    def _add(self, page_id: str, block_id: str | None, text: str) -> str:
+    def _add(self, page_id: str, block_id: str | None, text: str) -> tuple[str, dict]:
         if not text.strip():
             raise ConflictError("nothing to add: the proposed text is empty")
         para = [{"type": "paragraph", "paragraph": {"rich_text": _rt(text)}}]
@@ -324,7 +438,32 @@ class ReviewBoard:
             block = self._current(block_id)
             parent = block.get("parent") or {}
             parent_id = parent.get("page_id") or parent.get("block_id") or page_id
-            self.client.blocks.children.append(block_id=parent_id, children=para, after=block_id)
-            return "Added after the block."
-        self.client.blocks.children.append(block_id=page_id, children=para)
-        return "Added at the end of the page."
+            res = self.client.blocks.children.append(block_id=parent_id, children=para, after=block_id)
+            msg = "Added after the block."
+        else:
+            res = self.client.blocks.children.append(block_id=page_id, children=para)
+            msg = "Added at the end of the page."
+        new_id = _added_id(res, text)
+        return msg, ({"kind": "added", "block_id": new_id, "now": text} if new_id else {})
+
+
+def _added_id(res, text: str) -> str | None:
+    """The id of the paragraph just appended (the API returns the new blocks)."""
+    for b in (res or {}).get("results", []) if isinstance(res, dict) else []:
+        if b.get("type") == "paragraph" and plain((b.get("paragraph") or {}).get("rich_text")) == text:
+            return b["id"]
+    return None
+
+
+def _missing_status_options(prop: dict | None) -> dict | None:
+    """The Status column with the options a newer InkBridge needs added (existing options
+    are kept as they are), or None if nothing is missing."""
+    if not prop or prop.get("type") != "select":
+        return None
+    have = (prop.get("select") or {}).get("options") or []
+    names = {o.get("name") for o in have}
+    extra = [{"name": n, "color": c} for n, c in STATUS_OPTIONS.items() if n not in names]
+    if not extra:
+        return None
+    keep = [{k: o[k] for k in ("id", "name", "color") if k in o} for o in have]
+    return {"select": {"options": keep + extra}}

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+- Pen edits Claude is sure of are applied right away (row Status "Auto-applied"). New option
+  `auto_apply`: `high` (default), `medium`, or `off` to review everything. Margin notes and
+  `[illegible]` text always wait for review.
+- Undo: set an applied row's Status to Undo to put the block back. To correct an applied
+  edit, fix its Proposed text and set Status to Apply again.
+- Proposed edits gets two tabs: "To review" (open rows only) and "Done" (newest first).
+
 ## 0.8.1
 
 - Send to Supernote: a page linked from the inbox that the Notion integration can't read is

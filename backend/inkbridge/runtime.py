@@ -120,6 +120,7 @@ def build_annotations(s: Settings, state):
         ),
         state=state,
         pages_data_source_id=s.notion_data_source_id,
+        auto_apply=s.auto_apply,
     )
 
 
