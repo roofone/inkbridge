@@ -7,9 +7,12 @@ Each poll:
 2. For each annotated page, keep only ink added since the last read, group it, and ask
    Claude what it means, with the printed page underneath and the block bands from the page
    map recorded at render time (ADR 0007).
-3. Write each proposal to the "Proposed edits" database. Nothing on the page changes.
+3. Write each proposal to the "Proposed edits" database. One Claude is sure enough of
+   (`auto_apply`) is applied at once, if the block still reads as printed (ADR 0012).
 4. Rows the user set to Apply are applied, if the block still reads as printed; rows set to
-   Dismiss are closed. See adapters/notion/review.py.
+   Dismiss are closed; rows set to Undo are reverted, if the block still reads as InkBridge
+   left it. Apply on an applied row with corrected text swaps in the correction. See
+   adapters/notion/review.py.
 
 The `.mark` and the PDF are only downloaded, never written (ADR 0007, CLAUDE.md rules).
 """
@@ -38,6 +41,8 @@ class AnnotationSummary:
     pages: int = 0  # pages with new ink
     proposed: int = 0
     applied: int = 0
+    auto_applied: int = 0
+    undone: int = 0
     dismissed: int = 0
     conflicts: int = 0
     errors: int = 0
@@ -106,13 +111,14 @@ def _scale_regions(regs: list[ink.Region], f: float) -> list[ink.Region]:
 
 class Annotations:
     def __init__(self, folder: DriveFolder, board, reader, state, pages_data_source_id=None,
-                 render_page=render_pdf_page, read_mark=None) -> None:
+                 render_page=render_pdf_page, read_mark=None, auto_apply: str = "off") -> None:
         self.folder = folder
         self.board = board
         self.reader = reader
         self.state = state
         self.pages_data_source_id = pages_data_source_id
         self._render_page = render_page
+        self.auto_apply = auto_apply
         if read_mark is None:
             from inkbridge.adapters.supernote.mark import read_mark
         self._read_mark = read_mark
@@ -188,7 +194,7 @@ class Annotations:
                 s.proposed += len(proposals)
                 continue
             for p in proposals:
-                self._propose(row, mp, page_img, regs, p)
+                self._propose(row, mp, page_img, regs, p, s)
                 s.proposed += 1
             self.state.save_mark_ink(row["drive_file_id"], mp.pdf_page, ink.mask_png(mp.ink))
 
@@ -201,7 +207,7 @@ class Annotations:
             p.box = [int(v / f) for v in p.box] if p.box else []
         return proposals
 
-    def _propose(self, row, mp, page_img, regs, p) -> None:
+    def _propose(self, row, mp, page_img, regs, p, s: AnnotationSummary) -> None:
         by_id = {r.block_id: r for r in regs}
         reg = by_id.get(p.block_id) if p.block_id else None
         printed = reg.text if reg else ""
@@ -225,38 +231,123 @@ class Annotations:
         )
         self.state.add_proposal(row_id, row["drive_file_id"], mp.pdf_page, row["notion_page_id"],
                                 p.block_id, p.action, printed)
+        if rv.auto_ok(p.action, p.confidence, proposed, self.auto_apply):
+            prop = self.state.get_proposal(row_id)
+            self._apply(row_id, prop, p.action, prop["printed"], proposed, s, rv.AUTO_APPLIED)
 
     # --- the user's decisions ---------------------------------------------------------
     def _decisions(self, s: AnnotationSummary) -> None:
         for d in self.board.decided():
             prop = self.state.get_proposal(d["row_id"])
-            if prop is None or prop["status"] == "Dismissed":
+            if prop is None:
                 continue
-            if prop["status"] == rv.APPLIED:
-                # Already done; put the row back rather than apply twice.
-                self.board.set_status(d["row_id"], rv.APPLIED)
+            was = prop["status"]
+            if d["status"] == rv.UNDO:
+                self._undo(d["row_id"], prop, s)
+                continue
+            if was == "Dismissed":
+                continue
+            if was in rv.DONE_STATES:
+                if d["status"] == rv.APPLY and d["proposed"] != (prop["applied_text"] or ""):
+                    self._correct(d, prop, s)
+                else:
+                    # Already done; put the row back rather than apply twice.
+                    self.board.set_status(d["row_id"], was)
                 continue
             if d["status"] == rv.DISMISS:
                 self.state.set_proposal(d["row_id"], "Dismissed")
                 s.dismissed += 1
                 continue
             action = rv.ACTION_OF.get(d.get("change") or "", prop["action"])
-            try:
-                result = self.board.apply(action, prop["notion_page_id"], prop["block_id"],
-                                          prop["printed"], d["proposed"])
-            except rv.ConflictError as exc:
-                self.board.set_status(d["row_id"], rv.CONFLICT, f"Not applied: {exc}.")
-                self.state.set_proposal(d["row_id"], rv.CONFLICT, str(exc))
-                self.state.event(prop["notion_page_id"], "conflict", f"proposed edit: {exc}")
-                s.conflicts += 1
-                continue
-            except Exception as exc:
-                log.exception("applying %s failed", d["row_id"])
-                self.board.set_status(d["row_id"], rv.FAILED, f"Failed: {exc}"[:1900])
-                self.state.set_proposal(d["row_id"], rv.FAILED, str(exc)[:500])
-                s.errors += 1
-                s.messages.append(f"Applying a proposed edit: {exc}")
-                continue
-            self.board.set_status(d["row_id"], rv.APPLIED, result)
-            self.state.set_proposal(d["row_id"], rv.APPLIED, result)
+            self._apply(d["row_id"], prop, action, prop["printed"], d["proposed"], s, rv.APPLIED)
+
+    def _apply(self, row_id, prop, action, printed, text, s: AnnotationSummary, status) -> bool:
+        """Apply one change and record it, or mark the row Conflict / Failed."""
+        try:
+            result, undo = self.board.apply(action, prop["notion_page_id"], prop["block_id"],
+                                            printed, text)
+        except rv.ConflictError as exc:
+            self._conflict(row_id, prop, f"Not applied: {exc}.", s)
+            return False
+        except Exception as exc:
+            log.exception("applying %s failed", row_id)
+            self.board.set_status(row_id, rv.FAILED, f"Failed: {exc}"[:1900])
+            self.state.set_proposal(row_id, rv.FAILED, str(exc)[:500])
+            s.errors += 1
+            s.messages.append(f"Applying a proposed edit: {exc}")
+            return False
+        undo = dict(undo, action=action) if undo else {}
+        if status == rv.AUTO_APPLIED:
+            result += " Set Status to Undo to revert."
+        self.board.set_status(row_id, status, result)
+        self.state.set_applied(row_id, status, result, undo, text)
+        if status == rv.AUTO_APPLIED:
+            s.auto_applied += 1
+        else:
             s.applied += 1
+        return True
+
+    def _conflict(self, row_id, prop, note: str, s: AnnotationSummary) -> None:
+        self.board.set_status(row_id, rv.CONFLICT, note)
+        self.state.set_proposal(row_id, rv.CONFLICT, note)
+        self.state.event(prop["notion_page_id"], "conflict", f"proposed edit: {note}")
+        s.conflicts += 1
+
+    def _revert(self, row_id, prop, s: AnnotationSummary) -> str | None:
+        """Undo an applied change on the page. Returns the message, or None if it can't be
+        undone; then the row keeps its applied status (the page still carries the change)
+        with the reason in Result."""
+        undo = json.loads(prop["undo"] or "{}")
+        try:
+            if not undo:
+                raise rv.ConflictError("InkBridge has no record of how to revert this one; use "
+                                       "the page's history")
+            return self.board.undo(undo)
+        except rv.ConflictError as exc:
+            note = f"Not undone: {exc}."
+            self.board.set_status(row_id, prop["status"], note)
+            self.state.set_proposal(row_id, prop["status"], note)
+            self.state.event(prop["notion_page_id"], "conflict", f"undo: {exc}")
+            s.conflicts += 1
+            return None
+
+    def _undo(self, row_id, prop, s: AnnotationSummary) -> None:
+        if prop["status"] not in rv.DONE_STATES:
+            # Nothing on the page to revert: put the row back as it was.
+            back = {"Dismissed": rv.DISMISS}.get(prop["status"], prop["status"])
+            self.board.set_status(row_id, back, "Nothing to undo: this edit wasn't applied.")
+            return
+        try:
+            msg = self._revert(row_id, prop, s)
+        except Exception as exc:
+            log.exception("undoing %s failed", row_id)
+            self.board.set_status(row_id, rv.FAILED, f"Undo failed: {exc}"[:1900])
+            self.state.set_proposal(row_id, rv.FAILED, str(exc)[:500])
+            s.errors += 1
+            s.messages.append(f"Undoing a proposed edit: {exc}")
+            return
+        if msg is None:
+            return
+        self.board.set_status(row_id, rv.UNDONE, msg)
+        self.state.set_proposal(row_id, rv.UNDONE, msg)
+        s.undone += 1
+
+    def _correct(self, d: dict, prop, s: AnnotationSummary) -> None:
+        """Apply on an applied row whose Proposed text was changed: revert, then apply the
+        corrected text against the printed block."""
+        undo = json.loads(prop["undo"] or "{}")
+        action = undo.get("action") or prop["action"]
+        if action not in ("replace_text", "add_text", "note"):
+            self.board.set_status(d["row_id"], prop["status"],
+                                  "Nothing to correct: only text edits take new text.")
+            return
+        try:
+            if self._revert(d["row_id"], prop, s) is None:
+                return
+        except Exception as exc:
+            log.exception("correcting %s failed", d["row_id"])
+            self.board.set_status(d["row_id"], rv.FAILED, f"Correction failed: {exc}"[:1900])
+            self.state.set_proposal(d["row_id"], rv.FAILED, str(exc)[:500])
+            s.errors += 1
+            return
+        self._apply(d["row_id"], prop, action, prop["printed"], d["proposed"], s, rv.APPLIED)

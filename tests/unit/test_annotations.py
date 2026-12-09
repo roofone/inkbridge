@@ -1,4 +1,4 @@
-"""Phase 4: pen marks on sent PDFs -> proposed edits -> applied only after approval."""
+"""Phase 4: pen marks on sent PDFs -> proposed edits -> applied (auto or approved), undoable."""
 
 from __future__ import annotations
 
@@ -125,12 +125,32 @@ class FakeBlocks:
 
     def update(self, block_id, **kw):
         self.updates.append((block_id, kw))
+        b = self.blocks.get(block_id)
+        if b is None:
+            return
+        if "in_trash" in kw:
+            b["in_trash"] = kw["in_trash"]
+        t = b["type"]
+        if t in kw:
+            b[t].update(kw[t])
+            if "rich_text" in kw[t]:
+                b[t]["rich_text"] = [
+                    {**r, "plain_text": (r.get("text") or {}).get("content", "")}
+                    for r in kw[t]["rich_text"]
+                ]
 
     def delete(self, block_id):
         self.deleted.append(block_id)
+        if block_id in self.blocks:
+            self.blocks[block_id]["in_trash"] = True
 
     def append(self, block_id, children, after=None):
         self.appended.append((block_id, children, after))
+        new_id = f"new{len(self.appended)}"
+        text = children[0]["paragraph"]["rich_text"][0]["text"]["content"]
+        self.blocks[new_id] = {"type": "paragraph", "id": new_id, "parent": {"page_id": block_id},
+                               "paragraph": {"rich_text": [_run(text)]}}
+        return {"results": [self.blocks[new_id]]}
 
 
 class FakeClient:
@@ -145,7 +165,7 @@ def _todo(text, checked=False):
 
 def test_apply_ticks_a_todo_and_refuses_when_text_changed():
     board = rv.ReviewBoard(FakeClient({"t1": _todo("Milk"), "t2": _todo("Bread rolls")}))
-    assert board.apply("check", "pg", "t1", "Milk", "") == "Ticked."
+    assert board.apply("check", "pg", "t1", "Milk", "")[0] == "Ticked."
     assert board.client.blocks.updates == [("t1", {"to_do": {"checked": True}})]
     with pytest.raises(rv.ConflictError):
         board.apply("check", "pg", "t2", "Bread", "")
@@ -202,7 +222,7 @@ class FakeBoard:
         if block_id in self.conflict_on:
             raise rv.ConflictError("edited in Notion")
         self.applied.append((action, block_id, text))
-        return "done"
+        return "done", {}
 
 
 class FakeReader:
@@ -307,3 +327,174 @@ def test_decision_reads_status_or_a_typed_word_in_result():
     assert rv.decision(rv.NEW, "Not applied: the block was edited") is None
     assert rv.decision(rv.CONFLICT, "Apply") is None
     assert rv.decision(rv.NEW, "") is None
+
+
+# --- undo -------------------------------------------------------------------------------
+def _para(text):
+    return {"type": "paragraph", "parent": {"page_id": "pg"}, "paragraph": {"rich_text": [_run(text)]}}
+
+
+def test_undo_puts_each_kind_of_change_back():
+    blocks = {"p1": _para("hiking at the lake"), "t1": _todo("Milk"), "d1": _para("old line")}
+    board = rv.ReviewBoard(FakeClient(blocks))
+
+    _, undo = board.apply("replace_text", "pg", "p1", "hiking at the lake", "hiking at the river")
+    assert rv.plain(blocks["p1"]["paragraph"]["rich_text"]) == "hiking at the river"
+    assert board.undo(undo) == "Printed text restored."
+    assert rv.plain(blocks["p1"]["paragraph"]["rich_text"]) == "hiking at the lake"
+
+    _, undo = board.apply("check", "pg", "t1", "Milk", "")
+    board.undo(undo)
+    assert blocks["t1"]["to_do"]["checked"] is False
+
+    _, undo = board.apply("delete_block", "pg", "d1", "old line", "")
+    assert blocks["d1"]["in_trash"] is True
+    assert board.undo(undo) == "Block restored."
+    assert blocks["d1"]["in_trash"] is False
+
+    _, undo = board.apply("add_text", "pg", "t1", "Milk", "and eggs")
+    assert undo["kind"] == "added"
+    assert board.undo(undo) == "Added text removed."
+    assert board.client.blocks.deleted[-1] == undo["block_id"]
+
+
+def test_undo_refuses_when_the_block_was_edited_after_the_change():
+    blocks = {"p1": _para("hiking at the lake")}
+    board = rv.ReviewBoard(FakeClient(blocks))
+    _, undo = board.apply("replace_text", "pg", "p1", "hiking at the lake", "hiking at the river")
+    blocks["p1"]["paragraph"]["rich_text"] = [_run("hiking at the river, then lunch")]
+    with pytest.raises(rv.ConflictError):
+        board.undo(undo)
+    assert rv.plain(blocks["p1"]["paragraph"]["rich_text"]) == "hiking at the river, then lunch"
+
+
+def test_auto_ok_threshold_and_exceptions():
+    assert rv.auto_ok("replace_text", "high", "x", "high")
+    assert not rv.auto_ok("replace_text", "medium", "x", "high")
+    assert rv.auto_ok("replace_text", "medium", "x", "medium")
+    assert not rv.auto_ok("replace_text", "high", "x", "off")
+    assert not rv.auto_ok("note", "high", "book a table", "high")
+    assert not rv.auto_ok("add_text", "high", "call [illegible]", "high")
+
+
+def test_decision_reads_undo():
+    assert rv.decision(rv.UNDO, "") == rv.UNDO
+    assert rv.decision(rv.AUTO_APPLIED, "undo") == rv.UNDO
+    assert rv.decision(rv.NEW, "undo") is None
+
+
+def test_status_options_are_added_without_dropping_existing_ones():
+    prop = {"type": "select", "select": {"options": [
+        {"id": "a", "name": "New", "color": "blue"}, {"id": "b", "name": "Mine", "color": "red"}]}}
+    out = rv._missing_status_options(prop)["select"]["options"]
+    names = [o["name"] for o in out]
+    assert names[:2] == ["New", "Mine"] and {"Auto-applied", "Undo", "Undone"} <= set(names)
+    full = {"type": "select", "select": {"options": [{"name": n} for n in rv.STATUS_OPTIONS]}}
+    assert rv._missing_status_options(full) is None
+
+
+class FakeViews:
+    def __init__(self, names):
+        self.names, self.created = names, []
+
+    def list(self, database_id):
+        return {"results": [{"id": n, "name": n} for n in self.names]}
+
+    def create(self, **kw):
+        self.created.append(kw)
+        return {"id": kw["name"]}
+
+
+def test_review_tabs_are_added_once_by_name():
+    client = FakeClient({})
+    client.views = FakeViews(["Review", "Done"])
+    board = rv.ReviewBoard(client)
+    board.data_source_id = "ds"
+    assert board.ensure_views("db") == ["To review"]
+    kw = client.views.created[0]
+    assert kw["database_id"] == "db" and kw["data_source_id"] == "ds"
+    assert {f["select"]["equals"] for f in kw["filter"]["or"]} == {"New", "Conflict", "Failed"}
+
+
+# --- auto-apply, undo and corrections in the pass ---------------------------------------
+class ApplyingBoard(FakeBoard):
+    """FakeBoard that tracks undo records and blocks edited since."""
+
+    def __init__(self):
+        super().__init__()
+        self.undone, self.dirty = [], set()
+
+    def apply(self, action, page_id, block_id, printed, text):
+        msg, _ = super().apply(action, page_id, block_id, printed, text)
+        return msg, {"kind": "text", "block_id": block_id, "now": text}
+
+    def undo(self, record):
+        if record["block_id"] in self.dirty:
+            raise rv.ConflictError("edited since")
+        self.undone.append(record)
+        return "restored"
+
+
+def _auto_setup(tmp_path, level="high"):
+    m = _stroke(np.zeros((H, W), bool), 100, 300, 400, 306)
+    state, _, _, reader, ann, _, _ = _setup(tmp_path, m)
+    board = ApplyingBoard()
+    ann.board, ann.auto_apply = board, level
+    return state, board, reader, ann
+
+
+def test_high_confidence_edit_is_applied_at_once(tmp_path):
+    state, board, _, ann = _auto_setup(tmp_path)
+    s = ann.run()
+    assert (s.proposed, s.auto_applied) == (1, 1)
+    assert board.applied == [("replace_text", "blk-1", "hiking at the river")]
+    assert board.statuses["row1"][0] == rv.AUTO_APPLIED
+    prop = state.get_proposal("row1")
+    assert prop["status"] == rv.AUTO_APPLIED and json.loads(prop["undo"])["action"] == "replace_text"
+
+
+def test_auto_apply_off_leaves_the_row_new(tmp_path):
+    state, board, _, ann = _auto_setup(tmp_path, "off")
+    assert ann.run().auto_applied == 0 and board.applied == []
+    assert state.get_proposal("row1")["status"] == "New"
+
+
+def test_undo_and_correction_of_an_applied_edit(tmp_path):
+    state, board, _, ann = _auto_setup(tmp_path)
+    ann.run()
+
+    # Correct: new text on an applied row, Status Apply -> revert, then apply the new text.
+    board.decisions = [{"row_id": "row1", "status": rv.APPLY, "proposed": "hiking by the river",
+                        "change": "Replace text"}]
+    s = ann.run()
+    assert s.applied == 1 and len(board.undone) == 1
+    assert board.applied[-1] == ("replace_text", "blk-1", "hiking by the river")
+    assert state.get_proposal("row1")["applied_text"] == "hiking by the river"
+
+    # Apply again with the same text does nothing.
+    board.applied.clear()
+    ann.run()
+    assert board.applied == [] and board.statuses["row1"][0] == rv.APPLIED
+
+    # Undo blocked by a later hand edit: row stays applied, reason in Result, conflict logged.
+    board.dirty = {"blk-1"}
+    board.decisions = [{"row_id": "row1", "status": rv.UNDO, "proposed": "", "change": None}]
+    s = ann.run()
+    assert s.conflicts == 1 and board.statuses["row1"][0] == rv.APPLIED
+    assert board.statuses["row1"][1].startswith("Not undone")
+
+    # Undo.
+    board.dirty = set()
+    s = ann.run()
+    assert s.undone == 1 and board.statuses["row1"][0] == rv.UNDONE
+    assert state.get_proposal("row1")["status"] == rv.UNDONE
+
+    # Undo on an edit that isn't applied changes nothing on the page.
+    n = len(board.undone)
+    ann.run()
+    assert len(board.undone) == n and board.statuses["row1"][0] == rv.UNDONE
+
+    # Apply on an undone row applies it again from the printed text.
+    board.decisions = [{"row_id": "row1", "status": rv.APPLY, "proposed": "hiking at the river",
+                        "change": "Replace text"}]
+    assert ann.run().applied == 1

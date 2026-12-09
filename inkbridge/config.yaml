@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.9.0"
+version: "0.10.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -47,6 +47,7 @@ options:
   send_inbox_page: ""
   send_notes_page: true
   annotations: true
+  auto_apply: high
   preferences: true
   todoist_token: ""
   todoist_project: ""
@@ -78,6 +79,9 @@ schema:
   send_notes_page: bool
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
+  # Apply a proposed edit at once when Claude's confidence is at least this (undo with
+  # Status = Undo). off = every edit waits for Apply.
+  auto_apply: list(high|medium|off)
   # Add the "Writing preferences" page in Notion (next to Synced pages) to Claude's prompts.
   preferences: bool
   # Checkbox tasks -> Todoist (API token from Todoist Settings -> Integrations -> Developer).

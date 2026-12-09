@@ -2,6 +2,7 @@
 
 Status: accepted (2026-11-28). Built and checked against Notion and Claude with a simulated
 annotation layer; the real `.mark` file from the A5 X2 Manta is not yet verified.
+Amended by ADR 0012: confident edits now apply without approval, and every change can be undone.
 
 ## Context
 

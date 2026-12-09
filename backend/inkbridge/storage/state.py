@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -115,7 +116,7 @@ CREATE TABLE IF NOT EXISTS proposals (
     block_id       TEXT,
     action         TEXT NOT NULL,
     printed        TEXT NOT NULL,
-    status         TEXT NOT NULL,              -- New | Applied | Dismissed | Conflict | Failed
+    status         TEXT NOT NULL,              -- New | Applied | Auto-applied | Dismissed | Undone | Conflict | Failed
     result         TEXT,
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
@@ -135,6 +136,11 @@ MIGRATIONS = {
         "created_at": "TEXT",
         "todoist_id": "TEXT",
         "todoist_status": "TEXT",  # open | done (last state both sides agreed) | skipped | gone
+    },
+    # Auto-apply and undo (ADR 0012).
+    "proposals": {
+        "undo": "TEXT",          # JSON: how to put the block back (ReviewBoard.undo)
+        "applied_text": "TEXT",  # the Proposed text the page now carries
     },
 }
 
@@ -585,9 +591,20 @@ class StateStore:
     ) -> None:
         now = _now()
         self.db.execute(
-            "INSERT OR REPLACE INTO proposals VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO proposals (row_id, drive_file_id, pdf_page, notion_page_id, "
+            "block_id, action, printed, status, result, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (row_id, drive_file_id, pdf_page, notion_page_id, block_id, action, printed,
              "New", None, now, now),
+        )
+        self.db.commit()
+
+    def set_applied(self, row_id: str, status: str, result: str, undo: dict, text: str) -> None:
+        """A proposal the page now carries, with how to revert it."""
+        self.db.execute(
+            "UPDATE proposals SET status = ?, result = ?, undo = ?, applied_text = ?, "
+            "updated_at = ? WHERE row_id = ?",
+            (status, result, json.dumps(undo), text, _now(), row_id),
         )
         self.db.commit()
 
