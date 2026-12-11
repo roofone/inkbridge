@@ -244,7 +244,8 @@ them in tags). If you edited a page in Notion, InkBridge leaves it alone and log
   also gets Actions / Decisions / Open questions / Follow-ups sections at the top of its
   transcript (only those with items); the items stay where you wrote them below. Write in standard notes
   (not real-time recognition notes), ideally on a template with a narrow left margin column so
-  the symbols always sit in the same place. A line that starts with → or ? counts too, even
+  the symbols always sit in the same place: [docs/templates/meeting-margin.png](templates/meeting-margin.png)
+  (install steps in [docs/templates/README.md](templates/README.md)). A line that starts with → or ? counts too, even
   without a margin.
 - **Emphasis.** Underlined and heavy/boxed words show as underline and bold in Notion.
 
