@@ -101,6 +101,36 @@ def _rich_runs(value: str) -> list[dict]:
     return [{"type": "text", "text": {"content": value[:2000]}}] if value else []
 
 
+def summary_blocks(transcript: Transcript) -> list[dict]:
+    """Sections at the top of the page body for meeting notes: Actions, Decisions, Open
+    questions, Follow-ups, each only when it has items, then a divider. Only pages with a ◆, ?
+    or → item get one, so a plain to-do list isn't repeated above itself. The items stay where
+    they were written in the transcript below."""
+    margin = transcript.margin_items
+    if not any(margin.values()):
+        return []
+    sections = [
+        ("Actions", [("☑ " if done else "☐ ") + text for text, done in transcript.tasks]),
+        *((MARGIN_COLUMNS[kind], margin[kind]) for kind in MARGIN_COLUMNS),
+    ]
+    blocks: list[dict] = []
+    for heading, items in sections:
+        if not items:
+            continue
+        blocks.append(
+            {"object": "block", "type": "heading_3",
+             "heading_3": {"rich_text": [{"type": "text", "text": {"content": heading}}]}}
+        )
+        blocks += [
+            {"object": "block", "type": "bulleted_list_item",
+             "bulleted_list_item": {"rich_text": _rich_runs(item)}}
+            for item in items
+        ]
+    if blocks:
+        blocks.append({"object": "block", "type": "divider", "divider": {}})
+    return blocks
+
+
 def notion_url(page_id: str) -> str:
     return f"https://www.notion.so/{page_id.replace('-', '')}"
 
@@ -511,6 +541,7 @@ class NotionPublisher:
     def _children(self, page: PageRecord, transcript: Transcript, upload_ids) -> list[dict]:
         blocks: list[dict] = []
         if transcript.markdown:
+            blocks += summary_blocks(transcript)
             blocks += markdown_to_blocks(transcript.markdown)
         else:
             blocks.append(
