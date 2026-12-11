@@ -240,7 +240,9 @@ them in tags). If you edited a page in Notion, InkBridge leaves it alone and log
   (decision), ? (open question) or → (follow-up or person); leave plain notes unmarked. Items
   can come in any order. An action is a checkbox (so a Tasks row, as above). Decisions, open
   questions and follow-ups keep their symbol on the page and are listed, one per line, in the
-  page's **Decisions**, **Open questions** and **Follow-ups** columns. Write in standard notes
+  page's **Decisions**, **Open questions** and **Follow-ups** columns. A page with any of these
+  also gets Actions / Decisions / Open questions / Follow-ups sections at the top of its
+  transcript (only those with items); the items stay where you wrote them below. Write in standard notes
   (not real-time recognition notes), ideally on a template with a narrow left margin column so
   the symbols always sit in the same place. A line that starts with → or ? counts too, even
   without a margin.

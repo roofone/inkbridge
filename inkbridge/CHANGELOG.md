@@ -5,7 +5,9 @@
 - Meeting notes: items marked in the left margin with ◆ (decision), ? (open question) or →
   (follow-up or person) are listed in new Decisions, Open questions and Follow-ups columns on
   the page's record. A □ in the margin is an action: a checkbox and a Tasks row, as before.
-  Applies to pages transcribed from now on.
+  Such pages also get Actions / Decisions / Open questions / Follow-ups sections at the top of
+  the transcript (only sections with items); the items stay in place below too. Applies to
+  pages transcribed from now on.
 
 ## 0.10.0
 

@@ -275,6 +275,28 @@ def test_margin_symbols_sorted_into_columns():
     assert props["Follow-ups"]["rich_text"][0]["text"]["content"] == "Dana: send the deck"
 
 
+def test_summary_sections_at_top_of_body():
+    from inkbridge.adapters.notion.publisher import summary_blocks
+
+    t = Transcript("# Sync\n\nNotes\n- [x] Book room\n- → Dana: deck\n- ◆ Go", "claude")
+    blocks = summary_blocks(t)
+    text = [(b["type"], b[b["type"]]["rich_text"][0]["text"]["content"]) for b in blocks[:-1]]
+    assert text == [
+        ("heading_3", "Actions"), ("bulleted_list_item", "☑ Book room"),
+        ("heading_3", "Decisions"), ("bulleted_list_item", "Go"),
+        ("heading_3", "Follow-ups"), ("bulleted_list_item", "Dana: deck"),
+    ]  # no Open questions section: it has no items
+    assert blocks[-1]["type"] == "divider"
+    c = _client()
+    NotionPublisher(c, "ds").create(PAGE, t, b"png")
+    children = c.pages.log[0][1]["children"]
+    assert children[0]["type"] == "heading_3"
+    body = [b["type"] for b in children[len(blocks):]]
+    assert body[0] == "heading_1" and body.count("to_do") == 1  # transcript kept in full
+    assert summary_blocks(Transcript("Just notes", "claude")) == []
+    assert summary_blocks(Transcript("- [ ] Milk\n- [ ] Eggs", "claude")) == []  # plain to-dos
+
+
 def test_no_margin_symbols_clears_columns():
     c = _client()
     NotionPublisher(c, "ds").create(PAGE, Transcript("Plain notes only", "claude"), b"png")
