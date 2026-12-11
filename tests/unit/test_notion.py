@@ -254,6 +254,34 @@ def test_highlights_and_tasks_from_transcript():
     assert props["Highlights"]["rich_text"][0]["text"]["content"] == "Big idea"
 
 
+def test_margin_symbols_sorted_into_columns():
+    md = (
+        "# Weekly sync\n\nBudget review went long\n- [ ] Draft the plan\n◆ Ship in **March**\n"
+        "- ? Who owns QA\n→ Dana: send the deck\n1. ◆ Keep the weekly slot\n"
+        "Is this a question?\n? \n"
+    )
+    t = Transcript(md, "claude")
+    assert t.margin_items == {
+        "decisions": ["Ship in March", "Keep the weekly slot"],
+        "questions": ["Who owns QA"],
+        "follow_ups": ["Dana: send the deck"],
+    }
+    assert t.tasks == [("Draft the plan", False)]  # the margin square stays a checkbox
+    c = _client()
+    NotionPublisher(c, "ds").create(PAGE, t, b"png")
+    props = c.pages.log[0][1]["properties"]
+    assert props["Decisions"]["rich_text"][0]["text"]["content"] == "Ship in March\nKeep the weekly slot"
+    assert props["Open questions"]["rich_text"][0]["text"]["content"] == "Who owns QA"
+    assert props["Follow-ups"]["rich_text"][0]["text"]["content"] == "Dana: send the deck"
+
+
+def test_no_margin_symbols_clears_columns():
+    c = _client()
+    NotionPublisher(c, "ds").create(PAGE, Transcript("Plain notes only", "claude"), b"png")
+    props = c.pages.log[0][1]["properties"]
+    assert props["Decisions"] == props["Open questions"] == props["Follow-ups"] == {"rich_text": []}
+
+
 def test_reformat_blocks_rewrites_only_marked_text():
     c = _client()
     c.blocks.children.responses["list"] = {
