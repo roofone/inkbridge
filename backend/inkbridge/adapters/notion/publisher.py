@@ -24,7 +24,12 @@ SCHEMA = {
     "Transcription": {"select": {}},
     "Synced at": {"date": {}},
     "Highlights": {"rich_text": {}},
+    # Meeting-note margin symbols (actions are checkboxes and go to the Tasks database).
+    "Decisions": {"rich_text": {}},
+    "Open questions": {"rich_text": {}},
+    "Follow-ups": {"rich_text": {}},
 }
+MARGIN_COLUMNS = {"decisions": "Decisions", "questions": "Open questions", "follow_ups": "Follow-ups"}
 
 # Relation from each synced page to its row in the Notebooks database, and the name of the
 # matching column InkBridge creates on the Notebooks side.
@@ -478,6 +483,7 @@ class NotionPublisher:
         return props
 
     def _properties(self, page: PageRecord, transcript: Transcript, notebook=None) -> dict:
+        margin = transcript.margin_items
         return {
             self.title_prop: {
                 "title": [{"type": "text", "text": {"content": _title(page, transcript)}}]
@@ -485,6 +491,10 @@ class NotionPublisher:
             **self._tag_properties(page, notebook),
             "Content hash": _text(page.content_hash),
             "Highlights": {"rich_text": _rich_runs("\n".join(transcript.highlights))},
+            **{
+                col: {"rich_text": _rich_runs("\n".join(margin[kind]))}
+                for kind, col in MARGIN_COLUMNS.items()
+            },
             "Transcription": {"select": {"name": transcript.source}},
             "Synced at": {"date": {"start": datetime.now(UTC).isoformat()}},
         }

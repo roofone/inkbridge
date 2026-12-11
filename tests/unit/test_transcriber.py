@@ -95,3 +95,10 @@ def test_no_preferences_leaves_prompt_alone():
     from inkbridge.ai.transcriber import PROMPT, build_prompt
 
     assert build_prompt(PAGE, "") == PROMPT
+
+
+def test_prompt_covers_margin_symbols():
+    from inkbridge.ai.transcriber import PROMPT
+
+    for marker in ('"- ◆ text"', '"- ? text"', '"- → text"', "left margin"):
+        assert marker in PROMPT

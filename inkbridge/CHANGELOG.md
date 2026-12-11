@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0
+
+- Meeting notes: items marked in the left margin with ◆ (decision), ? (open question) or →
+  (follow-up or person) are listed in new Decisions, Open questions and Follow-ups columns on
+  the page's record. A □ in the margin is an action: a checkbox and a Tasks row, as before.
+  Applies to pages transcribed from now on.
+
 ## 0.10.0
 
 - Pen edits Claude is sure of are applied right away (row Status "Auto-applied"). New option
