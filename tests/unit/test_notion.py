@@ -254,6 +254,56 @@ def test_highlights_and_tasks_from_transcript():
     assert props["Highlights"]["rich_text"][0]["text"]["content"] == "Big idea"
 
 
+def test_margin_symbols_sorted_into_columns():
+    md = (
+        "# Weekly sync\n\nBudget review went long\n- [ ] Draft the plan\n◆ Ship in **March**\n"
+        "- ? Who owns QA\n→ Dana: send the deck\n1. ◆ Keep the weekly slot\n"
+        "Is this a question?\n? \n"
+    )
+    t = Transcript(md, "claude")
+    assert t.margin_items == {
+        "decisions": ["Ship in March", "Keep the weekly slot"],
+        "questions": ["Who owns QA"],
+        "follow_ups": ["Dana: send the deck"],
+    }
+    assert t.tasks == [("Draft the plan", False)]  # the margin square stays a checkbox
+    c = _client()
+    NotionPublisher(c, "ds").create(PAGE, t, b"png")
+    props = c.pages.log[0][1]["properties"]
+    assert props["Decisions"]["rich_text"][0]["text"]["content"] == "Ship in March\nKeep the weekly slot"
+    assert props["Open questions"]["rich_text"][0]["text"]["content"] == "Who owns QA"
+    assert props["Follow-ups"]["rich_text"][0]["text"]["content"] == "Dana: send the deck"
+
+
+def test_summary_sections_at_top_of_body():
+    from inkbridge.adapters.notion.publisher import summary_blocks
+
+    t = Transcript("# Sync\n\nNotes\n- [x] Book room\n- → Dana: deck\n- ◆ Go", "claude")
+    blocks = summary_blocks(t)
+    text = [(b["type"], b[b["type"]]["rich_text"][0]["text"]["content"]) for b in blocks[:-1]]
+    assert text == [
+        ("heading_3", "Actions"), ("bulleted_list_item", "☑ Book room"),
+        ("heading_3", "Decisions"), ("bulleted_list_item", "Go"),
+        ("heading_3", "Follow-ups"), ("bulleted_list_item", "Dana: deck"),
+    ]  # no Open questions section: it has no items
+    assert blocks[-1]["type"] == "divider"
+    c = _client()
+    NotionPublisher(c, "ds").create(PAGE, t, b"png")
+    children = c.pages.log[0][1]["children"]
+    assert children[0]["type"] == "heading_3"
+    body = [b["type"] for b in children[len(blocks):]]
+    assert body[0] == "heading_1" and body.count("to_do") == 1  # transcript kept in full
+    assert summary_blocks(Transcript("Just notes", "claude")) == []
+    assert summary_blocks(Transcript("- [ ] Milk\n- [ ] Eggs", "claude")) == []  # plain to-dos
+
+
+def test_no_margin_symbols_clears_columns():
+    c = _client()
+    NotionPublisher(c, "ds").create(PAGE, Transcript("Plain notes only", "claude"), b"png")
+    props = c.pages.log[0][1]["properties"]
+    assert props["Decisions"] == props["Open questions"] == props["Follow-ups"] == {"rich_text": []}
+
+
 def test_reformat_blocks_rewrites_only_marked_text():
     c = _client()
     c.blocks.children.responses["list"] = {

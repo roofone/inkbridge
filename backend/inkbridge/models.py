@@ -78,6 +78,10 @@ class PageRecord:
 
 
 _TASK = re.compile(r"^[-*]\s+\[( |x|X)\]\s*(.*)$")
+# Meeting-note margin symbols other than the action square (which is a checkbox, see `tasks`).
+# The transcriber starts the line with the symbol; an optional list marker may come first.
+MARGIN_KINDS = {"◆": "decisions", "?": "questions", "→": "follow_ups"}
+_MARGIN = re.compile(r"^(?:[-*•]\s+|\d+[.)]\s+)?([◆?→])\s+(.+)$")
 
 
 def _plain(text: str) -> str:
@@ -110,6 +114,18 @@ class Transcript:
                 text = _plain(m.group(2).strip())
                 if text:
                     out.append((text, m.group(1).lower() == "x"))
+        return out
+
+    @property
+    def margin_items(self) -> dict[str, list[str]]:
+        """Lines marked in the margin, sorted by kind (decisions, questions, follow_ups), each
+        in page order. Actions are checkboxes and live in `tasks`."""
+        out: dict[str, list[str]] = {kind: [] for kind in MARGIN_KINDS.values()}
+        for line in self.markdown.splitlines():
+            if m := _MARGIN.match(line.strip()):
+                text = _plain(m.group(2))
+                if text:
+                    out[MARGIN_KINDS[m.group(1)]].append(text)
         return out
 
     @property

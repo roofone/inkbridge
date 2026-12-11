@@ -24,7 +24,12 @@ SCHEMA = {
     "Transcription": {"select": {}},
     "Synced at": {"date": {}},
     "Highlights": {"rich_text": {}},
+    # Meeting-note margin symbols (actions are checkboxes and go to the Tasks database).
+    "Decisions": {"rich_text": {}},
+    "Open questions": {"rich_text": {}},
+    "Follow-ups": {"rich_text": {}},
 }
+MARGIN_COLUMNS = {"decisions": "Decisions", "questions": "Open questions", "follow_ups": "Follow-ups"}
 
 # Relation from each synced page to its row in the Notebooks database, and the name of the
 # matching column InkBridge creates on the Notebooks side.
@@ -94,6 +99,36 @@ def _option(name: str) -> str:
 
 def _rich_runs(value: str) -> list[dict]:
     return [{"type": "text", "text": {"content": value[:2000]}}] if value else []
+
+
+def summary_blocks(transcript: Transcript) -> list[dict]:
+    """Sections at the top of the page body for meeting notes: Actions, Decisions, Open
+    questions, Follow-ups, each only when it has items, then a divider. Only pages with a ◆, ?
+    or → item get one, so a plain to-do list isn't repeated above itself. The items stay where
+    they were written in the transcript below."""
+    margin = transcript.margin_items
+    if not any(margin.values()):
+        return []
+    sections = [
+        ("Actions", [("☑ " if done else "☐ ") + text for text, done in transcript.tasks]),
+        *((MARGIN_COLUMNS[kind], margin[kind]) for kind in MARGIN_COLUMNS),
+    ]
+    blocks: list[dict] = []
+    for heading, items in sections:
+        if not items:
+            continue
+        blocks.append(
+            {"object": "block", "type": "heading_3",
+             "heading_3": {"rich_text": [{"type": "text", "text": {"content": heading}}]}}
+        )
+        blocks += [
+            {"object": "block", "type": "bulleted_list_item",
+             "bulleted_list_item": {"rich_text": _rich_runs(item)}}
+            for item in items
+        ]
+    if blocks:
+        blocks.append({"object": "block", "type": "divider", "divider": {}})
+    return blocks
 
 
 def notion_url(page_id: str) -> str:
@@ -478,6 +513,7 @@ class NotionPublisher:
         return props
 
     def _properties(self, page: PageRecord, transcript: Transcript, notebook=None) -> dict:
+        margin = transcript.margin_items
         return {
             self.title_prop: {
                 "title": [{"type": "text", "text": {"content": _title(page, transcript)}}]
@@ -485,6 +521,10 @@ class NotionPublisher:
             **self._tag_properties(page, notebook),
             "Content hash": _text(page.content_hash),
             "Highlights": {"rich_text": _rich_runs("\n".join(transcript.highlights))},
+            **{
+                col: {"rich_text": _rich_runs("\n".join(margin[kind]))}
+                for kind, col in MARGIN_COLUMNS.items()
+            },
             "Transcription": {"select": {"name": transcript.source}},
             "Synced at": {"date": {"start": datetime.now(UTC).isoformat()}},
         }
@@ -501,6 +541,7 @@ class NotionPublisher:
     def _children(self, page: PageRecord, transcript: Transcript, upload_ids) -> list[dict]:
         blocks: list[dict] = []
         if transcript.markdown:
+            blocks += summary_blocks(transcript)
             blocks += markdown_to_blocks(transcript.markdown)
         else:
             blocks.append(

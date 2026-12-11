@@ -16,7 +16,14 @@ Rules:
 - Headings the writer marked or wrote as titles become Markdown headings (#, ##).
 - Bulleted or numbered lists stay lists.
 - A small hand-drawn square at the start of a line is a checkbox: write "- [ ] text". A tick,
-  cross, or fill inside the square means done: write "- [x] text".
+  cross, or fill inside the square means done: write "- [x] text". A square in the left margin
+  beside a line is a checkbox for that line too.
+- Meeting notes may have a symbol in the left margin (or at the very start of a line) that
+  marks the item beside it. Write each marked item as its own list item that starts with the
+  symbol: a filled or outlined diamond means a decision, write "- ◆ text"; a question mark
+  means an open question, write "- ? text"; an arrow means a follow-up or a person, write
+  "- → text". An item can run over several lines: join them into one line. Lines without a
+  margin symbol are plain notes: transcribe them as usual.
 - Keep emphasis: underlined words as <u>text</u>, and words the writer boxed, circled, or wrote
   heavier as **text**.
 - A hand-drawn five-pointed star marks the passage beside it as important. Don't transcribe the
