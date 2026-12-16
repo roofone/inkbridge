@@ -37,6 +37,10 @@ CHARS: tuple[str, ...] = tuple(_LETTERS) + tuple(
     chr(c) for c in range(0x21, 0x7F) if chr(c) not in _LETTERS
 ) + tuple("‘’“”–—•…→")
 PER_PAGE = COLS * ROWS
+# Extra copies of the characters that repeat most, on their own sheets after the main ones.
+# The font cycles through the copies so neighbouring letters (the "ll" in "hello") differ.
+VARIANT_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
+VARIANTS = 2
 
 UPM = 1000
 # Font units per page pixel: the ascender line sits at 750 units.
@@ -51,19 +55,33 @@ class Cell:
     page: int
     x: int
     y: int
+    variant: int = 0  # 0 = main sheets, 1.. = extra copy number
+
+
+def _pages(n: int) -> int:
+    return (n + PER_PAGE - 1) // PER_PAGE
+
+
+def _variant_items() -> list[tuple[str, int]]:
+    # Copy 1 of every character, then copy 2, so a half-written variant sheet still helps.
+    return [(ch, v) for v in range(1, VARIANTS + 1) for ch in VARIANT_CHARS]
 
 
 def cells() -> list[Cell]:
+    items = [(ch, 0) for ch in CHARS]
     out = []
-    for i, ch in enumerate(CHARS):
+    first_variant_page = _pages(len(CHARS))
+    for i, (ch, v) in enumerate(items + _variant_items()):
+        if v:
+            i = first_variant_page * PER_PAGE + i - len(items)
         page, slot = divmod(i, PER_PAGE)
         r, c = divmod(slot, COLS)
-        out.append(Cell(ch, page, MARGIN_X + c * CELL_W, MARGIN_TOP + r * CELL_H))
+        out.append(Cell(ch, page, MARGIN_X + c * CELL_W, MARGIN_TOP + r * CELL_H, v))
     return out
 
 
 def page_count() -> int:
-    return (len(CHARS) + PER_PAGE - 1) // PER_PAGE
+    return _pages(len(CHARS)) + _pages(len(_variant_items()))
 
 
 def _font(size: int):
@@ -80,7 +98,7 @@ def _dashed(d: ImageDraw.ImageDraw, x0: int, x1: int, y: int, fill: int, width: 
 
 def sheet_pngs() -> list[bytes]:
     """The writing templates, one PNG per page (grayscale, native Manta size)."""
-    title_font, label_font = _font(40), _font(34)
+    title_font, label_font, small_font = _font(40), _font(34), _font(26)
     pages = []
     for p in range(page_count()):
         img = Image.new("L", (PAGE_W, PAGE_H), 255)
@@ -99,6 +117,8 @@ def sheet_pngs() -> list[bytes]:
             d.rectangle([x, y, x + CELL_W, y + CELL_H], outline=0, width=3)
             d.rectangle([x, y, x + CELL_W, y + LABEL_H], fill=200, outline=0, width=3)
             d.text((x + 14, y + 2), cell.char, font=label_font, fill=0)
+            if cell.variant:
+                d.text((x + CELL_W - 70, y + 6), f"#{cell.variant + 1}", font=small_font, fill=0)
             # Guide lines: ascender and descender solid gray, x-height dashed, baseline black.
             d.line([(x + pad, y + ASCENDER), (x + CELL_W - pad, y + ASCENDER)], fill=120, width=2)
             _dashed(d, x + pad, x + CELL_W - pad, y + X_HEIGHT, fill=90, width=3)
@@ -193,6 +213,7 @@ class Glyph:
     contours: list[list[tuple]]  # each: [("move", p) | ("line", p) | ("curve", c1, c2, p)]
     xmin: float
     xmax: float
+    variant: int = 0
 
 
 def _trace(ink: np.ndarray, origin_y: float) -> tuple[list[list[tuple]], float, float]:
@@ -233,20 +254,20 @@ def _check_template_hidden(pages: list[np.ndarray]) -> None:
 
 
 def read_glyphs(pages: list[np.ndarray]) -> tuple[list[Glyph], list[str]]:
-    """Glyphs for every box with ink, and the characters whose boxes were empty."""
+    """Glyphs for every box with ink, and the main-sheet characters whose boxes were empty.
+
+    Empty variant boxes are skipped without a mention: the main glyph covers them."""
     _check_template_hidden(pages)
     glyphs, missing = [], []
     origin = BASELINE - LABEL_H - 6  # baseline within the cropped writing area
     for cell in cells():
-        if cell.page >= len(pages):
-            missing.append(cell.char)
-            continue
-        ink = _clean(_glyph_ink(pages[cell.page], cell))
-        if not ink.any():
-            missing.append(cell.char)
+        ink = None if cell.page >= len(pages) else _clean(_glyph_ink(pages[cell.page], cell))
+        if ink is None or not ink.any():
+            if not cell.variant:
+                missing.append(cell.char)
             continue
         contours, xmin, xmax = _trace(ink, origin)
-        glyphs.append(Glyph(cell.char, contours, xmin, xmax))
+        glyphs.append(Glyph(cell.char, contours, xmin, xmax, cell.variant))
     return glyphs, missing
 
 
@@ -265,6 +286,8 @@ def build_font(pages: list[np.ndarray], family: str = "My Handwriting") -> tuple
     from fontTools.pens.t2CharStringPen import T2CharStringPen
 
     glyphs, missing = read_glyphs(pages)
+    have_base = {g.char for g in glyphs if not g.variant}
+    glyphs = [g for g in glyphs if not g.variant or g.char in have_base]
     side = round(0.04 * UPM)  # side bearing
     space = round(0.28 * UPM)
 
@@ -280,7 +303,7 @@ def build_font(pages: list[np.ndarray], family: str = "My Handwriting") -> tuple
     metrics["space"] = (space, 0)
 
     for g in glyphs:
-        name = _glyph_name(g.char)
+        name = _glyph_name(g.char) + (f".alt{g.variant}" if g.variant else "")
         advance = round(g.xmax - g.xmin + 2 * side)
         pen = T2CharStringPen(advance, None)
         for contour in g.contours:
@@ -294,7 +317,8 @@ def build_font(pages: list[np.ndarray], family: str = "My Handwriting") -> tuple
                     pen.curveTo(*pts)
             pen.closePath()
         order.append(name)
-        cmap[ord(g.char)] = name
+        if not g.variant:
+            cmap[ord(g.char)] = name
         charstrings[name] = pen.getCharString()
         metrics[name] = (advance, side)
 
@@ -319,9 +343,46 @@ def build_font(pages: list[np.ndarray], family: str = "My Handwriting") -> tuple
         sCapHeight=round((BASELINE - ASCENDER) * SCALE),
     )
     fb.setupPost()
+    fea = _alternates_feature(glyphs)
+    if fea:
+        fb.addOpenTypeFeatures(fea)
     buf = io.BytesIO()
     fb.save(buf)
     return buf.getvalue(), missing
+
+
+def _alternates_feature(glyphs: list[Glyph]) -> str:
+    """`calt` rules that cycle main → copy 1 → copy 2 → main along a run of letters/digits."""
+    copies: dict[str, set[int]] = {}
+    for g in glyphs:
+        if g.char in VARIANT_CHARS:
+            copies.setdefault(g.char, set()).add(g.variant)
+    if not any(len(v) > 1 for v in copies.values()):
+        return ""
+    base = {ch: _glyph_name(ch) for ch in copies}
+    every = " ".join(
+        base[ch] + (f".alt{v}" if v else "") for ch, vs in copies.items() for v in sorted(vs)
+    )
+    rules = []
+    # Later copies first: a glyph after copy N-1 becomes copy N (when it has one).
+    for n in range(VARIANTS, 0, -1):
+        chars = [ch for ch, vs in copies.items() if {0, n} <= vs]
+        if not chars:
+            continue
+        prev = (
+            " ".join(base[c] for c in copies)
+            if n == 1
+            else " ".join(f"{base[c]}.alt{n - 1}" for c, vs in copies.items() if n - 1 in vs)
+        )
+        if not prev:
+            continue
+        src = " ".join(base[c] for c in chars)
+        dst = " ".join(f"{base[c]}.alt{n}" for c in chars)
+        rules.append(f"    sub [{prev}] [{src}]' by [{dst}];")
+    return (
+        f"@hand = [{every}];\n"
+        "feature calt {\n" + "\n".join(rules) + "\n} calt;\n"
+    )
 
 
 def preview_png(font: bytes, text: str, size: int = 64, width: int = 1600) -> bytes:

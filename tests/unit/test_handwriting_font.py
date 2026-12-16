@@ -4,17 +4,17 @@ import numpy as np
 import pytest
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, features
 
 from inkbridge.fonts import handwriting as h
 
 
-def _written_pages(skip: str = "") -> list[np.ndarray]:
+def _written_pages(skip: str = "", variants: bool = False) -> list[np.ndarray]:
     """Fake handwriting: each character drawn on its box's baseline, no template."""
     font = ImageFont.truetype(h.FONT_PATH, 120)
     pages = [Image.new("L", (h.PAGE_W, h.PAGE_H), 255) for _ in range(h.page_count())]
     for c in h.cells():
-        if c.char in skip:
+        if c.char in skip or (c.variant and not variants):
             continue
         d = ImageDraw.Draw(pages[c.page])
         d.text((c.x + 60, c.y + h.BASELINE), c.char, font=font, fill=0, anchor="ls")
@@ -23,8 +23,12 @@ def _written_pages(skip: str = "") -> list[np.ndarray]:
 
 def test_cells_fit_on_the_page_and_cover_every_char():
     cs = h.cells()
-    assert [c.char for c in cs] == list(h.CHARS)
+    assert [c.char for c in cs if not c.variant] == list(h.CHARS)
     assert len(set(h.CHARS)) == len(h.CHARS)
+    assert len(cs) == len(h.CHARS) + h.VARIANTS * len(h.VARIANT_CHARS)
+    assert len({(c.page, c.x, c.y) for c in cs}) == len(cs)  # no two boxes overlap
+    first_variant_page = min(c.page for c in cs if c.variant)
+    assert all(c.page < first_variant_page for c in cs if not c.variant)
     for c in cs:
         assert c.x + h.CELL_W <= h.PAGE_W and c.y + h.CELL_H <= h.PAGE_H
     pngs = h.sheet_pngs()
@@ -74,3 +78,43 @@ def test_note_of_another_size_is_refused():
     sn = build_synthetic_notebook(["abc"])  # Nomad-sized pages
     with pytest.raises(ValueError, match="1920x2560"):
         h.ink_pages_from_note(sn.data)
+
+
+def test_variants_become_alternates_cycled_by_calt():
+    data, missing = h.build_font(_written_pages(variants=True))
+    assert missing == []
+    font = TTFont(io.BytesIO(data))
+    names = set(font.getGlyphOrder())
+    assert {"l", "l.alt1", "l.alt2", "one.alt2"} <= names
+    assert font.getBestCmap()[ord("l")] == "l"
+    feats = [fr.FeatureTag for fr in font["GSUB"].table.FeatureList.FeatureRecord]
+    assert "calt" in feats
+
+
+def test_no_variants_means_no_calt():
+    data, _ = h.build_font(_written_pages())
+    font = TTFont(io.BytesIO(data))
+    assert "GSUB" not in font
+    assert not any(n.endswith(".alt1") for n in font.getGlyphOrder())
+
+
+@pytest.mark.skipif(not features.check("raqm"), reason="needs Pillow with libraqm")
+def test_repeated_letters_differ_when_shaped():
+    pages = _written_pages()
+    # Give each copy of "l" a distinct shape: copy 2 a wide bar, copy 3 a box.
+    for c in h.cells():
+        if c.char == "l" and c.variant:
+            ink = np.zeros((h.CELL_H - h.LABEL_H - 12, h.CELL_W - 12), bool)
+            base = h.BASELINE - h.LABEL_H - 6
+            if c.variant == 1:
+                ink[base - 120 : base, 40:140] = True
+            else:
+                ink[base - 120 : base, 40:60] = True
+                ink[base - 20 : base, 40:200] = True
+            y0, x0 = c.y + h.LABEL_H + 6, c.x + 6
+            pages[c.page][y0 : y0 + ink.shape[0], x0 : x0 + ink.shape[1]] = ink
+    data, _ = h.build_font(pages)
+    f = ImageFont.truetype(io.BytesIO(data), 80)
+    one = f.getbbox("l")[2]
+    three = f.getbbox("lll")[2]
+    assert three > 3 * one + 40  # the 2nd and 3rd "l" are the wider copies

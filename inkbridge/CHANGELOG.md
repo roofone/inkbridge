@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.2
+
+- Handwriting font: optional sheets 3–4 take two more copies of each lowercase letter and
+  digit. The font swaps between the copies along a word, so repeated letters vary. Nothing
+  changes in the running app.
+
 ## 0.11.1
 
 - New commands to make a font from your handwriting: `inkbridge font-sheet` writes tablet
