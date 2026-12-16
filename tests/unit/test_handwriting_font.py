@@ -118,3 +118,32 @@ def test_repeated_letters_differ_when_shaped():
     one = f.getbbox("l")[2]
     three = f.getbbox("lll")[2]
     assert three > 3 * one + 40  # the 2nd and 3rd "l" are the wider copies
+
+
+def _kern(font: TTFont, left: str, right: str) -> int:
+    """Total kern of a pair, from the font's class-based kern lookups."""
+    cmap = font.getBestCmap()
+    a, b = cmap[ord(left)], cmap[ord(right)]
+    total = 0
+    for lookup in font["GPOS"].table.LookupList.Lookup:
+        for st in lookup.SubTable:
+            if st.Format != 2 or a not in st.Coverage.glyphs:
+                continue
+            c1 = st.ClassDef1.classDefs.get(a, 0)
+            c2 = st.ClassDef2.classDefs.get(b, 0)
+            rec = st.Class1Record[c1].Class2Record[c2].Value1
+            total += getattr(rec, "XAdvance", 0) or 0
+    return total
+
+
+def test_kerning_tightens_open_pairs_and_opens_tight_ones():
+    pages = _written_pages()
+    data, _ = h.build_font(pages)
+    font = TTFont(io.BytesIO(data))
+    assert "GPOS" in font
+    assert _kern(font, "T", "o") < -40  # o tucks under the T's bar
+    assert _kern(font, "V", "A") < -40
+    assert _kern(font, "l", "l") == 0 or abs(_kern(font, "l", "l")) < 40
+
+    plain, _ = h.build_font(pages, kern=False)
+    assert "GPOS" not in TTFont(io.BytesIO(plain))

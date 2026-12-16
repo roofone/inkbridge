@@ -3,8 +3,9 @@
 ## 0.11.2
 
 - Handwriting font: optional sheets 3–4 take two more copies of each lowercase letter and
-  digit. The font swaps between the copies along a word, so repeated letters vary. Nothing
-  changes in the running app.
+  digit. The font swaps between the copies along a word, so repeated letters vary.
+- Handwriting font: tighter letter spacing, plus automatic kerning of every letter pair (sets
+  the closest ink of each pair to the same gap). Nothing changes in the running app.
 
 ## 0.11.1
 

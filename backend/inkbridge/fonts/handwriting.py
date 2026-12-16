@@ -214,6 +214,9 @@ class Glyph:
     xmin: float
     xmax: float
     variant: int = 0
+    # Per row of the box (font units from the ink's left edge): where ink starts and ends.
+    left: np.ndarray | None = None
+    right: np.ndarray | None = None
 
 
 def _trace(ink: np.ndarray, origin_y: float) -> tuple[list[list[tuple]], float, float]:
@@ -253,6 +256,18 @@ def _check_template_hidden(pages: list[np.ndarray]) -> None:
             )
 
 
+def _profile(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Leftmost and rightmost ink per row, in font units from the ink's left edge (nan = none)."""
+    has = ink.any(axis=1)
+    cols = np.arange(ink.shape[1])
+    left_px = np.where(ink, cols, np.inf).min(axis=1)
+    right_px = np.where(ink, cols, -np.inf).max(axis=1) + 1
+    x0 = left_px[has].min()
+    left = np.where(has, (left_px - x0) * SCALE, np.nan)
+    right = np.where(has, (right_px - x0) * SCALE, np.nan)
+    return left, right
+
+
 def read_glyphs(pages: list[np.ndarray]) -> tuple[list[Glyph], list[str]]:
     """Glyphs for every box with ink, and the main-sheet characters whose boxes were empty.
 
@@ -267,7 +282,8 @@ def read_glyphs(pages: list[np.ndarray]) -> tuple[list[Glyph], list[str]]:
                 missing.append(cell.char)
             continue
         contours, xmin, xmax = _trace(ink, origin)
-        glyphs.append(Glyph(cell.char, contours, xmin, xmax, cell.variant))
+        left, right = _profile(ink)
+        glyphs.append(Glyph(cell.char, contours, xmin, xmax, cell.variant, left, right))
     return glyphs, missing
 
 
@@ -280,7 +296,9 @@ def _glyph_name(ch: str) -> str:
     return UV2AGL.get(ord(ch), f"uni{ord(ch):04X}")
 
 
-def build_font(pages: list[np.ndarray], family: str = "My Handwriting") -> tuple[bytes, list[str]]:
+def build_font(
+    pages: list[np.ndarray], family: str = "My Handwriting", kern: bool = True
+) -> tuple[bytes, list[str]]:
     """An OpenType (CFF) font from written sheets, and the characters left out."""
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.t2CharStringPen import T2CharStringPen
@@ -288,8 +306,8 @@ def build_font(pages: list[np.ndarray], family: str = "My Handwriting") -> tuple
     glyphs, missing = read_glyphs(pages)
     have_base = {g.char for g in glyphs if not g.variant}
     glyphs = [g for g in glyphs if not g.variant or g.char in have_base]
-    side = round(0.04 * UPM)  # side bearing
-    space = round(0.28 * UPM)
+    side = SIDE_BEARING
+    space = round(0.22 * UPM)
 
     order = [".notdef", "space"]
     cmap = {0x20: "space"}
@@ -344,11 +362,78 @@ def build_font(pages: list[np.ndarray], family: str = "My Handwriting") -> tuple
     )
     fb.setupPost()
     fea = _alternates_feature(glyphs)
+    if kern:
+        fea += _kerning_feature(glyphs, side)
     if fea:
         fb.addOpenTypeFeatures(fea)
     buf = io.BytesIO()
     fb.save(buf)
     return buf.getvalue(), missing
+
+
+# Spacing: a small fixed side bearing, then pair kerning that sets the closest ink of every
+# letter pair to KERN_GAP. Handwritten letters vary in shape far more than type, so fixed
+# bearings alone leave gaps like "W o" and collisions like "r n".
+SIDE_BEARING = 20
+KERN_GAP = 65
+KERN_REACH = 30  # font units up/down that a stroke "shadows" (keeps T-o, V-a from colliding)
+KERN_MIN, KERN_MAX = -160, 60
+KERN_SKIP = 12  # adjustments smaller than this are left out
+
+
+def _shadow(profile: np.ndarray, rows: int, mode: str) -> np.ndarray:
+    """Spread each row's extreme over neighbouring rows (min for left edges, max for right)."""
+    out = profile.copy()
+    for d in range(1, rows + 1):
+        for shifted in (np.roll(profile, d), np.roll(profile, -d)):
+            if mode == "max":
+                out = np.fmax(out, shifted)
+            else:
+                out = np.fmin(out, shifted)
+    return out
+
+
+def _pair_kern(a_right_gap: np.ndarray, b_left: np.ndarray, side: int) -> int | None:
+    """Kerning that brings the closest ink of A then B to KERN_GAP (None: no shared rows)."""
+    gaps = a_right_gap + 2 * side + b_left
+    if np.all(np.isnan(gaps)):
+        return None
+    k = KERN_GAP - float(np.nanmin(gaps))
+    return round(min(max(k, KERN_MIN), KERN_MAX))
+
+
+def _kerning_feature(glyphs: list[Glyph], side: int) -> str:
+    """`kern` rules between every pair of characters, by class (a char with its copies)."""
+    reach = max(1, round(KERN_REACH / SCALE))
+    by_char: dict[str, list[Glyph]] = {}
+    for g in glyphs:
+        if g.left is not None:
+            by_char.setdefault(g.char, []).append(g)
+    if len(by_char) < 2:
+        return ""
+    # Per char: the worst case over its copies. Right gap = advance space to the right of ink.
+    right_gap, left = {}, {}
+    for ch, gs in by_char.items():
+        width = [g.xmax - g.xmin for g in gs]
+        rg = [w - _shadow(g.right, reach, "max") for g, w in zip(gs, width, strict=True)]
+        lf = [_shadow(g.left, reach, "min") for g in gs]
+        right_gap[ch] = np.fmin.reduce(rg) if len(rg) > 1 else rg[0]
+        left[ch] = np.fmin.reduce(lf) if len(lf) > 1 else lf[0]
+
+    def name(g: Glyph) -> str:
+        return _glyph_name(g.char) + (f".alt{g.variant}" if g.variant else "")
+
+    classes = {ch: f"@k{i}" for i, ch in enumerate(by_char)}
+    lines = [f"{classes[ch]} = [{' '.join(name(g) for g in gs)}];" for ch, gs in by_char.items()]
+    rules = []
+    for a in by_char:
+        for b in by_char:
+            k = _pair_kern(right_gap[a], left[b], side)
+            if k is not None and abs(k) >= KERN_SKIP:
+                rules.append(f"    pos {classes[a]} {classes[b]} {k};")
+    if not rules:
+        return ""
+    return "\n".join(lines) + "\nfeature kern {\n" + "\n".join(rules) + "\n} kern;\n"
 
 
 def _alternates_feature(glyphs: list[Glyph]) -> str:
