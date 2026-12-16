@@ -260,8 +260,49 @@ def image_urls(blocks: list[dict]) -> list[str]:
     return out
 
 
+# Body text size the typed font is set at, and its x-height (Charis) as a share of the em.
+_BODY_PT = 11.5
+_TYPED_X_HEIGHT = 0.47
+
+
+def font_css(font: bytes) -> str:
+    """CSS that sets body text and headings in a handwriting font (embedded as a data URL),
+    sized so its small letters match the typed text's. Characters it lacks fall back."""
+    import base64
+    import io
+
+    from fontTools.pens.boundsPen import BoundsPen
+    from fontTools.ttLib import TTFont
+
+    f = TTFont(io.BytesIO(font))
+    upm = f["head"].unitsPerEm
+    scale = 1.25
+    name = f.getBestCmap().get(ord("x"))
+    if name:
+        gs = f.getGlyphSet()
+        pen = BoundsPen(gs)
+        gs[name].draw(pen)
+        if pen.bounds and pen.bounds[3] > pen.bounds[1]:
+            scale = _TYPED_X_HEIGHT * upm / (pen.bounds[3] - pen.bounds[1])
+    scale = min(max(scale, 1.0), 1.6)
+    fmt = "opentype" if font[:4] == b"OTTO" else "truetype"
+    data = base64.b64encode(font).decode()
+    fam = '"InkBridge Hand"'
+    return (
+        f"@font-face {{ font-family: {fam}; src: url(data:font/otf;base64,{data}) "
+        f'format("{fmt}"); }}\n'
+        f'html {{ font-family: {fam}, "Charis SIL", "DejaVu Serif", serif; '
+        f"font-size: {_BODY_PT * scale:.1f}pt; line-height: 1.3; }}\n"
+        f'h1, h2, h3, h1.doctitle {{ font-family: {fam}, "DejaVu Sans", sans-serif; }}\n'
+        + "".join(
+            f"{sel} {{ font-size: {pt * scale:.1f}pt; }}\n"
+            for sel, pt in (("h1.doctitle", 19), ("h1", 16), ("h2", 13.5), ("h3", 12))
+        )
+    )
+
+
 def page_html(
-    doc: PageDoc, notes_page: bool = True, image_src=None
+    doc: PageDoc, notes_page: bool = True, image_src=None, extra_css: str = ""
 ) -> tuple[str, list[list[str]]]:
     """HTML for the page. `image_src(url)` gives each image's src (default: the stable URL,
     which is what content_hash sees, so re-signed Notion URLs don't count as changes)."""
@@ -281,7 +322,7 @@ def page_html(
     if notes_page:
         notes = '<div class="notes"><h2>Notes</h2>' + '<div class="line"></div>' * 19 + "</div>"
     footer = f"InkBridge · edited {doc.last_edited[:16].replace('T', ' ')} UTC"
-    css = CSS.replace("{FOOTER}", footer)
+    css = CSS.replace("{FOOTER}", footer) + extra_css
     meta = (
         f'<meta name="description" content="inkbridge notion-page={_e(doc.page_id)} '
         f'edited={_e(doc.last_edited)}">'
@@ -392,12 +433,24 @@ def _data_only_fetcher():
         return fetch
 
 
-def render(doc: PageDoc, notes_page: bool = True, fetch=fetch_image) -> RenderedPdf:
+def render(
+    doc: PageDoc, notes_page: bool = True, fetch=fetch_image, font: bytes | None = None
+) -> RenderedPdf:
+    """`font`: a handwriting font for the text. It isn't part of the content hash, so turning
+    it on or off doesn't send every page again; pages pick it up when they next change."""
     from weasyprint import HTML
 
     stable, snapshot = page_html(doc, notes_page)
     images = {u: fetch(u) for u in dict.fromkeys(image_urls(doc.blocks))}
-    markup, _ = page_html(doc, notes_page, image_src=lambda u: images.get(u) or "")
+    extra = ""
+    if font:
+        try:
+            extra = font_css(font)
+        except Exception as e:  # noqa: BLE001 - a broken font file mustn't stop sending
+            log.warning("handwriting font unusable, using typed text: %s", e)
+    markup, _ = page_html(
+        doc, notes_page, image_src=lambda u: images.get(u) or "", extra_css=extra
+    )
     rendered = HTML(string=markup, url_fetcher=_data_only_fetcher()).render()
     page_map: dict[int, list[list]] = {}
     for n, page in enumerate(rendered.pages, start=1):
