@@ -404,12 +404,45 @@ def neaten(inks: list[tuple[Cell, np.ndarray]], strength: float = 0.85) -> list[
     return out
 
 
+def _vary(ink: np.ndarray, seed: int, wobble: float = 2.5) -> np.ndarray:
+    """A plausible second take on a written character: a smooth, small warp of the strokes
+    (up to `wobble` px), a slight lean and size change, and a small shift on the baseline."""
+    rng = np.random.default_rng(seed)
+    h, w = ink.shape
+    rows = np.nonzero(ink.any(axis=1))[0]
+    cols = np.nonzero(ink.any(axis=0))[0]
+    cy, cx = (rows[0] + rows[-1]) / 2, (cols[0] + cols[-1]) / 2
+    bottom = rows[-1]
+
+    def field() -> np.ndarray:
+        coarse = rng.uniform(-1, 1, (4, 4)).astype(np.float32)
+        img = Image.fromarray(coarse, mode="F").resize((w, h), Image.BICUBIC)
+        return np.asarray(img) * wobble
+
+    dy, dx = field(), field()
+    lean = np.radians(rng.uniform(-2.5, 2.5))
+    size = rng.uniform(0.96, 1.04)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    # Inverse map: for each output pixel, where it comes from. Scale and lean keep the
+    # baseline (the ink's bottom) in place.
+    sy = (yy - bottom) / size + bottom
+    sx = (xx - cx) / size + cx - np.tan(lean) * (yy - bottom)
+    sy += dy
+    sx += dx + rng.uniform(-3, 3)
+    iy = np.clip(np.rint(sy).astype(int), 0, h - 1)
+    ix = np.clip(np.rint(sx).astype(int), 0, w - 1)
+    inside = (sy >= 0) & (sy < h) & (sx >= 0) & (sx < w)
+    out = ink[iy, ix] & inside
+    return _clean(out) if out.any() else ink
+
+
 def read_glyphs(
-    pages: list[np.ndarray], neat: float = 0.0
+    pages: list[np.ndarray], neat: float = 0.0, make_variants: bool = False
 ) -> tuple[list[Glyph], list[str]]:
     """Glyphs for every box with ink, and the main-sheet characters whose boxes were empty.
 
-    Empty variant boxes are skipped without a mention: the main glyph covers them.
+    Empty variant boxes are skipped without a mention: the main glyph covers them, or with
+    `make_variants` a slightly varied copy of it is made (see `_vary`).
     `neat` (0..1) evens out letter heights and baselines; see `neaten`."""
     _check_template_hidden(pages)
     glyphs, missing = [], []
@@ -420,6 +453,10 @@ def read_glyphs(
         if cell.page < len(pages):
             raw, core = _glyph_ink(pages[cell.page], cell)
             ink = _clean(raw, core=core)
+        if (ink is None or not ink.any()) and cell.variant and make_variants:
+            main = next((i for c, i in written if c.char == cell.char and not c.variant), None)
+            if main is not None:
+                ink = _vary(main, seed=ord(cell.char) * 10 + cell.variant)
         if ink is None or not ink.any():
             if not cell.variant:
                 missing.append(cell.char)
@@ -446,12 +483,13 @@ def build_font(
     family: str = "My Handwriting",
     kern: bool = True,
     neat: float = 0.0,
+    make_variants: bool = False,
 ) -> tuple[bytes, list[str]]:
     """An OpenType (CFF) font from written sheets, and the characters left out."""
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.t2CharStringPen import T2CharStringPen
 
-    glyphs, missing = read_glyphs(pages, neat)
+    glyphs, missing = read_glyphs(pages, neat, make_variants)
     have_base = {g.char for g in glyphs if not g.variant}
     glyphs = [g for g in glyphs if not g.variant or g.char in have_base]
     side = SIDE_BEARING

@@ -50,5 +50,7 @@ above. Regenerate them with `inkbridge font-sheet --out docs/templates`.
    OpenType font plus `out/hand.png`, a sample line to check spacing and baseline. Use
    `--first-page N` if the sheets don't start on page 1, and `--neat 0` to keep letter
    heights exactly as written (default 0.85 evens them out).
+   Add `--make-variants` to have the #2/#3 copies made from your main letters instead of
+   writing sheets 3–4.
 
 Don't commit the notebook or the font: they are your handwriting.

@@ -191,3 +191,16 @@ def test_stray_mark_is_dropped_but_an_i_keeps_its_dot():
     assert not h._drop_strays(ink, "5")[86, 11]
     assert h._drop_strays(ink, "i")[86, 11]
     assert h._drop_strays(ink, "5")[50, 47]
+
+
+def test_make_variants_fills_empty_copy_boxes_with_different_shapes():
+    glyphs, missing = h.read_glyphs(_written_pages(), make_variants=True)
+    assert missing == []
+    ls = {g.variant: g for g in glyphs if g.char == "a"}
+    assert set(ls) == {0, 1, 2}
+    assert ls[1].contours != ls[0].contours and ls[2].contours != ls[1].contours
+    # Still the same letter: about the same size.
+    assert abs((ls[1].xmax - ls[1].xmin) - (ls[0].xmax - ls[0].xmin)) < 0.15 * ls[0].xmax
+    # Without the flag, empty copy boxes stay empty.
+    plain, _ = h.read_glyphs(_written_pages())
+    assert not any(g.variant for g in plain)

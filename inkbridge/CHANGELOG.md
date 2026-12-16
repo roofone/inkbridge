@@ -9,6 +9,8 @@
 - Handwriting font: `font-build --neat` (default 0.85) evens out letter heights, overly wide
   letters and baselines, drops stray pen taps, and adds a little weight, as if written more
   carefully; `--neat 0` keeps it as written. Punctuation keeps clear space when kerned.
+- Handwriting font: `font-build --make-variants` fills empty #2/#3 boxes with slightly varied
+  copies of each letter (a small warp, lean and size change), so sheets 3–4 are optional.
   Strokes that run past a box (long descenders, wide letters) are kept. Nothing changes in
   the running app.
 
