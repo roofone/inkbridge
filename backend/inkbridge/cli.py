@@ -89,7 +89,9 @@ def _font_build(args) -> int:
         pages = pages[args.first_page - 1 :]
     else:
         pages = ink_pages_from_images(paths)
-    font, missing = build_font(pages, family=args.name)
+    font, missing = build_font(
+        pages, family=args.name, neat=args.neat, make_variants=args.make_variants
+    )
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(font)
@@ -367,6 +369,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="./out/handwriting.otf")
     p.add_argument("--name", default="My Handwriting", help="font family name")
     p.add_argument("--first-page", type=int, default=1, help="page of the .note with sheet 1")
+    p.add_argument(
+        "--neat",
+        type=float,
+        default=0.85,
+        help="0-1: even out letter sizes and baselines, drop stray marks (0 = as written)",
+    )
+    p.add_argument(
+        "--make-variants",
+        action="store_true",
+        help="fill empty #2/#3 boxes with slightly varied copies of the main letter",
+    )
     p.set_defaults(fn=_font_build)
 
     p = sub.add_parser("notion-setup", help="add InkBridge columns, and a page list to each notebook, in Notion")
