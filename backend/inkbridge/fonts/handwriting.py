@@ -411,7 +411,7 @@ def _vary(ink: np.ndarray, seed: int, wobble: float = 2.5) -> np.ndarray:
     h, w = ink.shape
     rows = np.nonzero(ink.any(axis=1))[0]
     cols = np.nonzero(ink.any(axis=0))[0]
-    cy, cx = (rows[0] + rows[-1]) / 2, (cols[0] + cols[-1]) / 2
+    cx = (cols[0] + cols[-1]) / 2
     bottom = rows[-1]
 
     def field() -> np.ndarray:
