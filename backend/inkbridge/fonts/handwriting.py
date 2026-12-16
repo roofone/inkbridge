@@ -1,0 +1,338 @@
+"""Make a font from the owner's handwriting, written on the tablet.
+
+`sheet_pngs()` draws Supernote templates (one box per character, with bold ascender, x-height,
+baseline and descender lines that show on e-ink). The owner writes one character per box in a
+standard notebook using those templates. `build_font()` reads the pen layer only (the template
+is hidden), crops each box, traces the ink to outlines and writes an OpenType font.
+
+The box geometry is fixed in page pixels, so the template must be used at the tablet's native
+size (A5 X2 Manta: 1920 x 2560).
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+PAGE_W, PAGE_H = 1920, 2560
+COLS, ROWS = 7, 9
+MARGIN_X, MARGIN_TOP = 64, 150
+CELL_W = (PAGE_W - 2 * MARGIN_X) // COLS  # 256
+CELL_H = 264
+# Guide lines, as offsets from a cell's top edge.
+LABEL_H = 44
+ASCENDER = 74
+X_HEIGHT = 140
+BASELINE = 204
+DESCENDER = 256
+
+# Letters first (they matter most), then digits, ASCII punctuation, typographic punctuation.
+_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+CHARS: tuple[str, ...] = tuple(_LETTERS) + tuple(
+    chr(c) for c in range(0x21, 0x7F) if chr(c) not in _LETTERS
+) + tuple("‘’“”–—•…→")
+PER_PAGE = COLS * ROWS
+
+UPM = 1000
+# Font units per page pixel: the ascender line sits at 750 units.
+SCALE = 750 / (BASELINE - ASCENDER)
+
+FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
+
+@dataclass(frozen=True)
+class Cell:
+    char: str
+    page: int
+    x: int
+    y: int
+
+
+def cells() -> list[Cell]:
+    out = []
+    for i, ch in enumerate(CHARS):
+        page, slot = divmod(i, PER_PAGE)
+        r, c = divmod(slot, COLS)
+        out.append(Cell(ch, page, MARGIN_X + c * CELL_W, MARGIN_TOP + r * CELL_H))
+    return out
+
+
+def page_count() -> int:
+    return (len(CHARS) + PER_PAGE - 1) // PER_PAGE
+
+
+def _font(size: int):
+    try:
+        return ImageFont.truetype(FONT_PATH, size)
+    except OSError:
+        return ImageFont.load_default(size)
+
+
+def _dashed(d: ImageDraw.ImageDraw, x0: int, x1: int, y: int, fill: int, width: int) -> None:
+    for x in range(x0, x1, 24):
+        d.line([(x, y), (min(x + 12, x1), y)], fill=fill, width=width)
+
+
+def sheet_pngs() -> list[bytes]:
+    """The writing templates, one PNG per page (grayscale, native Manta size)."""
+    title_font, label_font = _font(40), _font(34)
+    pages = []
+    for p in range(page_count()):
+        img = Image.new("L", (PAGE_W, PAGE_H), 255)
+        d = ImageDraw.Draw(img)
+        d.text(
+            (MARGIN_X, 60),
+            f"Handwriting sheet {p + 1} of {page_count()}: one character per box, "
+            "sitting on the thick line",
+            font=title_font,
+            fill=0,
+        )
+        for cell in (c for c in cells() if c.page == p):
+            x, y = cell.x, cell.y
+            pad = 10
+            # Box and label strip.
+            d.rectangle([x, y, x + CELL_W, y + CELL_H], outline=0, width=3)
+            d.rectangle([x, y, x + CELL_W, y + LABEL_H], fill=200, outline=0, width=3)
+            d.text((x + 14, y + 2), cell.char, font=label_font, fill=0)
+            # Guide lines: ascender and descender solid gray, x-height dashed, baseline black.
+            d.line([(x + pad, y + ASCENDER), (x + CELL_W - pad, y + ASCENDER)], fill=120, width=2)
+            _dashed(d, x + pad, x + CELL_W - pad, y + X_HEIGHT, fill=90, width=3)
+            d.line([(x + pad, y + BASELINE), (x + CELL_W - pad, y + BASELINE)], fill=0, width=5)
+            d.line(
+                [(x + pad, y + DESCENDER), (x + CELL_W - pad, y + DESCENDER)], fill=120, width=2
+            )
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        pages.append(buf.getvalue())
+    return pages
+
+
+# --- reading the written sheets -------------------------------------------------------------
+
+
+def ink_pages_from_note(data: bytes) -> list[np.ndarray]:
+    """Pen ink of each page of a .note file as bool arrays (True = ink), template hidden."""
+    from supernote.notebook import ImageConverter, VisibilityOverlay, load
+
+    nb = load(io.BytesIO(data))
+    if (nb.width, nb.height) != (PAGE_W, PAGE_H):
+        raise ValueError(
+            f"notebook pages are {nb.width}x{nb.height}; the sheets are made for "
+            f"{PAGE_W}x{PAGE_H} (A5 X2 Manta)"
+        )
+    conv = ImageConverter(nb)
+    overlay = {"BGLAYER": VisibilityOverlay.INVISIBLE}
+    out = []
+    for i in range(nb.total_pages):
+        img = conv.convert(i, visibility_overlay=overlay).convert("RGBA")
+        arr = np.asarray(img)
+        # Opaque, dark pixels are ink (black and dark-gray pens; light gray is ignored).
+        out.append((arr[..., 3] > 128) & (arr[..., :3].mean(axis=2) < 200))
+    return out
+
+
+def ink_pages_from_images(paths: Iterable[Path]) -> list[np.ndarray]:
+    """Ink from page images (for testing, or exports with the template removed)."""
+    out = []
+    for path in paths:
+        img = Image.open(path).convert("L")
+        if img.size != (PAGE_W, PAGE_H):
+            img = img.resize((PAGE_W, PAGE_H))
+        out.append(np.asarray(img) < 128)
+    return out
+
+
+def _glyph_ink(page: np.ndarray, cell: Cell) -> np.ndarray:
+    """The ink inside a cell's writing area (inset from the box lines)."""
+    inset = 6
+    return page[
+        cell.y + LABEL_H + inset : cell.y + CELL_H - inset,
+        cell.x + inset : cell.x + CELL_W - inset,
+    ]
+
+
+def _clean(ink: np.ndarray, min_pixels: int = 12) -> np.ndarray:
+    """Drop specks: connected blobs smaller than min_pixels."""
+    if not ink.any():
+        return ink
+    h, w = ink.shape
+    labels = np.zeros((h, w), dtype=np.int32)
+    keep = np.zeros_like(ink)
+    nxt = 0
+    ys, xs = np.nonzero(ink)
+    for y0, x0 in zip(ys, xs, strict=True):
+        if labels[y0, x0]:
+            continue
+        nxt += 1
+        stack = [(y0, x0)]
+        labels[y0, x0] = nxt
+        members = []
+        while stack:
+            y, x = stack.pop()
+            members.append((y, x))
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    ny, nx = y + dy, x + dx
+                    if 0 <= ny < h and 0 <= nx < w and ink[ny, nx] and not labels[ny, nx]:
+                        labels[ny, nx] = nxt
+                        stack.append((ny, nx))
+        if len(members) >= min_pixels:
+            for y, x in members:
+                keep[y, x] = True
+    return keep
+
+
+@dataclass
+class Glyph:
+    char: str
+    contours: list[list[tuple]]  # each: [("move", p) | ("line", p) | ("curve", c1, c2, p)]
+    xmin: float
+    xmax: float
+
+
+def _trace(ink: np.ndarray, origin_y: float) -> tuple[list[list[tuple]], float, float]:
+    """Trace ink to closed contours in font units, x from the ink's left edge."""
+    import potrace
+
+    xs = np.nonzero(ink)[1]
+    left = xs.min()
+    path = potrace.Bitmap(~ink).trace(turdsize=4, alphamax=1.0, opticurve=True)
+
+    def pt(p) -> tuple[float, float]:
+        return ((p.x - left) * SCALE, (origin_y - p.y) * SCALE)
+
+    contours = []
+    for curve in path:
+        c = [("move", pt(curve.start_point))]
+        for seg in curve.segments:
+            if seg.is_corner:
+                c += [("line", pt(seg.c)), ("line", pt(seg.end_point))]
+            else:
+                c.append(("curve", pt(seg.c1), pt(seg.c2), pt(seg.end_point)))
+        contours.append(c)
+    return contours, 0.0, (xs.max() - left + 1) * SCALE
+
+
+def _check_template_hidden(pages: list[np.ndarray]) -> None:
+    """Refuse pages whose "ink" includes the sheet's own lines (template not removed)."""
+    for i, page in enumerate(pages):
+        rows = [c.y + BASELINE for c in cells() if c.page == i]
+        if not rows:
+            continue
+        band = page[rows[0] - 2 : rows[0] + 3, MARGIN_X : PAGE_W - MARGIN_X]
+        if band.any(axis=0).mean() > 0.8:
+            raise ValueError(
+                f"page {i + 1}: the sheet's guide lines are in the ink; export the pen layer "
+                "only (use the .note file, not a page image with the template)"
+            )
+
+
+def read_glyphs(pages: list[np.ndarray]) -> tuple[list[Glyph], list[str]]:
+    """Glyphs for every box with ink, and the characters whose boxes were empty."""
+    _check_template_hidden(pages)
+    glyphs, missing = [], []
+    origin = BASELINE - LABEL_H - 6  # baseline within the cropped writing area
+    for cell in cells():
+        if cell.page >= len(pages):
+            missing.append(cell.char)
+            continue
+        ink = _clean(_glyph_ink(pages[cell.page], cell))
+        if not ink.any():
+            missing.append(cell.char)
+            continue
+        contours, xmin, xmax = _trace(ink, origin)
+        glyphs.append(Glyph(cell.char, contours, xmin, xmax))
+    return glyphs, missing
+
+
+# --- writing the font ------------------------------------------------------------------------
+
+
+def _glyph_name(ch: str) -> str:
+    from fontTools.agl import UV2AGL
+
+    return UV2AGL.get(ord(ch), f"uni{ord(ch):04X}")
+
+
+def build_font(pages: list[np.ndarray], family: str = "My Handwriting") -> tuple[bytes, list[str]]:
+    """An OpenType (CFF) font from written sheets, and the characters left out."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+
+    glyphs, missing = read_glyphs(pages)
+    side = round(0.04 * UPM)  # side bearing
+    space = round(0.28 * UPM)
+
+    order = [".notdef", "space"]
+    cmap = {0x20: "space"}
+    charstrings, metrics = {}, {}
+
+    pen = T2CharStringPen(0, None)
+    charstrings[".notdef"] = pen.getCharString()
+    metrics[".notdef"] = (space, 0)
+    pen = T2CharStringPen(space, None)
+    charstrings["space"] = pen.getCharString()
+    metrics["space"] = (space, 0)
+
+    for g in glyphs:
+        name = _glyph_name(g.char)
+        advance = round(g.xmax - g.xmin + 2 * side)
+        pen = T2CharStringPen(advance, None)
+        for contour in g.contours:
+            for op in contour:
+                pts = [(round(x + side), round(y)) for x, y in op[1:]]
+                if op[0] == "move":
+                    pen.moveTo(pts[0])
+                elif op[0] == "line":
+                    pen.lineTo(pts[0])
+                else:
+                    pen.curveTo(*pts)
+            pen.closePath()
+        order.append(name)
+        cmap[ord(g.char)] = name
+        charstrings[name] = pen.getCharString()
+        metrics[name] = (advance, side)
+
+    ascent = round((BASELINE - ASCENDER) * SCALE * 1.15)
+    descent = round((DESCENDER - BASELINE) * SCALE * 1.15)
+    ps_name = "".join(ch for ch in family if ch.isalnum()) or "Handwriting"
+
+    fb = FontBuilder(UPM, isTTF=False)
+    fb.setupGlyphOrder(order)
+    fb.setupCharacterMap(cmap)
+    fb.setupCFF(ps_name, {"FullName": family}, charstrings, {})
+    fb.setupHorizontalMetrics(metrics)
+    fb.setupHorizontalHeader(ascent=ascent, descent=-descent)
+    fb.setupNameTable({"familyName": family, "styleName": "Regular"})
+    fb.setupOS2(
+        sTypoAscender=ascent,
+        sTypoDescender=-descent,
+        sTypoLineGap=0,
+        usWinAscent=ascent,
+        usWinDescent=descent,
+        sxHeight=round((BASELINE - X_HEIGHT) * SCALE),
+        sCapHeight=round((BASELINE - ASCENDER) * SCALE),
+    )
+    fb.setupPost()
+    buf = io.BytesIO()
+    fb.save(buf)
+    return buf.getvalue(), missing
+
+
+def preview_png(font: bytes, text: str, size: int = 64, width: int = 1600) -> bytes:
+    """A sample of text set in the font, to check spacing and baseline."""
+    f = ImageFont.truetype(io.BytesIO(font), size)
+    lines = text.splitlines() or [text]
+    line_h = int(size * 1.6)
+    img = Image.new("L", (width, 40 + line_h * len(lines)), 255)
+    d = ImageDraw.Draw(img)
+    for i, line in enumerate(lines):
+        d.text((30, 20 + i * line_h), line, font=f, fill=0)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()

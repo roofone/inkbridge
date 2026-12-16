@@ -48,7 +48,7 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
 - `storage/state.py` SQLite state. Bump `META_VERSION` to backfill tag/link columns without re-transcribing
 - `sync/engine.py` change detection and publish; `watcher.py` poll loop + webhook alerts;
   `retry.py` backoff; `selection.py` include/exclude/keyword rules
-- `api/app.py` FastAPI `/health`, `/status`; `cli.py` entry point (`inkbridge inspect|render|sample|notion-setup|sync|list|watch|pdf|send|annotations|todoist|drive-connect`)
+- `api/app.py` FastAPI `/health`, `/status`; `cli.py` entry point (`inkbridge inspect|render|sample|notion-setup|sync|list|watch|pdf|send|annotations|todoist|drive-connect|font-sheet|font-build`)
 - Phase 3 (Notion → Supernote): `adapters/notion/reader.py` (chosen pages, block tree),
   `rendering/pdf.py` (WeasyPrint e-ink PDF + block page map), `adapters/gdrive/writer.py`
   (OAuth drive.file uploads, `/drive` sign-in), `sync/outbox.py` (change detection, versions)
@@ -59,6 +59,8 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   `sync/annotations.py` (the pass, run by the watcher after sending)
 - Todoist (opt-in, ADR 0009): `adapters/todoist.py` (REST v1 client), `sync/todoist.py` (Tasks
   rows → Todoist tasks, completion both ways; runs after annotations when `todoist_token` is set)
+- `fonts/handwriting.py` handwriting font: tablet writing sheets (one box per character) and
+  `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet
 - `config.py` settings from env, overridden by HA options in `/data/options.json`
 
 Page identity is the tablet's `FILE_ID` + `PAGEID`. A page is re-transcribed only when its

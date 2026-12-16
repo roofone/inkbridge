@@ -1,5 +1,5 @@
 """Command line entry point: `inkbridge inspect|render|sample|notion-setup|sync|list|watch|
-pdf|send|annotations|todoist|drive-connect`."""
+pdf|send|annotations|todoist|drive-connect|font-sheet|font-build`."""
 
 from __future__ import annotations
 
@@ -60,6 +60,46 @@ def _sample(args) -> int:
     )
     dest = sn.write_to(args.out)
     print(dest)
+    return 0
+
+
+def _font_sheet(args) -> int:
+    from inkbridge.fonts.handwriting import sheet_pngs
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for i, png in enumerate(sheet_pngs(), start=1):
+        dest = out / f"handwriting-sheet-{i}.png"
+        dest.write_bytes(png)
+        print(dest)
+    return 0
+
+
+def _font_build(args) -> int:
+    from inkbridge.fonts.handwriting import (
+        build_font,
+        ink_pages_from_images,
+        ink_pages_from_note,
+        preview_png,
+    )
+
+    paths = [Path(p) for p in args.paths]
+    if len(paths) == 1 and paths[0].suffix.lower() == ".note":
+        pages = ink_pages_from_note(paths[0].read_bytes())
+        pages = pages[args.first_page - 1 :]
+    else:
+        pages = ink_pages_from_images(paths)
+    font, missing = build_font(pages, family=args.name)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(font)
+    print(out)
+    sample = "The quick brown fox jumps over the lazy dog.\nPack my box with 5 dozen jugs! (1,234.56)"
+    preview = out.with_suffix(".png")
+    preview.write_bytes(preview_png(font, sample))
+    print(preview)
+    if missing:
+        print("empty boxes (left out):", " ".join(missing))
     return 0
 
 
@@ -317,6 +357,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("sample", help="write a synthetic .note file for testing")
     p.add_argument("--out", default="./samples/sample.note")
     p.set_defaults(fn=_sample)
+
+    p = sub.add_parser("font-sheet", help="write the handwriting sheet templates (PNG)")
+    p.add_argument("--out", default="./out")
+    p.set_defaults(fn=_font_sheet)
+
+    p = sub.add_parser("font-build", help="make a font from handwriting written on the sheets")
+    p.add_argument("paths", nargs="+", help="a .note file, or page images in sheet order")
+    p.add_argument("--out", default="./out/handwriting.otf")
+    p.add_argument("--name", default="My Handwriting", help="font family name")
+    p.add_argument("--first-page", type=int, default=1, help="page of the .note with sheet 1")
+    p.set_defaults(fn=_font_build)
 
     p = sub.add_parser("notion-setup", help="add InkBridge columns, and a page list to each notebook, in Notion")
     p.set_defaults(fn=_notion_setup)

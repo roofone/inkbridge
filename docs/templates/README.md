@@ -23,3 +23,28 @@ InkBridge transcribes them again on the next poll (a page edited in Notion since
 wrote it is left alone and logged as a conflict).
 
 A Nomad needs 1404 × 1872; this image is Manta-sized and would be scaled.
+
+## `handwriting-sheet-1.png`, `handwriting-sheet-2.png`
+
+Writing sheets for making a font from your handwriting (for e-ink PDFs that look handwritten).
+Each box is labelled with one character and has guide lines that show on e-ink: thin ascender
+line, dashed x-height, thick baseline, thin descender line. Same size and install steps as
+above. Regenerate them with `inkbridge font-sheet --out docs/templates`.
+
+1. Make a new standard notebook. Give page 1 the template `handwriting-sheet-1` and page 2
+   `handwriting-sheet-2`.
+2. Write one character per box, sitting on the thick line, at your normal style but a little
+   larger. Descenders (g, j, p, q, y) go down to the bottom line. Use the black pen; a box left
+   empty is left out of the font. Move the floating toolbar off the boxes while you write.
+3. Let it sync to Google Drive, then build the font from the `.note` file:
+
+   ```sh
+   pip install -e ".[font]"
+   inkbridge font-build "My Handwriting.note" --name "My Handwriting" --out out/hand.otf
+   ```
+
+   It reads the pen layer only (the template is hidden), traces each box and writes an
+   OpenType font plus `out/hand.png`, a sample line to check spacing and baseline. Use
+   `--first-page N` if the sheets don't start on page 1.
+
+Don't commit the notebook or the font: they are your handwriting.

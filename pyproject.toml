@@ -36,7 +36,10 @@ dev = [
   "supernote[client]>=0.28,<0.29",
   # Checks the rendered PDF's page size in tests.
   "pypdf>=4",
+  "inkbridge[font]",
 ]
+# `inkbridge font-build`: trace handwriting to outlines (fontTools comes with weasyprint).
+font = ["potracer>=0.0.4", "fonttools>=4.50"]
 server = ["uvicorn>=0.30"]
 
 [project.scripts]
