@@ -167,17 +167,27 @@ def ink_pages_from_images(paths: Iterable[Path]) -> list[np.ndarray]:
     return out
 
 
-def _glyph_ink(page: np.ndarray, cell: Cell) -> np.ndarray:
-    """The ink inside a cell's writing area (inset from the box lines)."""
-    inset = 6
-    return page[
-        cell.y + LABEL_H + inset : cell.y + CELL_H - inset,
-        cell.x + inset : cell.x + CELL_W - inset,
-    ]
+INSET = 6  # stay clear of the box lines
+# Strokes may run past the box (a long g tail, a wide W): read this far beyond it, and keep a
+# stroke there only if most of it lies inside the box (so a neighbour's overflow is left out).
+OVERFLOW = 48
 
 
-def _clean(ink: np.ndarray, min_pixels: int = 12) -> np.ndarray:
-    """Drop specks: connected blobs smaller than min_pixels."""
+def _glyph_ink(page: np.ndarray, cell: Cell) -> tuple[np.ndarray, np.ndarray]:
+    """The ink around a cell's writing area, and a mask of the writing area itself."""
+    y0, y1 = cell.y + LABEL_H + INSET - OVERFLOW, cell.y + CELL_H - INSET + OVERFLOW
+    x0, x1 = cell.x + INSET - OVERFLOW, cell.x + CELL_W - INSET + OVERFLOW
+    out = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+    sy0, sx0 = max(y0, 0), max(x0, 0)
+    sy1, sx1 = min(y1, page.shape[0]), min(x1, page.shape[1])
+    out[sy0 - y0 : sy1 - y0, sx0 - x0 : sx1 - x0] = page[sy0:sy1, sx0:sx1]
+    core = np.zeros_like(out)
+    core[OVERFLOW:-OVERFLOW, OVERFLOW:-OVERFLOW] = True
+    return out, core
+
+
+def _clean(ink: np.ndarray, min_pixels: int = 12, core: np.ndarray | None = None) -> np.ndarray:
+    """Drop specks (blobs under min_pixels) and, given `core`, blobs mostly outside it."""
     if not ink.any():
         return ink
     h, w = ink.shape
@@ -201,7 +211,8 @@ def _clean(ink: np.ndarray, min_pixels: int = 12) -> np.ndarray:
                     if 0 <= ny < h and 0 <= nx < w and ink[ny, nx] and not labels[ny, nx]:
                         labels[ny, nx] = nxt
                         stack.append((ny, nx))
-        if len(members) >= min_pixels:
+        inside = len(members) if core is None else sum(core[y, x] for y, x in members)
+        if len(members) >= min_pixels and inside * 2 > len(members):
             for y, x in members:
                 keep[y, x] = True
     return keep
@@ -268,19 +279,106 @@ def _profile(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return left, right
 
 
-def read_glyphs(pages: list[np.ndarray]) -> tuple[list[Glyph], list[str]]:
+# Neatening: letters of one kind are brought to the same height and set on the baseline, as
+# if written more carefully. Heights come from the writer's own medians, not the guide lines,
+# so the proportions stay theirs.
+_HEIGHT_GROUPS = {
+    "x": "acemnorsuvwxz",  # x-height letters: bottom on the baseline
+    "asc": "bdfhkl",  # ascenders: bottom on the baseline
+    "desc": "gpqy",  # descenders: top at the x-height letters' top
+    "cap": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+}
+_ORIGIN = BASELINE - LABEL_H - INSET + OVERFLOW  # baseline row within a cell's crop
+
+
+def _rows(ink: np.ndarray) -> tuple[int, int]:
+    r = np.nonzero(ink.any(axis=1))[0]
+    return int(r[0]), int(r[-1]) + 1
+
+
+def _thicken(ink: np.ndarray) -> np.ndarray:
+    """One pixel more weight: keeps a fine pen legible at text sizes on e-ink."""
+    grown = ink.copy()
+    grown[1:, :] |= ink[:-1, :]
+    grown[:, 1:] |= ink[:, :-1]
+    return grown
+
+
+def _place(ink: np.ndarray, scale: float, anchor: str, at: int, thicken: bool) -> np.ndarray:
+    """Scale the ink about its bbox and put its bottom (or top) at row `at`."""
+    rows = np.nonzero(ink.any(axis=1))[0]
+    cols = np.nonzero(ink.any(axis=0))[0]
+    crop = ink[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
+    h, w = crop.shape
+    nh, nw = max(1, round(h * scale)), max(1, round(w * scale))
+    img = Image.fromarray(crop.astype(np.uint8) * 255).resize((nw, nh), Image.LANCZOS)
+    small = np.asarray(img) > 40
+    if thicken:
+        small = _thicken(small)
+    out = np.zeros_like(ink)
+    top = at - small.shape[0] if anchor == "bottom" else at
+    left = cols[0] + (w - small.shape[1]) // 2
+    y0, x0 = max(top, 0), max(left, 0)
+    y1 = min(top + small.shape[0], out.shape[0])
+    x1 = min(left + small.shape[1], out.shape[1])
+    out[y0:y1, x0:x1] = small[y0 - top : y1 - top, x0 - left : x1 - left]
+    return out
+
+
+def neaten(inks: list[tuple[Cell, np.ndarray]], strength: float = 0.7) -> list[np.ndarray]:
+    """Even out letter heights and baselines. strength 0 = as written, 1 = all the same."""
+    if strength <= 0:
+        return [ink for _, ink in inks]
+    heights: dict[str, list[int]] = {k: [] for k in _HEIGHT_GROUPS}
+    tops_x: list[int] = []
+    for cell, ink in inks:
+        for group, chars in _HEIGHT_GROUPS.items():
+            if cell.char in chars:
+                t, b = _rows(ink)
+                heights[group].append(b - t)
+                if group == "x":
+                    tops_x.append(t)
+    target = {g: float(np.median(v)) for g, v in heights.items() if v}
+    x_top = round(float(np.median(tops_x))) if tops_x else None
+    out = []
+    for cell, ink in inks:
+        group = next((g for g, cs in _HEIGHT_GROUPS.items() if cell.char in cs), None)
+        if group is None or group not in target or (group == "desc" and x_top is None):
+            out.append(_thicken(ink))
+            continue
+        t, b = _rows(ink)
+        scale = min(max((target[group] / (b - t)) ** strength, 0.7), 1.4)
+        if group == "desc":
+            at = round(t + (x_top - t) * strength)
+            out.append(_place(ink, scale, "top", at, thicken=True))
+        else:
+            at = round(b + (_ORIGIN - b) * strength)
+            out.append(_place(ink, scale, "bottom", at, thicken=True))
+    return out
+
+
+def read_glyphs(
+    pages: list[np.ndarray], neat: float = 0.0
+) -> tuple[list[Glyph], list[str]]:
     """Glyphs for every box with ink, and the main-sheet characters whose boxes were empty.
 
-    Empty variant boxes are skipped without a mention: the main glyph covers them."""
+    Empty variant boxes are skipped without a mention: the main glyph covers them.
+    `neat` (0..1) evens out letter heights and baselines; see `neaten`."""
     _check_template_hidden(pages)
     glyphs, missing = [], []
-    origin = BASELINE - LABEL_H - 6  # baseline within the cropped writing area
+    origin = _ORIGIN
+    written = []
     for cell in cells():
-        ink = None if cell.page >= len(pages) else _clean(_glyph_ink(pages[cell.page], cell))
+        ink = None
+        if cell.page < len(pages):
+            raw, core = _glyph_ink(pages[cell.page], cell)
+            ink = _clean(raw, core=core)
         if ink is None or not ink.any():
             if not cell.variant:
                 missing.append(cell.char)
             continue
+        written.append((cell, ink))
+    for (cell, _), ink in zip(written, neaten(written, neat), strict=True):
         contours, xmin, xmax = _trace(ink, origin)
         left, right = _profile(ink)
         glyphs.append(Glyph(cell.char, contours, xmin, xmax, cell.variant, left, right))
@@ -297,13 +395,16 @@ def _glyph_name(ch: str) -> str:
 
 
 def build_font(
-    pages: list[np.ndarray], family: str = "My Handwriting", kern: bool = True
+    pages: list[np.ndarray],
+    family: str = "My Handwriting",
+    kern: bool = True,
+    neat: float = 0.0,
 ) -> tuple[bytes, list[str]]:
     """An OpenType (CFF) font from written sheets, and the characters left out."""
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.t2CharStringPen import T2CharStringPen
 
-    glyphs, missing = read_glyphs(pages)
+    glyphs, missing = read_glyphs(pages, neat)
     have_base = {g.char for g in glyphs if not g.variant}
     glyphs = [g for g in glyphs if not g.variant or g.char in have_base]
     side = SIDE_BEARING

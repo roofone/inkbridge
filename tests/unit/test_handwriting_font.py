@@ -147,3 +147,38 @@ def test_kerning_tightens_open_pairs_and_opens_tight_ones():
 
     plain, _ = h.build_font(pages, kern=False)
     assert "GPOS" not in TTFont(io.BytesIO(plain))
+
+
+def test_a_tail_past_the_box_is_kept_and_a_neighbours_is_not():
+    pages = _written_pages()
+    g = next(c for c in h.cells() if c.char == "g" and not c.variant)
+    below = next(c for c in h.cells() if c.page == g.page and c.x == g.x and c.y > g.y)
+    before = next(x for x in h.read_glyphs(pages)[0] if x.char == below.char and not x.variant)
+    page = pages[g.page].copy()
+    # A stroke from the g's box down past its bottom edge, into the label strip below.
+    page[g.y + h.BASELINE - 40 : g.y + h.CELL_H + 25, g.x + 100 : g.x + 104] = True
+    glyphs, _ = h.read_glyphs([page, *pages[1:]])
+    by = {x.char: x for x in glyphs if not x.variant}
+    tail_bottom = min(pt[1] for c in by["g"].contours for op in c for pt in op[1:])
+    assert tail_bottom < -(h.CELL_H - h.BASELINE + 15) * h.SCALE
+    assert by[below.char].xmax == before.xmax  # the glyph below didn't pick it up
+
+
+def test_neaten_evens_out_letter_heights():
+    pages = _written_pages()
+    # Write "x" twice as tall as the other x-height letters.
+    font = ImageFont.truetype(h.FONT_PATH, 160)
+    for c in h.cells():
+        if c.char == "x" and not c.variant:
+            pages[c.page][c.y + h.LABEL_H : c.y + h.CELL_H, c.x : c.x + h.CELL_W] = False
+            img = Image.new("L", (h.CELL_W, h.CELL_H), 255)
+            ImageDraw.Draw(img).text((40, h.BASELINE), "x", font=font, fill=0, anchor="ls")
+            pages[c.page][c.y : c.y + h.CELL_H, c.x : c.x + h.CELL_W] |= np.asarray(img) < 128
+
+    def height(neat: float, ch: str) -> float:
+        g = next(x for x in h.read_glyphs(pages, neat)[0] if x.char == ch and not x.variant)
+        ys = [pt[1] for c in g.contours for op in c for pt in op[1:]]
+        return max(ys) - min(ys)
+
+    assert height(0, "x") > 1.2 * height(0, "o")
+    assert height(1, "x") < 1.15 * height(1, "o")
