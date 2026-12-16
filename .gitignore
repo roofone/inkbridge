@@ -13,3 +13,7 @@ dist/
 !tests/fixtures/*.note
 config/
 secrets/
+
+# Handwriting fonts are personal.
+*.otf
+*.ttf
