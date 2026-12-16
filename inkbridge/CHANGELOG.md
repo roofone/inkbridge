@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1
+
+- New commands to make a font from your handwriting: `inkbridge font-sheet` writes tablet
+  templates with one box per character, and `inkbridge font-build` turns a notebook written
+  on them into an OpenType font. Run on a computer; nothing changes in the running app.
+
 ## 0.11.0
 
 - Meeting notes: items marked in the left margin with ◆ (decision), ? (open question) or →
