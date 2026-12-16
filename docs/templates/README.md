@@ -49,6 +49,6 @@ above. Regenerate them with `inkbridge font-sheet --out docs/templates`.
    It reads the pen layer only (the template is hidden), traces each box and writes an
    OpenType font plus `out/hand.png`, a sample line to check spacing and baseline. Use
    `--first-page N` if the sheets don't start on page 1, and `--neat 0` to keep letter
-   heights exactly as written (default 0.7 evens them out).
+   heights exactly as written (default 0.85 evens them out).
 
 Don't commit the notebook or the font: they are your handwriting.

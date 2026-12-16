@@ -186,35 +186,61 @@ def _glyph_ink(page: np.ndarray, cell: Cell) -> tuple[np.ndarray, np.ndarray]:
     return out, core
 
 
-def _clean(ink: np.ndarray, min_pixels: int = 12, core: np.ndarray | None = None) -> np.ndarray:
-    """Drop specks (blobs under min_pixels) and, given `core`, blobs mostly outside it."""
-    if not ink.any():
-        return ink
+def _components(ink: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Connected blobs of ink (8-connected), as (rows, cols) arrays."""
     h, w = ink.shape
-    labels = np.zeros((h, w), dtype=np.int32)
-    keep = np.zeros_like(ink)
-    nxt = 0
+    seen = np.zeros((h, w), dtype=bool)
+    out = []
     ys, xs = np.nonzero(ink)
     for y0, x0 in zip(ys, xs, strict=True):
-        if labels[y0, x0]:
+        if seen[y0, x0]:
             continue
-        nxt += 1
-        stack = [(y0, x0)]
-        labels[y0, x0] = nxt
-        members = []
+        seen[y0, x0] = True
+        stack, members = [(y0, x0)], []
         while stack:
             y, x = stack.pop()
             members.append((y, x))
             for dy in (-1, 0, 1):
                 for dx in (-1, 0, 1):
                     ny, nx = y + dy, x + dx
-                    if 0 <= ny < h and 0 <= nx < w and ink[ny, nx] and not labels[ny, nx]:
-                        labels[ny, nx] = nxt
+                    if 0 <= ny < h and 0 <= nx < w and ink[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
                         stack.append((ny, nx))
-        inside = len(members) if core is None else sum(core[y, x] for y, x in members)
-        if len(members) >= min_pixels and inside * 2 > len(members):
-            for y, x in members:
-                keep[y, x] = True
+        arr = np.array(members)
+        out.append((arr[:, 0], arr[:, 1]))
+    return out
+
+
+def _clean(ink: np.ndarray, min_pixels: int = 12, core: np.ndarray | None = None) -> np.ndarray:
+    """Drop specks (blobs under min_pixels) and, given `core`, blobs mostly outside it."""
+    keep = np.zeros_like(ink)
+    for ys, xs in _components(ink):
+        inside = len(ys) if core is None else int(core[ys, xs].sum())
+        if len(ys) >= min_pixels and inside * 2 > len(ys):
+            keep[ys, xs] = True
+    return keep
+
+
+# Characters made of separate marks on purpose; stray-mark removal leaves them alone.
+_MULTIPART = set("ij!?;:%\"=…“”‘’'`")
+
+
+def _drop_strays(ink: np.ndarray, char: str) -> np.ndarray:
+    """Remove a small mark set apart from the letter (a pen tap next to a 5)."""
+    if char in _MULTIPART:
+        return ink
+    comps = _components(ink)
+    if len(comps) < 2:
+        return ink
+    biggest = max(len(ys) for ys, _ in comps)
+    main = next(c for c in comps if len(c[0]) == biggest)
+    t, b = main[0].min(), main[0].max()
+    lf, rt = main[1].min(), main[1].max()
+    keep = np.zeros_like(ink)
+    for ys, xs in comps:
+        gap = max(t - ys.max(), ys.min() - b, lf - xs.max(), xs.min() - rt, 0)
+        if len(ys) >= 0.08 * biggest or gap <= 6:
+            keep[ys, xs] = True
     return keep
 
 
@@ -288,6 +314,8 @@ _HEIGHT_GROUPS = {
     "desc": "gpqy",  # descenders: top at the x-height letters' top
     "cap": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
 }
+# How much wider than its group's usual a letter may be before it is narrowed.
+_WIDE_LIMIT = {"m": 1.7, "w": 1.6, "M": 1.5, "W": 1.5}
 _ORIGIN = BASELINE - LABEL_H - INSET + OVERFLOW  # baseline row within a cell's crop
 
 
@@ -304,13 +332,16 @@ def _thicken(ink: np.ndarray) -> np.ndarray:
     return grown
 
 
-def _place(ink: np.ndarray, scale: float, anchor: str, at: int, thicken: bool) -> np.ndarray:
-    """Scale the ink about its bbox and put its bottom (or top) at row `at`."""
+def _place(
+    ink: np.ndarray, scale: float, anchor: str, at: int, thicken: bool, squeeze: float = 1.0
+) -> np.ndarray:
+    """Scale the ink about its bbox (`squeeze` narrows it further) and put its bottom (or
+    top) at row `at`."""
     rows = np.nonzero(ink.any(axis=1))[0]
     cols = np.nonzero(ink.any(axis=0))[0]
     crop = ink[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1]
     h, w = crop.shape
-    nh, nw = max(1, round(h * scale)), max(1, round(w * scale))
+    nh, nw = max(1, round(h * scale)), max(1, round(w * scale * squeeze))
     img = Image.fromarray(crop.astype(np.uint8) * 255).resize((nw, nh), Image.LANCZOS)
     small = np.asarray(img) > 40
     if thicken:
@@ -325,8 +356,10 @@ def _place(ink: np.ndarray, scale: float, anchor: str, at: int, thicken: bool) -
     return out
 
 
-def neaten(inks: list[tuple[Cell, np.ndarray]], strength: float = 0.7) -> list[np.ndarray]:
-    """Even out letter heights and baselines. strength 0 = as written, 1 = all the same."""
+def neaten(inks: list[tuple[Cell, np.ndarray]], strength: float = 0.85) -> list[np.ndarray]:
+    """Even out letter heights, widths and baselines, and drop stray marks.
+
+    strength 0 = as written, 1 = every letter of a kind the same height."""
     if strength <= 0:
         return [ink for _, ink in inks]
     heights: dict[str, list[int]] = {k: [] for k in _HEIGHT_GROUPS}
@@ -339,21 +372,35 @@ def neaten(inks: list[tuple[Cell, np.ndarray]], strength: float = 0.7) -> list[n
                 if group == "x":
                     tops_x.append(t)
     target = {g: float(np.median(v)) for g, v in heights.items() if v}
+    # Width per unit height, per group: a letter far wider than its group's usual is narrowed.
+    aspect: dict[str, list[float]] = {k: [] for k in _HEIGHT_GROUPS}
+    for cell, ink in inks:
+        group = next((g for g, cs in _HEIGHT_GROUPS.items() if cell.char in cs), None)
+        if group:
+            t, b = _rows(ink)
+            cols = np.nonzero(ink.any(axis=0))[0]
+            aspect[group].append((cols[-1] - cols[0] + 1) / (b - t))
+    usual = {g: float(np.median(v)) for g, v in aspect.items() if v}
     x_top = round(float(np.median(tops_x))) if tops_x else None
     out = []
     for cell, ink in inks:
+        ink = _drop_strays(ink, cell.char)
         group = next((g for g, cs in _HEIGHT_GROUPS.items() if cell.char in cs), None)
         if group is None or group not in target or (group == "desc" and x_top is None):
             out.append(_thicken(ink))
             continue
         t, b = _rows(ink)
         scale = min(max((target[group] / (b - t)) ** strength, 0.7), 1.4)
+        cols = np.nonzero(ink.any(axis=0))[0]
+        ratio = (cols[-1] - cols[0] + 1) / (b - t) / usual[group]
+        limit = _WIDE_LIMIT.get(cell.char, 1.45)
+        squeeze = (limit / ratio) ** strength if ratio > limit else 1.0
         if group == "desc":
             at = round(t + (x_top - t) * strength)
-            out.append(_place(ink, scale, "top", at, thicken=True))
+            out.append(_place(ink, scale, "top", at, thicken=True, squeeze=squeeze))
         else:
             at = round(b + (_ORIGIN - b) * strength)
-            out.append(_place(ink, scale, "bottom", at, thicken=True))
+            out.append(_place(ink, scale, "bottom", at, thicken=True, squeeze=squeeze))
     return out
 
 
@@ -482,6 +529,10 @@ KERN_MIN, KERN_MAX = -160, 60
 KERN_SKIP = 12  # adjustments smaller than this are left out
 
 
+# Marks that read as their own character only with clear space around them.
+_SMALL_MARKS = set(".,;:!?'\"‘’“”-")
+
+
 def _shadow(profile: np.ndarray, rows: int, mode: str) -> np.ndarray:
     """Spread each row's extreme over neighbouring rows (min for left edges, max for right)."""
     out = profile.copy()
@@ -530,6 +581,8 @@ def _kerning_feature(glyphs: list[Glyph], side: int) -> str:
     for a in by_char:
         for b in by_char:
             k = _pair_kern(right_gap[a], left[b], side)
+            if k is not None and (a in _SMALL_MARKS or b in _SMALL_MARKS):
+                k = max(k, -30)  # don't tuck a period under a 4 or 7
             if k is not None and abs(k) >= KERN_SKIP:
                 rules.append(f"    pos {classes[a]} {classes[b]} {k};")
     if not rules:

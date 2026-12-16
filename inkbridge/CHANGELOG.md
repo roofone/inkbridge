@@ -6,8 +6,9 @@
   digit. The font swaps between the copies along a word, so repeated letters vary.
 - Handwriting font: tighter letter spacing, plus automatic kerning of every letter pair (sets
   the closest ink of each pair to the same gap).
-- Handwriting font: `font-build --neat` (default 0.7) evens out letter heights and baselines
-  and adds a little weight, as if written more carefully; `--neat 0` keeps it as written.
+- Handwriting font: `font-build --neat` (default 0.85) evens out letter heights, overly wide
+  letters and baselines, drops stray pen taps, and adds a little weight, as if written more
+  carefully; `--neat 0` keeps it as written. Punctuation keeps clear space when kerned.
   Strokes that run past a box (long descenders, wide letters) are kept. Nothing changes in
   the running app.
 

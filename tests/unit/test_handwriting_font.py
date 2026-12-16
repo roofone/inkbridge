@@ -182,3 +182,12 @@ def test_neaten_evens_out_letter_heights():
 
     assert height(0, "x") > 1.2 * height(0, "o")
     assert height(1, "x") < 1.15 * height(1, "o")
+
+
+def test_stray_mark_is_dropped_but_an_i_keeps_its_dot():
+    ink = np.zeros((100, 100), bool)
+    ink[20:80, 45:50] = True  # stem
+    ink[85:89, 10:14] = True  # tap away from it
+    assert not h._drop_strays(ink, "5")[86, 11]
+    assert h._drop_strays(ink, "i")[86, 11]
+    assert h._drop_strays(ink, "5")[50, 47]

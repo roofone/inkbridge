@@ -370,8 +370,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--neat",
         type=float,
-        default=0.7,
-        help="0-1: even out letter heights and baselines (0 = exactly as written)",
+        default=0.85,
+        help="0-1: even out letter sizes and baselines, drop stray marks (0 = as written)",
     )
     p.set_defaults(fn=_font_build)
 
