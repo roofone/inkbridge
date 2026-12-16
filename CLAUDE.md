@@ -60,7 +60,9 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
 - Todoist (opt-in, ADR 0009): `adapters/todoist.py` (REST v1 client), `sync/todoist.py` (Tasks
   rows → Todoist tasks, completion both ways; runs after annotations when `todoist_token` is set)
 - `fonts/handwriting.py` handwriting font: tablet writing sheets (one box per character) and
-  `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet
+  `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet.
+  Options `handwriting` + `handwriting_font` (Drive file, read by the service account) set
+  sent PDFs in it (`runtime.handwriting_font_loader`, `pdf.font_css`; not in the content hash)
 - `config.py` settings from env, overridden by HA options in `/data/options.json`
 
 Page identity is the tablet's `FILE_ID` + `PAGEID`. A page is re-transcribed only when its

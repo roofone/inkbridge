@@ -403,6 +403,8 @@ Update the app (step 7), then on the **Configuration** tab:
 | `send_databases` | One database link per line (from 8.2). |
 | `send_inbox_page` | The inbox page link, or blank. |
 | `send_notes_page` | `true` adds the lined Notes page at the end of each PDF. |
+| `handwriting` | `true` sets the PDFs' text in your handwriting font (needs `handwriting_font`). |
+| `handwriting_font` | Drive link or file ID of the font from `inkbridge font-build`. Put the file in a folder InkBridge's service account can read, such as the Supernote Note folder. |
 
 **Save** and **Restart**.
 

@@ -53,4 +53,8 @@ above. Regenerate them with `inkbridge font-sheet --out docs/templates`.
    Add `--make-variants` to have the #2/#3 copies made from your main letters instead of
    writing sheets 3–4.
 
+To use the font on the tablet, upload it to Google Drive in a folder InkBridge's service
+account can read (the Note folder works), then set the app's `handwriting` option to on and
+`handwriting_font` to the file's link.
+
 Don't commit the notebook or the font: they are your handwriting.
