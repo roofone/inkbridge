@@ -49,8 +49,9 @@ the transcript top to bottom as before.
 **Tidying** (`clean_layout: tidy`, the default; `keep` skips it), asked for after the second
 test. Level lines starting within 30 px start together; a level line landing on a ruled line
 another overlapping line already uses moves to the next one; blocks (lines plus the arrows
-beside them) move up by whole ruled lines so no gap is more than one blank line and writing
-starts on the first writing line; text lines Claude marks as having a drawn checkbox move,
+beside them) move up by whole ruled lines onto consecutive ruled lines (no blank lines; asked for after
+the third test), starting on the second writing line unless the page was written from the
+first; text lines Claude marks as having a drawn checkbox move,
 with their box, under an "Actions" heading on the last ruled lines (left in place if they
 don't fit). Spelling follows the transcript, since the words are redrawn from it. Level lines starting
 within 160 px right of the template's vertical margin line start 28 px right of it, and no

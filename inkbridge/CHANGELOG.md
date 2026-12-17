@@ -8,8 +8,8 @@
   and the circled c is removed. Claude reads which strokes are text and which are drawings
   (needs `anthropic_api_key`).
 - `tidy` also tidies the page: lines that start nearly together start together, two lines on
-  one ruled line are spread out, big blank gaps close (text moves up by whole ruled lines,
-  with its arrows), and lines with a drawn checkbox move to an "Actions" heading at the foot
+  one ruled line are spread out, blank lines close, so the text sits on consecutive ruled
+  lines (it moves up by whole ruled lines, with its arrows), and lines with a drawn checkbox move to an "Actions" heading at the foot
   of the page with their boxes. `keep` skips the tidying; `reflow` keeps the old
   top-to-bottom rewrite.
 - Spelling and slips of the pen are fixed line by line before redrawing (a short extra

@@ -533,20 +533,30 @@ def _blocks(lines: list[_Line]) -> list[list[_Line]]:
     return out
 
 
-def _close_gaps(lines: list[_Line], rules: list[int], step: float) -> None:
-    """Move blocks up by whole ruled lines so no gap is more than one blank line, and the
-    first block starts on the first writing line."""
-    ceiling = rules[0] - step  # top of the first writing row
-    for block in _blocks(lines):
+def _close_gaps(lines: list[_Line], rules: list[int], step: float, blank: int = 0) -> None:
+    """Move blocks up by whole ruled lines so they sit on consecutive ruled lines (`blank`
+    empty lines between them), the first starting on the second writing line (or the first,
+    if the page was written from there). A block's rows
+    are taken from its box, ignoring the parts of letters that reach into the next row."""
+
+    def row(y: float) -> int:
+        return math.ceil((y - rules[0]) / step - 1e-6)
+
+    blocks = _blocks(lines)
+    if not blocks:
+        return
+    # the row under the header stays free unless the page was written from there
+    next_row = min(1, row(min(ln.bbox()[1] for ln in blocks[0]) + 0.3 * step))
+    for block in blocks:
         top = min(ln.bbox()[1] for ln in block)
         bottom = max(ln.bbox()[3] for ln in block)
-        allowed = 0.25 * step if ceiling == rules[0] - step else 1.2 * step
-        k = math.floor((top - ceiling - allowed) / step)
+        first, last = row(top + 0.3 * step), max(row(top + 0.3 * step), row(bottom - 0.3 * step))
+        k = first - next_row
         if k > 0:
             for ln in block:
                 ln.shift(0, -k * step)
-            bottom -= k * step
-        ceiling = max(ceiling, bottom)
+            last -= k
+        next_row = max(next_row, last + 1 + blank)
 
 
 def _gather_actions(actions, rest, rules, step, fonts, usual):

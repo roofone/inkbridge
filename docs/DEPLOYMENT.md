@@ -407,7 +407,7 @@ Update the app (step 7), then on the **Configuration** tab:
 | `handwriting_font` | Drive link or file ID of the font from `inkbridge font-build`. Put the file in a folder InkBridge's service account can read, such as the Supernote Note folder. |
 | `clean_up` | `true` lets you clean up pages: a circled **c** in a page's bottom-right corner (or the **Clean up** box on its record) rewrites the page in your font, in place. Needs `handwriting_font` and Drive connected with full access. See "Clean up handwritten pages". |
 | `clean_quiet_minutes` | Only rewrite a notebook that hasn't changed for this long (default 10). |
-| `clean_layout` | `tidy` (default): each line is redrawn where you wrote it, arrows and drawings stay as drawn, big gaps close, left edges line up and to-dos with a drawn checkbox gather under "Actions" at the foot. `keep`: the same without tidying. Both need `anthropic_api_key`. `reflow`: the transcript is written top to bottom. |
+| `clean_layout` | `tidy` (default): each line is redrawn where you wrote it, arrows and drawings stay as drawn, blank lines close up, left edges line up and to-dos with a drawn checkbox gather under "Actions" at the foot. `keep`: the same without tidying. Both need `anthropic_api_key`. `reflow`: the transcript is written top to bottom. |
 
 **Save** and **Restart**.
 
