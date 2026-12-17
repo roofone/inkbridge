@@ -103,6 +103,14 @@ class Settings:
     clean_up: bool = False
     # Only rewrite a notebook nobody has changed for this long (the tablet may be syncing).
     clean_quiet_minutes: int = 10
+    # "tidy": redraw each line where it was written, keep drawings, then close big gaps, line up
+    # left edges and gather checkbox lines under "Actions" (needs anthropic_api_key);
+    # "keep": the same without tidying; "reflow": write the transcript top to bottom.
+    clean_layout: str = "tidy"
+    # Only clean these notebooks (names, case ignored); empty = every notebook.
+    clean_notebooks: tuple[str, ...] = ()
+    # Add the clean page right after the original instead of replacing it.
+    clean_keep_original: bool = False
     google_oauth_client: str | None = None
     google_oauth_client_json: str | None = None
     google_oauth_token: Path | None = None
@@ -183,6 +191,9 @@ class Settings:
             handwriting_font=os.getenv("INKBRIDGE_HANDWRITING_FONT") or None,
             clean_up=_bool(os.getenv("INKBRIDGE_CLEAN_UP"), False),
             clean_quiet_minutes=int(os.getenv("INKBRIDGE_CLEAN_QUIET_MINUTES") or "10"),
+            clean_layout=os.getenv("INKBRIDGE_CLEAN_LAYOUT") or "tidy",
+            clean_notebooks=_list(os.getenv("INKBRIDGE_CLEAN_NOTEBOOKS")),
+            clean_keep_original=_bool(os.getenv("INKBRIDGE_CLEAN_KEEP_ORIGINAL"), False),
             google_oauth_client=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT") or None,
             google_oauth_client_json=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT_JSON") or None,
             google_oauth_token=(

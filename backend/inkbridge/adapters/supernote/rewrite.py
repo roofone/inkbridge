@@ -1,8 +1,11 @@
 """Replace the ink on chosen pages of a notebook, leaving everything else as it was (ADR 0013).
 
-Used only by the clean-up pass, for pages the owner marked. The new file is checked before it
-is returned: same pages in the same order, and every other page byte-for-byte the same in its
-strokes, layers and recognition data. Anything else raises RewriteError and nothing is written.
+Used only by the clean-up pass, for pages the owner marked. With `keep_original` the marked
+page stays and the new ink goes on a new page right after it (same template). The new file is
+checked before it is returned: the same pages in the same order (plus any added ones), every
+other page byte-for-byte the same in its strokes, layers and recognition data, and titles,
+keywords and links still on the same pages. Anything else raises RewriteError and nothing is
+written.
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ from __future__ import annotations
 import io
 
 from PIL import Image
-from supernote.notebook import load
+from supernote.notebook import fileformat, load, schema
 from supernote.notebook.author import NotebookAuthor
 
 from .strokes import PAGE_H, PAGE_W, Stroke, write_strokes
@@ -39,8 +42,11 @@ def check_page(nb, page_id: str) -> int:
     raise RewriteError("page not in the notebook any more")
 
 
-def replace_ink(data: bytes, pages: dict[str, tuple[list[Stroke], Image.Image]]) -> bytes:
-    """The notebook with each listed page's ink (strokes + main layer) replaced.
+def replace_ink(
+    data: bytes, pages: dict[str, tuple[list[Stroke], Image.Image]], keep_original: bool = False
+) -> bytes:
+    """The notebook with each listed page's ink (strokes + main layer) replaced, or with
+    `keep_original` a new page holding it added right after each listed page.
     `pages` maps PAGEID to (strokes, page image: black ink on white, 1920 x 2560)."""
     nb = load(io.BytesIO(data))
     if str(nb.metadata.header.apply_equipment or "") != "N5":
@@ -48,11 +54,15 @@ def replace_ink(data: bytes, pages: dict[str, tuple[list[Stroke], Image.Image]])
     targets = {check_page(nb, pid): pid for pid in pages}
     author = NotebookAuthor.from_notebook(nb, upgrade_signature=False)
     work = author._notebook
-    for i, pid in targets.items():
-        strokes, image = pages[pid]
+    added: dict[int, str] = {}  # original index -> PAGEID of the page added after it
+    for i in sorted(targets, reverse=True):  # back to front, so earlier indexes stay put
+        strokes, image = pages[targets[i]]
         if image.size != (PAGE_W, PAGE_H):
             raise RewriteError("page image has the wrong size")
         page = work.pages[i]
+        if keep_original:
+            page = _copy_after(author, i)
+            added[i] = page.page_id
         page.layer(0).content = author._rle_encoder.encode(
             image.convert("L"), white_is_transparent=True
         )
@@ -62,22 +72,61 @@ def replace_ink(data: bytes, pages: dict[str, tuple[list[Stroke], Image.Image]])
         page.recogn_file = None
         page.metadata.recogn_status = 0
     out = author.to_bytes()
-    _verify(nb, load(io.BytesIO(out)), set(targets))
+    _verify(nb, load(io.BytesIO(out)), set(targets), added)
     return out
 
 
-def _verify(before, after, changed: set[int]) -> None:
-    if [p.page_id for p in before.pages] != [p.page_id for p in after.pages]:
+def _copy_after(author: NotebookAuthor, index: int):
+    """A copy of page `index` (template, layers, ink) under a new PAGEID, inserted after it.
+    Titles, keywords and links on later pages move down one page with their pages."""
+    work = author._notebook
+    original = work.pages[index]
+    params = original.metadata.to_params()
+    params["PAGEID"] = author._next_page_id()
+    params[schema.KEY_LAYERS] = [layer.to_wire_dict() for layer in original.metadata.layers]
+    page = fileformat.Page(params, page_number=index + 1, notebook=work)
+    for n, layer in enumerate(original.layers):
+        page.layer(n).content = layer.content
+    page.totalpath = original.totalpath
+    for attr in ("titles", "keywords", "links"):
+        for item in getattr(work, attr, None) or []:
+            if item.page_number > index:
+                item.page_number += 1
+    work.pages.insert(index + 1, page)
+    work.metadata.pages.insert(index + 1, page.metadata)
+    for n, p in enumerate(work.pages):
+        p._page_index = n
+    work.metadata.header.final_operation_page = index + 2
+    return page
+
+
+def _verify(before, after, changed: set[int], added: dict[int, str] | None = None) -> None:
+    added = added or {}
+    # Where each original page sits in the new file.
+    where, expected = {}, []
+    for i, page in enumerate(before.pages):
+        where[i] = len(expected)
+        expected.append(page.page_id)
+        if i in added:
+            expected.append(added[i])
+    if [p.page_id for p in after.pages] != expected:
         raise RewriteError("pages changed order")
     if before.metadata.header.file_id != after.metadata.header.file_id:
         raise RewriteError("notebook ID changed")
     for attr in ("titles", "keywords", "links"):
-        if len(getattr(before, attr, []) or []) != len(getattr(after, attr, []) or []):
+        old = [before.pages[x.page_number].page_id for x in getattr(before, attr, None) or []]
+        new = [after.pages[x.page_number].page_id for x in getattr(after, attr, None) or []]
+        if sorted(old) != sorted(new):
             raise RewriteError(f"{attr} changed")
-    for i, (a, b) in enumerate(zip(before.pages, after.pages, strict=True)):
+    for i, a in enumerate(before.pages):
+        b = after.pages[where[i]]
         if a.style != b.style:
             raise RewriteError(f"page {i + 1} template changed")
-        if i in changed:
+        if i in added:
+            new_page = after.pages[where[i] + 1]
+            if new_page.style != a.style:
+                raise RewriteError(f"page {i + 1}: the clean copy has another template")
+        elif i in changed:
             continue
         same = (
             a.totalpath == b.totalpath

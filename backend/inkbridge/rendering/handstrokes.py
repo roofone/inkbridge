@@ -238,7 +238,12 @@ def text_to_strokes(markdown: str, font_bytes: bytes, size: int = 76) -> tuple[l
     page bitmap). Raises TooLong if it won't fit one page."""
     lines = lines_from_markdown(markdown)
     img = layout(lines, font_bytes, size)
-    ink = np.array(img) > 127
+    return ink_to_strokes(np.array(img) > 127)
+
+
+def ink_to_strokes(ink: np.ndarray, first_seq: int = 1) -> tuple[list[Stroke], Image.Image]:
+    """Pen strokes drawing a page-sized boolean ink image (text set in the font), and the
+    page as they draw it."""
     if not ink.any():
         return [], Image.new("L", (PAGE_W, PAGE_H), 255)
     skeleton = thin(ink)
@@ -259,7 +264,7 @@ def text_to_strokes(markdown: str, font_bytes: bytes, size: int = 76) -> tuple[l
             return
         ring = [(min(max(x, 0.0), PAGE_W), min(max(y, 0.0), PAGE_H)) for x, y in ring]
         strokes.append(make_stroke([(float(x), float(y)) for x, y in points], ring, width,
-                                   len(strokes) + 1))
+                                   first_seq + len(strokes)))
         draw.polygon(ring, fill=0)
 
     for path in trace(skeleton):

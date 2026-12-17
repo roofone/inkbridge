@@ -67,8 +67,11 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   sent PDFs in it (`runtime.handwriting_font_loader`, `pdf.font_css`; not in the content hash)
 - Clean-up (ADR 0013, option `clean_up`): `adapters/supernote/strokes.py` (`TOTALPATH` pen
   strokes: read, write, render), `rendering/handstrokes.py` (transcript → font → centre-line
-  strokes, numpy + Pillow only), `adapters/supernote/rewrite.py` (replace one page's ink, verify
-  the rest is unchanged), `sync/cleanup.py` (the pass, run by the watcher after each sync).
+  strokes, numpy + Pillow only), `rendering/relayout.py` + `ai/layout.py` (option
+  `clean_layout: tidy|keep`: Claude labels stroke groups text/drawing/mark; lines redrawn in
+  place, drawings kept; tidy closes gaps and gathers checkbox lines under "Actions"), `adapters/supernote/rewrite.py` (replace one page's ink, or with
+  `clean_keep_original` add a clean page after it; verify the rest is unchanged), `sync/cleanup.py` (the pass, run by the watcher after each sync).
+  `clean_notebooks` limits which notebooks are cleaned.
   Trigger: circled c bottom-right (transcriber ends with `[clean up]`) or the record's
   "Clean up" box; original zipped into the "Original" column first. Needs full `drive` OAuth (asked for on /drive only while `clean_up` is on)
 - `config.py` settings from env, overridden by HA options in `/data/options.json`

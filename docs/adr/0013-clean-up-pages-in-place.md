@@ -33,6 +33,33 @@ keywords; its old strokes and the tablet's recognized text for it are dropped. T
 doesn't fit one page at a readable size, or that contains `[illegible]`, is not written: the
 request fails with the reason on the status page.
 
+**Keeping the layout** (`clean_layout: keep`, the default, added after the first test). A
+page reflowed top to bottom loses what the owner drew. So the page's pen strokes are grouped
+into word-sized clusters, and Claude, shown the page with the clusters boxed and numbered,
+sorts them into lines of text (with their words), drawings, and the circled-c mark; a cluster
+mixing words and an arrow gets a second look stroke by stroke. Each text line is then written
+in the font where it was written: same left edge and band, its slope kept when 6 degrees or
+more (else level and sitting on the nearest ruled line), the page's usual size unless written
+clearly bigger or smaller, and shrunk to stay within the original width. Drawing strokes are
+kept byte for byte. Safety rules on Claude's answer: a cluster it leaves out stays as drawn,
+and only a mark in the bottom-right corner may be removed. A reply that can't be read fails
+the request (nothing is written). `clean_layout: reflow`, or no `anthropic_api_key`, writes
+the transcript top to bottom as before.
+
+**Tidying** (`clean_layout: tidy`, the default; `keep` skips it), asked for after the second
+test. Level lines starting within 30 px start together; a level line landing on a ruled line
+another overlapping line already uses moves to the next one; blocks (lines plus the arrows
+beside them) move up by whole ruled lines onto consecutive ruled lines (no blank lines; asked for after
+the third test), starting on the second writing line unless the page was written from the
+first; text lines Claude marks as having a drawn checkbox move,
+with their box, under an "Actions" heading on the last ruled lines (left in place if they
+don't fit). Spelling follows the transcript, since the words are redrawn from it. Level lines starting
+within 160 px right of the template's vertical margin line start 28 px right of it, and no
+line runs past the page edge (it shrinks). Claude also reports each line's turn (0 level,
+90 running down, -90 running up); turned lines aren't split into rows and their angle is
+the ink's long axis taken in that direction. On ruled pages, strokes in different rows don't
+group together.
+
 **Safeguards.**
 
 1. Drive: the OAuth sign-in asks for the full `drive` scope only while `clean_up` is on
@@ -61,3 +88,12 @@ and putting the .note back on Drive. The stroke format is undocumented by Ratta;
 from the owner's files and cross-checked with community notes
 (github.com/philips/supernote-typescript, plans/vector-format-spec.md). If a firmware update changes
 the format, the tablet may not accept new strokes; test on a scratch notebook after updates.
+
+**Keeping the original page** (`clean_keep_original`, added for testing). Instead of
+replacing the marked page, the clean ink goes on a new page inserted right after it: a copy
+of the marked page's metadata and template under a new PAGEID. Titles, keywords and links on
+later pages shift one page with their pages. The same check runs before upload: every
+original page byte-for-byte unchanged and in order, the new page only after its original,
+titles/keywords/links still on the same PAGEIDs. The original's Ⓒ stays, but its request is
+done for that page version, so it isn't cleaned twice. `clean_notebooks` limits the pass to
+named notebooks; other requests fail with a note so a later mark can retry.
