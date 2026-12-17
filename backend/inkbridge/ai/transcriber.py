@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from inkbridge.adapters.notion.preferences import prompt_section
-from inkbridge.models import PageRecord, Transcript
+from inkbridge.models import PageRecord, Transcript, split_clean_mark
 
 PROMPT = """Transcribe this handwritten notebook page to Markdown.
 
@@ -31,6 +31,9 @@ Rules:
 - Check digits carefully, especially in dates and numbers.
 - Write [illegible] for words you cannot read, and [sketch: short description] for drawings.
 - Ignore printed page furniture such as page numbers and ruled lines.
+- A small letter "c" with a circle drawn around it, in the bottom-right corner of the page, is
+  an instruction to the software, not part of the notes. Don't transcribe it. When it is there,
+  end your answer with one last line that reads exactly: [clean up]
 Return only the Markdown."""
 
 
@@ -138,7 +141,8 @@ class ClaudeTranscriber:
         if response.stop_reason == "refusal":
             return None
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
-        return Transcript(markdown=text.strip(), source="claude", model=response.model)
+        markdown, clean = split_clean_mark(text.strip())
+        return Transcript(markdown=markdown, source="claude", model=response.model, clean_up=clean)
 
     def _preferences(self) -> str:
         return self.preferences() if self.preferences else ""

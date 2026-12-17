@@ -1,0 +1,63 @@
+# ADR 0013: Clean up marked pages in place, as editable strokes
+
+Status: accepted (2026-12-17). Amends the "never modify a native notebook" rule (CLAUDE.md,
+spec) for pages the owner marks.
+
+## Context
+
+The owner wants messy handwritten pages rewritten neatly, in their own handwriting font, and
+kept as native notebook pages (not PDFs), in the same notebook at the same place, without a
+second copy cluttering the tablet. The original must still be kept somewhere.
+
+Tablet tests settled the format question:
+
+- A page whose ink is only in the page bitmap (`MAINLAYER`, no strokes) shows, but can't be
+  lassoed or erased, and the first eraser touch redraws the page from its strokes, wiping
+  the bitmap-only ink. The tablet treats the bitmap as a cache of `TOTALPATH`.
+- A page carrying real stroke records in `TOTALPATH` (each with a centre line and the filled
+  outline the tablet draws) opens, lassos, moves, erases and syncs like handwritten ink. This
+  held for strokes copied from the owner's pen and for strokes generated from a font.
+
+## Decisions
+
+**Opt-in, per page.** Option `clean_up` (default off). A page is cleaned when the owner draws a
+circled "c" in its bottom-right corner (the transcription prompt reports it with a final
+`[clean up]` line, stripped before publishing) or ticks the record's "Clean up" box in Notion.
+Only pages transcribed by Claude can carry the circled-c mark; pages using the tablet's own
+recognized text need the Notion box. Per-heading (split) notebooks aren't cleaned.
+
+**What is written.** The page's transcript, laid out on the page and set in the
+`handwriting_font`, thinned to centre lines and written as pen strokes (one outline per
+stroke, split where it would enclose a hole). The page keeps its PAGEID, template, titles and
+keywords; its old strokes and the tablet's recognized text for it are dropped. Text that
+doesn't fit one page at a readable size, or that contains `[illegible]`, is not written: the
+request fails with the reason on the status page.
+
+**Safeguards.**
+
+1. Drive: the OAuth sign-in asks for the full `drive` scope only while `clean_up` is on
+   (`drive.file` can't write the tablet's files). The service account stays read-only.
+2. Freshness: a notebook is rewritten only if its Drive md5 is the version InkBridge last
+   synced (so the transcript matches the page) and it hasn't changed for
+   `clean_quiet_minutes` (default 10), and again only if the md5 is unchanged right before the
+   upload. A change at any point means "wait and retry next poll".
+3. The original first: before any write, the whole notebook (zipped) and the page scan are
+   added to the record's "Original" files column in Notion. No archive, no rewrite.
+4. Nothing else moves: the rewritten file is parsed back and must have the same pages in the
+   same order, the same notebook ID, and every other page's strokes, layers and recognition
+   data byte-for-byte unchanged. Pages with ink on extra layers, text boxes, or landscape
+   pages are refused.
+5. The sync itself still never writes: only the clean-up pass does, and only for marked pages.
+
+**After a rewrite** the next sync sees the page changed, transcribes it again and updates the
+record (body and image now show the clean page; the scan of the original stays in
+"Original").
+
+## Consequences
+
+The rule becomes: InkBridge never modifies a native notebook, except pages the owner marks
+for clean-up with `clean_up` on. Restoring a page means downloading the zip from "Original"
+and putting the .note back on Drive. The stroke format is undocumented by Ratta; it was read
+from the owner's files and cross-checked with community notes
+(github.com/philips/supernote-typescript, plans/vector-format-spec.md). If a firmware update changes
+the format, the tablet may not accept new strokes; test on a scratch notebook after updates.

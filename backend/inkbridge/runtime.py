@@ -127,7 +127,7 @@ def build_annotations(s: Settings, state):
     )
 
 
-def handwriting_font_loader(s: Settings):
+def handwriting_font_loader(s: Settings, needed: bool = False):
     """A function returning the handwriting font's bytes (None when off or unreadable),
     re-read at most every 10 minutes so a new font is picked up without a restart.
 
@@ -136,7 +136,7 @@ def handwriting_font_loader(s: Settings):
     import re
     import time
 
-    if not (s.handwriting and s.handwriting_font):
+    if not ((s.handwriting or needed) and s.handwriting_font):
         return lambda: None
     ref = s.handwriting_font.strip()
     cache: dict = {"at": 0.0, "font": None}
@@ -207,6 +207,24 @@ def _render_with(font):
         return render(doc, notes_page, font=font())
 
     return go
+
+
+def build_cleanup(s: Settings, state):
+    """Rewrites pages marked for clean-up in the handwriting font (ADR 0013)."""
+    from inkbridge.adapters.gdrive.writer import TokenStore, has_full_access
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.sync.cleanup import CleanupPass
+
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    publisher.ensure_schema()
+    return CleanupPass(
+        state=state,
+        publisher=publisher,
+        writer_factory=lambda: build_drive_writer(s),
+        has_full_access=lambda: has_full_access(TokenStore(s.oauth_token_path).load()),
+        font=handwriting_font_loader(s, needed=True),
+        quiet_seconds=s.clean_quiet_minutes * 60,
+    )
 
 
 def build_todoist(s: Settings, state):

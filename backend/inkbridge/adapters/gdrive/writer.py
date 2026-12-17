@@ -13,6 +13,10 @@ Supernote/Document. InkBridge keeps access to it after the move.
 The refresh token is stored next to the state DB (never in source or options). With the
 OAuth app "In production" and only the non-sensitive drive.file scope, the token doesn't
 expire after 7 days the way it does for apps left in "Testing".
+
+Clean-up (ADR 0013) rewrites pages inside the owner's own notebooks, which drive.file can't
+touch. With the `clean_up` option on, the /drive sign-in asks for the full `drive` scope
+instead; `has_full_access` tells the clean-up pass whether the saved token has it.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 log = logging.getLogger(__name__)
 
 SCOPE = "https://www.googleapis.com/auth/drive.file"
+FULL_SCOPE = "https://www.googleapis.com/auth/drive"
 API = "https://www.googleapis.com/drive/v3"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3"
 AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -87,8 +92,9 @@ class TokenStore:
         self.path.unlink(missing_ok=True)
 
 
-def start_auth(client: dict) -> tuple[str, dict]:
-    """Consent URL plus the PKCE values to keep until the user pastes the result back."""
+def start_auth(client: dict, full: bool = False) -> tuple[str, dict]:
+    """Consent URL plus the PKCE values to keep until the user pastes the result back.
+    `full` asks for the whole Drive (needed to clean up pages in the owner's notebooks)."""
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
     pending = {"verifier": verifier, "state": secrets.token_urlsafe(16), "at": time.time()}
@@ -97,7 +103,7 @@ def start_auth(client: dict) -> tuple[str, dict]:
             "client_id": client["client_id"],
             "redirect_uri": REDIRECT_URI,
             "response_type": "code",
-            "scope": SCOPE,
+            "scope": FULL_SCOPE if full else SCOPE,
             "access_type": "offline",
             "prompt": "consent",  # always return a refresh token
             "code_challenge": challenge.decode().rstrip("="),
@@ -162,6 +168,10 @@ def account_email(client: dict, token: dict, session=None) -> str | None:
     return None
 
 
+def has_full_access(token: dict | None) -> bool:
+    return bool(token) and FULL_SCOPE in (token.get("scope") or "").split()
+
+
 def user_session(client: dict, token: dict):
     from google.auth.transport.requests import AuthorizedSession
     from google.oauth2.credentials import Credentials
@@ -172,7 +182,7 @@ def user_session(client: dict, token: dict):
         token_uri=client.get("token_uri", TOKEN_URI),
         client_id=client["client_id"],
         client_secret=client["client_secret"],
-        scopes=[SCOPE],
+        scopes=(token.get("scope") or SCOPE).split(),
     )
     return AuthorizedSession(creds)
 
@@ -211,6 +221,42 @@ class DriveWriter:
             return None
         meta = self._ok(resp)
         return None if meta.get("trashed") else meta
+
+    def file_state(self, file_id: str) -> dict:
+        """md5 and modified time of any file the token can see (clean-up's freshness check)."""
+        return self._ok(
+            self._call(
+                "GET", f"{API}/files/{file_id}",
+                params={"fields": "id,name,md5Checksum,modifiedTime,trashed",
+                        "supportsAllDrives": "true"},
+            )
+        )
+
+    def download(self, file_id: str) -> bytes:
+        resp = self._call(
+            "GET", f"{API}/files/{file_id}", params={"alt": "media", "supportsAllDrives": "true"}
+        )
+        self._ok_status(resp)
+        return resp.content
+
+    def _ok_status(self, resp) -> None:
+        if resp.status_code >= 400:
+            err = DriveWriteError(f"Drive {resp.status_code}: {resp.text[:300]}")
+            err.status = resp.status_code
+            raise err
+
+    def overwrite(self, file_id: str, data: bytes) -> dict:
+        """New contents for an existing file, name and folder unchanged. Needs FULL_SCOPE for a
+        file InkBridge didn't create."""
+        return self._ok(
+            self._call(
+                "PATCH", f"{UPLOAD}/files/{file_id}",
+                params={"uploadType": "media", "fields": "id,md5Checksum,modifiedTime",
+                        "supportsAllDrives": "true"},
+                data=data,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+        )
 
     def create_folder(self, name: str) -> dict:
         return self._ok(
