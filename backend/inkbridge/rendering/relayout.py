@@ -357,7 +357,7 @@ class _Line:
 
 def _text_line(fonts, text, size, angle, left, centre, max_width=None, floor=None):
     # never wider than the original line (down to `floor`), and never off the page
-    room = (PAGE_W - 40 - left) if angle == 0.0 else None
+    room = (PAGE_W - 80 - left) if angle == 0.0 else None
     while True:
         im = fonts.text(text, max(12, round(size)))
         a = np.array(im) > 127
