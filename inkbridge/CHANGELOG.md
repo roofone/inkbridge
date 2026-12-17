@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0
+
+- Clean-up keeps the page's layout (new option `clean_layout`, default `keep`): each line is
+  redrawn in your font where you wrote it, at its angle when it is turned, at an even size
+  and sitting on the ruled lines; arrows, lines, boxes and sketches stay exactly as drawn,
+  and the circled c is removed. Claude reads which strokes are text and which are drawings
+  (needs `anthropic_api_key`). `reflow` keeps the old top-to-bottom rewrite.
+- Page previews now leave the inside of drawn boxes and loops white.
+
 ## 0.13.0
 
 - Clean-up (off by default; new options `clean_up` and `clean_quiet_minutes`): draw a small

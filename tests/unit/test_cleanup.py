@@ -293,3 +293,48 @@ def test_sync_alone_never_writes_the_notebook(publisher):
     drive = DriveNotebooks(_notebook(1))
     _setup(publisher, drive)
     assert drive.writes == []
+
+
+class DrawingLabeller:
+    """Calls every group of strokes a drawing, so the page keeps its ink."""
+
+    def __init__(self):
+        self.seen = 0
+
+    def label(self, png, transcript):
+        self.seen += 1
+        return [{"ids": [0], "kind": "drawing"}]
+
+    def drawn(self, png):
+        return []
+
+
+def test_layout_reader_keeps_drawings_in_place(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    before = load(io.BytesIO(drive.data))
+    state, _ = _setup(publisher, drive)
+    lab = DrawingLabeller()
+    p = _pass(state, publisher, drive)
+    p.labeller = lab
+    out = p.run()
+    assert (out.cleaned, out.failed) == (1, 0), out.messages
+    assert lab.seen == 1
+    after = load(io.BytesIO(drive.data))
+    assert [s.raw for s in S.read_strokes(after.pages[0].totalpath)] == \
+        [s.raw for s in S.read_strokes(before.pages[0].totalpath)]
+
+
+class BrokenLabeller(DrawingLabeller):
+    def label(self, png, transcript):
+        raise ValueError("no JSON in the reply")
+
+
+def test_unreadable_layout_fails_the_page_without_writing(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, archived = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+    p.labeller = BrokenLabeller()
+    out = p.run()
+    assert (out.cleaned, out.failed) == (0, 1)
+    assert "layout" in out.messages[0]
+    assert not drive.writes and not archived

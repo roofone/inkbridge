@@ -33,6 +33,19 @@ keywords; its old strokes and the tablet's recognized text for it are dropped. T
 doesn't fit one page at a readable size, or that contains `[illegible]`, is not written: the
 request fails with the reason on the status page.
 
+**Keeping the layout** (`clean_layout: keep`, the default, added after the first test). A
+page reflowed top to bottom loses what the owner drew. So the page's pen strokes are grouped
+into word-sized clusters, and Claude, shown the page with the clusters boxed and numbered,
+sorts them into lines of text (with their words), drawings, and the circled-c mark; a cluster
+mixing words and an arrow gets a second look stroke by stroke. Each text line is then written
+in the font where it was written: same left edge and band, its slope kept when 6 degrees or
+more (else level and sitting on the nearest ruled line), the page's usual size unless written
+clearly bigger or smaller, and shrunk to stay within the original width. Drawing strokes are
+kept byte for byte. Safety rules on Claude's answer: a cluster it leaves out stays as drawn,
+and only a mark in the bottom-right corner may be removed. A reply that can't be read fails
+the request (nothing is written). `clean_layout: reflow`, or no `anthropic_api_key`, writes
+the transcript top to bottom as before.
+
 **Safeguards.**
 
 1. Drive: the OAuth sign-in asks for the full `drive` scope only while `clean_up` is on

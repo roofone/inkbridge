@@ -6,8 +6,10 @@ transcriber spots it) or ticks "Clean up" on its Notion record. The pass then, p
 1. waits until the notebook on Drive has been quiet for `quiet_seconds` and is the exact
    version InkBridge last synced (so the transcript describes what is on the page);
 2. keeps the notebook as it was (zipped) and the page scan in the record's "Original" column;
-3. replaces each marked page's ink with the transcript written in the font, as real strokes,
-   leaving every other page byte-for-byte the same (checked before anything is written);
+3. replaces each marked page's ink with the transcript written in the font, as real strokes:
+   each line where it was written, drawings kept (`rendering/relayout.py`), or top to bottom
+   without a layout reader; every other page stays byte-for-byte the same (checked before
+   anything is written);
 4. checks Drive once more and uploads only if the notebook still hasn't changed.
 
 The next sync sees the new page and updates its record as usual.
@@ -24,11 +26,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from PIL import Image
 from supernote.notebook import load
 
 from inkbridge.adapters.supernote.rewrite import RewriteError, check_page, replace_ink
+from inkbridge.adapters.supernote.strokes import read_strokes
 from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
+from inkbridge.rendering.relayout import LayoutError, read_layout, relayout
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +61,7 @@ class CleanupPass:
         font: Callable[[], bytes | None],
         quiet_seconds: int = 600,
         clock: Callable[[], float] = time.time,
+        labeller=None,
     ) -> None:
         self.state = state
         self.publisher = publisher
@@ -64,6 +70,7 @@ class CleanupPass:
         self.font = font
         self.quiet_seconds = quiet_seconds
         self.clock = clock
+        self.labeller = labeller  # Claude reading the layout; None writes top to bottom
 
     def run(self) -> CleanupSummary:
         out = CleanupSummary()
@@ -115,6 +122,21 @@ class CleanupPass:
         out.failed += 1
         out.messages.append(f"{req['notebook_rel_path']} p{req['page_index'] + 1}: {why}")
 
+    def _write(self, nb, index: int, text: str, font: bytes):
+        """The page's new strokes: in place, keeping the layout, when Claude can read it;
+        else the transcript top to bottom."""
+        if self.labeller is None:
+            return text_to_strokes(text, font)
+        ink = [s for s in read_strokes(nb.pages[index].totalpath) if s.drawn]
+        if not ink:
+            return text_to_strokes(text, font)
+        scan = Image.open(io.BytesIO(render_page_png(nb, index)))
+        try:
+            items = read_layout(ink, scan, text, self.labeller)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise LayoutError(f"couldn't read the page's layout: {exc}") from exc
+        return relayout(ink, items, font, scan)
+
     def _clean_file(self, writer, font: bytes, reqs: list[dict], out: CleanupSummary) -> None:
         first = reqs[0]
         drive_id = first["source_id"]
@@ -154,9 +176,9 @@ class CleanupPass:
                               "Notion or rewrite it, then mark again", out)
                 continue
             try:
-                check_page(nb, r["page_id"])
-                strokes, image = text_to_strokes(text, font)
-            except (RewriteError, TooLong) as exc:
+                index = check_page(nb, r["page_id"])
+                strokes, image = self._write(nb, index, text, font)
+            except (RewriteError, TooLong, LayoutError) as exc:
                 self._fail(r, str(exc), out)
                 continue
             pages[r["page_id"]] = (strokes, image)
