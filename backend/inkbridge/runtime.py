@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from inkbridge.config import Settings
 from inkbridge.sync.selection import Selection
+
+log = logging.getLogger(__name__)
 
 
 def build_selection(s: Settings) -> Selection:
@@ -124,6 +127,51 @@ def build_annotations(s: Settings, state):
     )
 
 
+def handwriting_font_loader(s: Settings):
+    """A function returning the handwriting font's bytes (None when off or unreadable),
+    re-read at most every 10 minutes so a new font is picked up without a restart.
+
+    `handwriting_font` is a Google Drive link or file ID the service account can read (for
+    example a font file in the Supernote folder on Drive), or a local file path."""
+    import re
+    import time
+
+    if not (s.handwriting and s.handwriting_font):
+        return lambda: None
+    ref = s.handwriting_font.strip()
+    cache: dict = {"at": 0.0, "font": None}
+
+    def fetch() -> bytes:
+        if ref.startswith("/"):
+            return Path(ref).read_bytes()
+        from inkbridge.adapters.gdrive.source import API
+
+        m = re.search(r"/d/([\w-]{10,})|[?&]id=([\w-]{10,})", ref)
+        file_id = (m.group(1) or m.group(2)) if m else ref
+        resp = _sa_session(s).get(
+            f"{API}/files/{file_id}", params={"alt": "media", "supportsAllDrives": "true"},
+            timeout=60,
+        )
+        resp.raise_for_status()
+        return resp.content
+
+    def load() -> bytes | None:
+        if time.monotonic() - cache["at"] < 600 and cache["at"]:
+            return cache["font"]
+        try:
+            data = fetch()
+            if data[:4] not in (b"OTTO", b"\x00\x01\x00\x00", b"true"):
+                raise ValueError("not an OpenType or TrueType font")
+            cache["font"] = data
+        except Exception as e:  # noqa: BLE001 - any failure means typed text, not no PDF
+            log.warning("handwriting font not loaded (%s); sending typed text", e)
+            cache["font"] = None
+        cache["at"] = time.monotonic()
+        return cache["font"]
+
+    return load
+
+
 def build_outbox(s: Settings, state):
     from inkbridge.adapters.notion.reader import NotionReader
     from inkbridge.sync.outbox import Outbox
@@ -148,7 +196,17 @@ def build_outbox(s: Settings, state):
         sa_email=service_account_email(s),
         limit=s.send_limit,
         notes_page=s.send_notes_page,
+        render=_render_with(handwriting_font_loader(s)),
     )
+
+
+def _render_with(font):
+    from inkbridge.rendering.pdf import render
+
+    def go(doc, notes_page):
+        return render(doc, notes_page, font=font())
+
+    return go
 
 
 def build_todoist(s: Settings, state):

@@ -94,6 +94,10 @@ class Settings:
     send_folder_name: str = "InkBridge"
     send_limit: int = 20
     send_notes_page: bool = True
+    # Set sent PDFs' text in the owner's handwriting font (from `inkbridge font-build`).
+    handwriting: bool = False
+    # Where that font is: a Drive link or file ID the service account can read, or a path.
+    handwriting_font: str | None = None
     google_oauth_client: str | None = None
     google_oauth_client_json: str | None = None
     google_oauth_token: Path | None = None
@@ -170,6 +174,8 @@ class Settings:
             send_folder_name=os.getenv("INKBRIDGE_SEND_FOLDER_NAME") or "InkBridge",
             send_limit=int(os.getenv("INKBRIDGE_SEND_LIMIT") or "20"),
             send_notes_page=_bool(os.getenv("INKBRIDGE_SEND_NOTES_PAGE"), True),
+            handwriting=_bool(os.getenv("INKBRIDGE_HANDWRITING"), False),
+            handwriting_font=os.getenv("INKBRIDGE_HANDWRITING_FONT") or None,
             google_oauth_client=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT") or None,
             google_oauth_client_json=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT_JSON") or None,
             google_oauth_token=(

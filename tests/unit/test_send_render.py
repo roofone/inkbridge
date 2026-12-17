@@ -323,3 +323,55 @@ def test_drive_page_without_client(tmp_path, monkeypatch):
     assert 'method="post"' in page
     bad = c.post("/drive/finish", data={"url": "http://127.0.0.1:8765/inkbridge?state=x&code=y"})
     assert bad.status_code == 400 and "older attempt" in bad.text
+
+
+def _test_font() -> bytes:
+    from inkbridge.fonts import handwriting as h
+    from tests.unit.test_handwriting_font import _written_pages
+
+    return h.build_font(_written_pages(), family="Test Hand")[0]
+
+
+def test_render_with_handwriting_font_embeds_it_and_keeps_the_hash():
+    import io
+
+    from pypdf import PdfReader
+
+    font = _test_font()
+    plain = render(sample_doc(), fetch=lambda u: None)
+    hand = render(sample_doc(), fetch=lambda u: None, font=font)
+    assert plain.content_hash == hand.content_hash  # turning it on doesn't resend pages
+
+    def fonts(pdf: bytes) -> set[str]:
+        names = set()
+        for page in PdfReader(io.BytesIO(pdf)).pages:
+            for f in (page["/Resources"].get("/Font") or {}).values():
+                names.add(str(f.get_object()["/BaseFont"]))
+        return names
+
+    assert any("InkBridge-Hand" in n for n in fonts(hand.pdf))
+    assert not any("InkBridge-Hand" in n for n in fonts(plain.pdf))
+
+
+def test_broken_font_falls_back_to_typed_text():
+    out = render(sample_doc(), fetch=lambda u: None, font=b"not a font")
+    assert out.pages >= 1
+
+
+def test_font_loader_off_and_bad_file(tmp_path):
+    from dataclasses import replace
+
+    from inkbridge.config import Settings as _S
+    from inkbridge.runtime import handwriting_font_loader
+
+    def Settings(**kw):
+        return replace(_S.from_env(), **kw)
+
+    assert handwriting_font_loader(Settings(handwriting=False, handwriting_font="x"))() is None
+    bad = tmp_path / "f.otf"
+    bad.write_bytes(b"nope")
+    assert handwriting_font_loader(Settings(handwriting=True, handwriting_font=str(bad)))() is None
+    good = tmp_path / "g.otf"
+    good.write_bytes(_test_font())
+    loaded = handwriting_font_loader(Settings(handwriting=True, handwriting_font=str(good)))()
+    assert loaded and loaded[:4] == b"OTTO"
