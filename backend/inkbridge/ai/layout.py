@@ -15,8 +15,10 @@ Sort every numbered box into items. Reply with JSON only: a list of
 {{"ids": [box numbers], "kind": "text" | "drawing" | "mark", "text": "...", "mixed": [box numbers],
 "checkbox": box number, "angle": degrees}}.
 - "text": ONE physical line of handwriting. Never combine two lines, even when a sentence wraps
-  onto the next line: each line is its own item. "text" is that line's exact words, spelled as in
-  the transcript (fix only misreadings). Leave out list marks, arrows and checkboxes drawn
+  onto the next line: each line is its own item. "text" is the words the writer meant, spelled
+  correctly. Start from the transcript, but it copies slips of the pen and misreads (a
+  dropped or swapped letter that makes a different word or no word): write the word that
+  fits the sentence instead. Never reword or rephrase. Leave out list marks, arrows and checkboxes drawn
   before the words.
 - "angle" (text only): how far the line is turned, in degrees clockwise: 0 for level
   writing, 90 for writing that runs down the page (letter tops facing right), -90 for writing
@@ -34,6 +36,14 @@ DRAWN_PROMPT = (
     "Handwriting with each pen stroke boxed and numbered. Which strokes belong to an arrow, "
     "line, box or other drawing rather than to letters? Reply with a JSON list of numbers only."
 )
+
+
+PROOF_PROMPT = """These are lines of a handwritten note, already read from the page. Proofread
+them for a clean copy: fix spelling mistakes, slips of the pen and misread words, including a
+slip that is itself a real word but doesn't fit the sentence. Never reword, rephrase, add or
+drop words, and keep each line's words on that line. Reply with JSON only: the list of lines,
+same count and order.
+{lines}"""
 
 
 def _json(text: str, open_: str, close: str):
@@ -70,3 +80,19 @@ class ClaudeLayout:
     def drawn(self, image_png: bytes) -> list[int]:
         out = _json(self._ask(image_png, DRAWN_PROMPT), "[", "]")
         return [n for n in out if isinstance(n, int)]
+
+    def proofread(self, lines: list[str]) -> list[str]:
+        """The lines with spelling and slips fixed (same count), or unchanged on a bad reply."""
+        response = self.client.messages.create(
+            model=self.model,
+            max_tokens=4000,
+            messages=[{"role": "user", "content": PROOF_PROMPT.format(lines=json.dumps(lines))}],
+        )
+        text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
+        try:
+            out = _json(text, "[", "]")
+        except ValueError:
+            return lines
+        if len(out) != len(lines) or not all(isinstance(x, str) and x.strip() for x in out):
+            return lines
+        return [x.strip() for x in out]

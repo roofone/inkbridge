@@ -222,3 +222,13 @@ def test_sideways_writing_keeps_its_turn_with_claudes_hint():
     _, page = R.relayout(words, text, FONT, scan)
     ys, xs = np.nonzero(np.array(page) < 128)
     assert ys.max() - ys.min() > 3 * (xs.max() - xs.min())  # still runs down the page
+
+
+def test_proofread_fixes_text_lines_when_offered():
+    words = _word_strokes("teh cat", 300, 400, 80)
+    scan = _scan(words)
+    n = len(R.group(words, rules=R.ruled_lines(scan)))
+    lab = FakeLabeller([{"ids": list(range(n)), "kind": "text", "text": "teh cat"}])
+    lab.proofread = lambda lines: [ln.replace("teh", "the") for ln in lines]
+    items = R.read_layout(words, scan, "teh cat", lab)
+    assert [i.text for i in items if i.kind == "text"] == ["the cat"]

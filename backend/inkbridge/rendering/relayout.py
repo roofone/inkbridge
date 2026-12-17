@@ -44,6 +44,8 @@ class Labeller(Protocol):
     def drawn(self, image_png: bytes) -> list[int]:
         """Numbers of the boxed strokes that belong to a drawing, not to letters."""
 
+    # Optional: proofread(lines) -> the same lines with spelling and slips fixed.
+
 
 @dataclass
 class Item:
@@ -184,6 +186,11 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
     for c in boxed:  # a checkbox whose line was dropped stays as drawn
         if not any(it.box and set(clusters[c]) <= set(it.box) for it in items):
             items.append(Item("drawing", list(clusters[c])))
+    proofread = getattr(labeller, "proofread", None)
+    texts = [it for it in items if it.kind == "text"]
+    if proofread and texts:  # spelling and slips of the pen, line by line
+        for it, fixed in zip(texts, proofread([it.text for it in texts]), strict=False):
+            it.text = fixed
     placed = {i for it in items for i in it.strokes + it.box}
     left = [i for i in range(len(strokes)) if i not in placed]
     if left:
