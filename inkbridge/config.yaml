@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.11.2"
+version: "0.12.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -46,6 +46,8 @@ options:
   send_databases: []
   send_inbox_page: ""
   send_notes_page: true
+  handwriting: false
+  handwriting_font: ""
   annotations: true
   auto_apply: high
   preferences: true
@@ -77,6 +79,10 @@ schema:
     - str
   send_inbox_page: str?
   send_notes_page: bool
+  # Set sent PDFs in your handwriting font (made with `inkbridge font-build`). The font:
+  # a Google Drive link or file ID that InkBridge's service account can read.
+  handwriting: bool
+  handwriting_font: str?
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
   # Apply a proposed edit at once when Claude's confidence is at least this (undo with

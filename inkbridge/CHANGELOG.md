@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0
+
+- PDFs sent to the Supernote can be set in your handwriting font. New options: `handwriting`
+  (on/off, default off) and `handwriting_font` (a Google Drive link or file ID of the font,
+  in a folder InkBridge's service account can read). Body text and headings use the font,
+  sized to match the typed text; characters it lacks fall back to the typed font. Turning
+  it on doesn't resend pages: each page picks it up the next time it changes. A new font
+  file is picked up within 10 minutes; if it can't be read, PDFs use typed text.
+
 ## 0.11.2
 
 - Handwriting font: optional sheets 3–4 take two more copies of each lowercase letter and
