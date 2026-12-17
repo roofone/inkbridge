@@ -88,3 +88,12 @@ and putting the .note back on Drive. The stroke format is undocumented by Ratta;
 from the owner's files and cross-checked with community notes
 (github.com/philips/supernote-typescript, plans/vector-format-spec.md). If a firmware update changes
 the format, the tablet may not accept new strokes; test on a scratch notebook after updates.
+
+**Keeping the original page** (`clean_keep_original`, added for testing). Instead of
+replacing the marked page, the clean ink goes on a new page inserted right after it: a copy
+of the marked page's metadata and template under a new PAGEID. Titles, keywords and links on
+later pages shift one page with their pages. The same check runs before upload: every
+original page byte-for-byte unchanged and in order, the new page only after its original,
+titles/keywords/links still on the same PAGEIDs. The original's Ⓒ stays, but its request is
+done for that page version, so it isn't cleaned twice. `clean_notebooks` limits the pass to
+named notebooks; other requests fail with a note so a later mark can retry.

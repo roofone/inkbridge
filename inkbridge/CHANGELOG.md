@@ -17,6 +17,11 @@
   never runs off the page; sideways writing (Claude reports how far each line is turned)
   stays sideways, one line per column; a line never pulls in the line below through a
   descender, and no ink is ever dropped when a line is split.
+- New option `clean_keep_original` (off by default): the marked page stays as you wrote it
+  and the clean page is added right after it, on the same template. Titles, keywords and
+  links on later pages move with their pages.
+- New option `clean_notebooks`: clean only these notebooks (names without `.note`); marks in
+  any other notebook are ignored and reported. Empty cleans every notebook.
 - Page previews now leave the inside of drawn boxes and loops white.
 
 ## 0.13.0

@@ -12,6 +12,9 @@ transcriber spots it) or ticks "Clean up" on its Notion record. The pass then, p
    anything is written);
 4. checks Drive once more and uploads only if the notebook still hasn't changed.
 
+Options: `notebooks` limits clean-up to the named notebooks (marks elsewhere fail with a note);
+`keep_original` leaves the marked page as it is and adds the clean page right after it.
+
 The next sync sees the new page and updates its record as usual.
 """
 
@@ -63,6 +66,8 @@ class CleanupPass:
         clock: Callable[[], float] = time.time,
         labeller=None,
         tidy: bool = True,
+        notebooks: tuple[str, ...] = (),
+        keep_original: bool = False,
     ) -> None:
         self.state = state
         self.publisher = publisher
@@ -73,11 +78,13 @@ class CleanupPass:
         self.clock = clock
         self.labeller = labeller  # Claude reading the layout; None writes top to bottom
         self.tidy = tidy
+        self.notebooks = {n.lower().removesuffix(".note") for n in notebooks}
+        self.keep_original = keep_original
 
     def run(self) -> CleanupSummary:
         out = CleanupSummary()
         self._notion_requests(out)
-        pending = self.state.pending_cleanups()
+        pending = [r for r in self.state.pending_cleanups() if self._allowed(r, out)]
         if not pending:
             return out
         font = self.font()
@@ -104,6 +111,15 @@ class CleanupPass:
                 log.exception("clean-up failed for %s", reqs[0]["notebook_rel_path"])
                 out.messages.append(f"{reqs[0]['notebook_rel_path']}: {exc}")
         return out
+
+    def _allowed(self, req: dict, out: CleanupSummary) -> bool:
+        if not self.notebooks:
+            return True
+        name = req["notebook_rel_path"].rsplit("/", 1)[-1].lower().removesuffix(".note")
+        if name in self.notebooks:
+            return True
+        self._fail(req, "clean-up is limited to other notebooks (clean_notebooks)", out)
+        return False
 
     def _notion_requests(self, out: CleanupSummary) -> None:
         fetch = getattr(self.publisher, "clean_requests", None)
@@ -189,7 +205,7 @@ class CleanupPass:
             return
 
         try:
-            new = replace_ink(data, pages)
+            new = replace_ink(data, pages, keep_original=self.keep_original)
         except RewriteError as exc:
             for r in todo:
                 self._fail(r, f"not rewritten: {exc}", out)
@@ -223,5 +239,6 @@ class CleanupPass:
         writer.overwrite(drive_id, new)
         for r in todo:
             self.state.finish_cleanup(r["sync_key"], "done")
-            self.state.event(r["sync_key"], "cleaned", f"page {r['page_index'] + 1} rewritten")
+            done = "clean copy added after it" if self.keep_original else "rewritten"
+            self.state.event(r["sync_key"], "cleaned", f"page {r['page_index'] + 1} {done}")
             out.cleaned += 1

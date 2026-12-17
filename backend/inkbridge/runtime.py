@@ -226,6 +226,8 @@ def build_cleanup(s: Settings, state):
         quiet_seconds=s.clean_quiet_minutes * 60,
         labeller=_layout_reader(s),
         tidy=s.clean_layout == "tidy",
+        notebooks=s.clean_notebooks,
+        keep_original=s.clean_keep_original,
     )
 
 

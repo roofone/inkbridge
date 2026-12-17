@@ -51,6 +51,8 @@ options:
   clean_up: false
   clean_quiet_minutes: 10
   clean_layout: tidy
+  clean_notebooks: []
+  clean_keep_original: false
   annotations: true
   auto_apply: high
   preferences: true
@@ -93,6 +95,11 @@ schema:
   # tidy: each line redrawn where you wrote it, arrows kept, gaps closed, to-dos gathered under
   # "Actions". keep: the same without tidying. reflow: top to bottom.
   clean_layout: list(tidy|keep|reflow)
+  # Only clean these notebooks (names without .note); empty = all. Marks elsewhere are ignored.
+  clean_notebooks:
+    - str
+  # Keep the original page and add the clean one right after it.
+  clean_keep_original: bool
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
   # Apply a proposed edit at once when Claude's confidence is at least this (undo with
