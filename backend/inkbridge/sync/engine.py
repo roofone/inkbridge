@@ -587,6 +587,9 @@ class SyncEngine:
             summary.updated += 1
         self.state.upsert(page, notion_id, edited, transcript.source, tag_hash)
         self.state.log(run_id, key, action, notion_id)
+        # Kept for the clean-up pass, which writes this text back in the owner's font.
+        self.state.save_page_text(key, page.content_hash, transcript.markdown)
+        self._clean_request(run_id, key, page.content_hash, transcript)
         try:
             self._sync_tasks(page, notion_id, transcript, summary)
         except Exception as exc:  # the page itself is saved; don't fail or redo it for this
@@ -594,6 +597,13 @@ class SyncEngine:
             self.state.log(run_id, key, "error", f"tasks: {exc}")
             log.exception("failed to sync tasks for %s", key)
         return action
+
+    def _clean_request(self, run_id, key: str, content_hash: str, transcript) -> None:
+        """The page carries the circled-c mark: queue it for the clean-up pass (ADR 0013)."""
+        if getattr(transcript, "clean_up", False) and self.state.request_cleanup(
+            key, content_hash, "mark"
+        ):
+            self.state.log(run_id, key, "clean-requested", "circled c on the page")
 
     def _sync_tasks(self, page, notion_id: str, transcript, summary: RunSummary) -> None:
         """One Tasks row per checkbox. New checkboxes get a row; a box ticked or unticked on the

@@ -144,6 +144,24 @@ def status() -> dict:
         "send_to_supernote": _send_status(st, meta),
         "annotations": _marks_status(st, meta),
         "todoist": _todoist_status(meta),
+        "clean_up": _clean_status(st, meta),
+    }
+
+
+def _clean_status(st: StateStore, meta: dict) -> dict:
+    s = Settings.from_env()
+    if not s.clean_up:
+        return {"enabled": False}
+    from inkbridge.adapters.gdrive.writer import TokenStore, has_full_access
+
+    full = has_full_access(TokenStore(s.oauth_token_path).load())
+    return {
+        "enabled": True,
+        "font": "set" if s.handwriting_font else "missing handwriting_font",
+        "drive": "full access" if full else "connect again with full access: open /drive",
+        "last_run_at": meta.get("clean_last_at"),
+        "last_errors": (meta.get("clean_last_errors") or "").splitlines(),
+        "pages": st.cleanup_counts(),
     }
 
 
@@ -244,7 +262,12 @@ def drive(request: Request, reconnect: bool = False):
     import html
     import json
 
-    from inkbridge.adapters.gdrive.writer import TokenStore, load_client, start_auth
+    from inkbridge.adapters.gdrive.writer import (
+        TokenStore,
+        has_full_access,
+        load_client,
+        start_auth,
+    )
 
     s = Settings.from_env()
     try:
@@ -260,7 +283,8 @@ def drive(request: Request, reconnect: bool = False):
     b = _base(request)
     st = _state()
     token = TokenStore(s.oauth_token_path).load()
-    if token and not reconnect:
+    needs_full = s.clean_up and token and not has_full_access(token)
+    if token and not reconnect and not needs_full:
         folder = st.get_meta().get("send_folder_url")
         where = (
             f'<p>InkBridge folder: <a href="{html.escape(folder)}">open in Drive</a>. It must '
@@ -274,11 +298,20 @@ def drive(request: Request, reconnect: bool = False):
             f'{where}<p><a href="{b}/drive?reconnect=1">Connect again</a> (only if Google '
             "revoked access)</p>"
         )
-    url, pending = start_auth(client)
+    url, pending = start_auth(client, full=s.clean_up)
     st.set_meta(send_oauth_pending=json.dumps(pending))
+    scope = (
+        "Clean-up is on, so InkBridge asks for your whole Drive: it rewrites the pages you "
+        "mark inside your notebooks."
+        if s.clean_up else "InkBridge asks only for files it creates itself."
+    )
+    intro = (
+        "<p>Clean-up is on and needs access to your whole Drive. Connect again below.</p>"
+        if needs_full else ""
+    )
     return _html(
-        f'<ol><li><a href="{html.escape(url)}" target="_blank">Open Google</a>, pick your '
-        "account and allow access. InkBridge asks only for files it creates itself.</li>"
+        f'{intro}<ol><li><a href="{html.escape(url)}" target="_blank">Open Google</a>, pick '
+        f"your account and allow access. {scope}</li>"
         "<li>Google then sends the browser to a <code>127.0.0.1</code> page that doesn't "
         "load. That's expected.</li>"
         "<li>Copy that page's full address from the address bar and paste it here:</li></ol>"

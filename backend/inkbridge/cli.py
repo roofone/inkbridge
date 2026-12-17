@@ -236,9 +236,16 @@ def _watch(args) -> int:
         def todo():
             return build_todoist(s, state)
 
+    clean = None
+    if s.clean_up:
+        from inkbridge.runtime import build_cleanup
+
+        def clean():
+            return build_cleanup(s, state)
+
     Watcher(
         engine, state, s.poll_seconds, Notifier(s.notify_url), factory,
-        annotations_factory=marks, todoist_factory=todo,
+        annotations_factory=marks, todoist_factory=todo, cleanup_factory=clean,
     ).run_forever()
     return 0
 
@@ -315,7 +322,8 @@ def _todoist(args) -> int:
 
 
 def _drive_connect(args) -> int:
-    """Let InkBridge write its own files to Google Drive (OAuth, drive.file scope)."""
+    """Let InkBridge write to Google Drive (OAuth: drive.file, or the whole Drive when the
+    clean_up option is on)."""
     from inkbridge.adapters.gdrive.writer import (
         TokenStore,
         finish_auth,
@@ -330,7 +338,7 @@ def _drive_connect(args) -> int:
         print("Set INKBRIDGE_GOOGLE_OAUTH_CLIENT to the OAuth client JSON file first.",
               file=sys.stderr)
         return 2
-    url, pending = start_auth(client)
+    url, pending = start_auth(client, full=s.clean_up)
     print("1. Open this link, pick your Google account, and allow access:\n")
     print(url)
     print("\n2. The browser then fails to load a 127.0.0.1 page. That's expected.")

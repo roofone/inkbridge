@@ -1,0 +1,295 @@
+"""Clean-up (ADR 0013): stroke format, font -> strokes, in-place page rewrite, and the pass.
+
+Everything here is synthetic: generated strokes and a stock font, never real handwriting."""
+
+import hashlib
+import io
+from datetime import datetime
+
+import numpy as np
+import pytest
+from PIL import Image
+from supernote.notebook import load
+from supernote.notebook.author import NotebookAuthor
+
+from inkbridge.adapters.supernote import strokes as S
+from inkbridge.adapters.supernote.rewrite import RewriteError, replace_ink
+from inkbridge.models import NotebookFile, Transcript, split_clean_mark
+from inkbridge.rendering import handstrokes as hs
+from inkbridge.storage.state import StateStore
+from inkbridge.sync.cleanup import CleanupPass
+from inkbridge.sync.engine import SyncEngine
+
+with open("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "rb") as _f:
+    FONT = _f.read()  # a stock font with uneven strokes: the strokes follow its centre lines
+
+
+def _line(x0, y, x1, seq):
+    pts = [(float(x), float(y)) for x in range(x0, x1, 4)]
+    ring = [(x0 - 2.0, y - 2.0), (x1 + 2.0, y - 2.0), (x1 + 2.0, y + 2.0), (x0 - 2.0, y + 2.0)]
+    return S.make_stroke(pts, ring, 4, seq)
+
+
+def _notebook(pages=2) -> bytes:
+    """A Manta notebook whose pages each hold one pen stroke, like the tablet writes them."""
+    a = NotebookAuthor(equipment="N5", seed=3)
+    for i in range(pages):
+        st = [_line(200, 300 + 100 * i, 900, 1)]
+        a.add_page(background="white", main_image=S.render(st))
+        a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    return a.to_bytes()
+
+
+# --- stroke format -----------------------------------------------------------------------
+def test_stroke_round_trip():
+    s = _line(100, 500, 400, 7)
+    back = S.read_strokes(S.write_strokes([s, s]))
+    assert len(back) == 2
+    b = back[0]
+    assert (b.pen, b.colour, b.status, b.drawn) == (16, 0, 0, True)
+    assert b.thickness == 400
+    assert b.bbox == (98, 498, 403, 503)
+    x, y = b.points[0]
+    assert abs(x - 100) < 0.2 and abs(y - 500) < 0.2
+    assert b.rings[0][0] == (98.0, 498.0)
+
+
+def test_read_strokes_refuses_a_mangled_block():
+    raw = S.write_strokes([_line(100, 500, 400, 1)])
+    with pytest.raises(S.StrokeFormatError):
+        S.read_strokes(raw + b"x")
+    with pytest.raises(S.StrokeFormatError):
+        S.read_strokes(raw[:-200])
+
+
+def test_make_stroke_refuses_points_off_the_page():
+    with pytest.raises(ValueError):
+        S.make_stroke([(5000.0, 10.0)], [(0, 0), (1, 0), (1, 1)], 4, 1)
+
+
+def test_render_skips_erased_strokes():
+    s = _line(100, 500, 400, 1)
+    raw = bytearray(s.raw)
+    raw[s._offsets()[0] + 8 : s._offsets()[0] + 12] = (-99).to_bytes(4, "little", signed=True)
+    img = np.array(S.render([S.Stroke(bytes(raw))]))
+    assert img.min() == 255
+    assert np.array(S.render([s])).min() == 0
+
+
+# --- font -> strokes -----------------------------------------------------------------------
+def test_lines_from_markdown_drops_markup():
+    lines = hs.lines_from_markdown(
+        "# Title\n\n- **Ship** it\n- [ ] call <u>Sam</u>\n- [x] done\n- ◆ keep demo\n"
+        "[sketch: a box]\n"
+    )
+    assert [(ln.text, ln.scale) for ln in lines] == [
+        ("Title", 1.3), ("", 1.0), ("- Ship it", 1.0), ("[ ] call Sam", 1.0),
+        ("[x] done", 1.0), ("<> keep demo", 1.0),
+    ]
+
+
+def test_text_becomes_strokes_that_draw_the_text():
+    strokes, page = hs.text_to_strokes("# Hello\n\nboats and oxen", FONT)
+    assert len(strokes) > 10
+    assert all(s.drawn for s in strokes)
+    assert all(len(s.rings) == 1 for s in strokes)
+    # What the strokes draw covers most of what the font draws (DejaVu's thick parts are wider
+    # than one pen), and nothing far from it.
+    ink = np.array(hs.layout(hs.lines_from_markdown("# Hello\n\nboats and oxen"), FONT)) > 127
+    drawn = np.array(page) < 128
+    assert (ink & drawn).sum() / ink.sum() > 0.75
+    assert (drawn & ~ink).sum() / drawn.sum() < 0.2
+    assert np.array_equal(np.array(S.render(strokes)) < 128, drawn)
+
+
+def test_too_much_text_is_refused():
+    with pytest.raises(hs.TooLong):
+        hs.text_to_strokes("\n".join(f"line {i} " * 8 for i in range(200)), FONT)
+
+
+def test_thin_gives_one_pixel_lines():
+    img = np.zeros((40, 80), bool)
+    img[15:25, 5:75] = True
+    sk = hs.thin(img)
+    assert sk.any()
+    assert sk[:, 40].sum() == 1
+
+
+# --- in-place rewrite --------------------------------------------------------------------
+def test_replace_ink_changes_only_the_marked_page():
+    data = _notebook(3)
+    nb = load(io.BytesIO(data))
+    target = nb.pages[1].page_id
+    new_strokes, image = hs.text_to_strokes("clean", FONT)
+    out = replace_ink(data, {target: (new_strokes, image)})
+    after = load(io.BytesIO(out))
+    assert [p.page_id for p in after.pages] == [p.page_id for p in nb.pages]
+    assert after.file_id == nb.file_id
+    for i in (0, 2):
+        assert after.pages[i].totalpath == nb.pages[i].totalpath
+        assert after.pages[i].layers[0].content == nb.pages[i].layers[0].content
+    assert len(S.read_strokes(after.pages[1].totalpath)) == len(new_strokes)
+
+
+def test_replace_ink_refuses_unknown_pages_and_other_tablets():
+    data = _notebook(1)
+    with pytest.raises(RewriteError):
+        replace_ink(data, {"P-not-there": ([], Image.new("L", (1920, 2560), 255))})
+    other = NotebookAuthor(equipment="N6", seed=1)
+    other.add_page()
+    nb = load(io.BytesIO(other.to_bytes()))
+    with pytest.raises(RewriteError):
+        replace_ink(other.to_bytes(), {nb.pages[0].page_id: ([], Image.new("L", (1920, 2560)))})
+
+
+# --- the circled c -----------------------------------------------------------------------
+def test_clean_mark_is_split_off():
+    assert split_clean_mark("# Notes\n- a\n\n[clean up]\n") == ("# Notes\n- a", True)
+    assert split_clean_mark("# Notes\n- a") == ("# Notes\n- a", False)
+
+
+def test_prompt_asks_for_the_mark():
+    from inkbridge.ai.transcriber import PROMPT
+
+    assert "[clean up]" in PROMPT and "circle" in PROMPT
+
+
+# --- the pass ----------------------------------------------------------------------------
+class DriveNotebooks:
+    """One notebook on 'Drive': the engine's source and the clean-up's writer in one."""
+
+    def __init__(self, data: bytes, modified: str = "2026-12-01T10:00:00+00:00"):
+        self.data = data
+        self.original = data
+        self.modified = modified
+        self.writes: list[bytes] = []
+        self.order: list[str] = []
+        self.change_during_clean = False
+
+    @property
+    def md5(self):
+        return hashlib.md5(self.data).hexdigest()
+
+    def list_notebooks(self):
+        return iter([NotebookFile(None, "My Notebook.note", len(self.data), 0, "drive-1", self.md5)])
+
+    def read_bytes(self, nb):
+        return self.data
+
+    def file_state(self, file_id):
+        self.order.append("check")
+        if self.change_during_clean and self.order.count("check") == 2:
+            return {"md5Checksum": "changed", "modifiedTime": self.modified}
+        return {"md5Checksum": self.md5, "modifiedTime": self.modified}
+
+    def download(self, file_id):
+        return self.data
+
+    def overwrite(self, file_id, data):
+        self.order.append("overwrite")
+        self.writes.append(data)
+        self.data = data
+        return {}
+
+
+class MarkingTranscriber:
+    def transcribe(self, page, png):
+        return Transcript(f"# Page {page.page_index + 1}\n\nclean me", "test",
+                          clean_up=page.page_index == 0)
+
+
+def _setup(publisher, drive):
+    state = StateStore(":memory:")
+    SyncEngine(drive, publisher, MarkingTranscriber(), state).run()
+    archived = []
+
+    def archive(notion_id, name, data, png):
+        drive.order.append("archive")
+        archived.append((notion_id, name, data, png))
+        publisher.pages[notion_id]["last_edited"] = publisher._tick()
+        return publisher.pages[notion_id]["last_edited"]
+
+    publisher.archive_original = archive
+    publisher.clean_requests = list
+    return state, archived
+
+
+def _pass(state, publisher, drive, now="2026-12-01T10:30:00+00:00", full=True):
+    return CleanupPass(
+        state, publisher, lambda: drive, lambda: full, lambda: FONT,
+        quiet_seconds=600, clock=lambda: datetime.fromisoformat(now).timestamp(),
+    )
+
+
+def test_marked_page_is_queued_and_cleaned_in_place(publisher):
+    drive = DriveNotebooks(_notebook(2))
+    before = load(io.BytesIO(drive.data))
+    state, archived = _setup(publisher, drive)
+    assert [r["page_index"] for r in state.pending_cleanups()] == [0]
+
+    out = _pass(state, publisher, drive).run()
+    assert (out.cleaned, out.failed) == (1, 0), out.messages
+    assert drive.order == ["check", "archive", "check", "overwrite"]  # original kept first
+    (_, name, zipped, png), = archived
+    assert name.startswith("My Notebook p1 ") and name.endswith(".zip") and png
+    import zipfile
+
+    assert zipfile.ZipFile(io.BytesIO(zipped)).read("My Notebook.note") == drive.original
+    after = load(io.BytesIO(drive.data))
+    assert after.pages[1].totalpath == before.pages[1].totalpath
+    assert len(S.read_strokes(after.pages[0].totalpath)) > 5
+    assert state.pending_cleanups() == []
+    # Our own archive write doesn't count as the owner editing the record.
+    key = next(k for k, *_ in state.page_files() if k.endswith(before.pages[0].page_id))
+    nid = state.get(key).notion_page_id
+    assert state.get(key).notion_last_edited == publisher.pages[nid]["last_edited"]
+
+
+def test_waits_while_the_notebook_is_being_written(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, archived = _setup(publisher, drive)
+    out = _pass(state, publisher, drive, now="2026-12-01T10:05:00+00:00").run()
+    assert (out.cleaned, out.waiting) == (0, 1)
+    assert not drive.writes and not archived
+    assert len(state.pending_cleanups()) == 1
+
+
+def test_no_write_if_the_notebook_changes_mid_clean(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, archived = _setup(publisher, drive)
+    drive.change_during_clean = True
+    out = _pass(state, publisher, drive).run()
+    assert out.cleaned == 0 and not drive.writes
+    assert archived  # the original is kept either way
+    assert len(state.pending_cleanups()) == 1  # tried again next time
+
+
+def test_needs_full_drive_access(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, _ = _setup(publisher, drive)
+    out = _pass(state, publisher, drive, full=False).run()
+    assert not drive.writes and "full access" in out.messages[0]
+
+
+def test_illegible_text_is_not_written(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, _ = _setup(publisher, drive)
+    key = state.pending_cleanups()[0]["sync_key"]
+    state.save_page_text(key, state.get(key).content_hash, "half [illegible] page")
+    out = _pass(state, publisher, drive).run()
+    assert out.failed == 1 and not drive.writes
+
+
+def test_notion_box_queues_a_page(publisher):
+    drive = DriveNotebooks(_notebook(2))
+    state, _ = _setup(publisher, drive)
+    second = next(pid for pid, p in publisher.pages.items() if p["text"].startswith("# Page 2"))
+    publisher.clean_requests = lambda: [second]
+    out = _pass(state, publisher, drive).run()
+    assert out.requested == 1 and out.cleaned == 2
+
+
+def test_sync_alone_never_writes_the_notebook(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    _setup(publisher, drive)
+    assert drive.writes == []

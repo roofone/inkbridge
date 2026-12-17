@@ -68,7 +68,7 @@ class Notifier:
 class Watcher:
     def __init__(
         self, engine, state, poll_seconds: int, notifier: Notifier, outbox_factory=None,
-        annotations_factory=None, todoist_factory=None,
+        annotations_factory=None, todoist_factory=None, cleanup_factory=None,
     ) -> None:
         """`outbox_factory()` builds the Notion → Supernote sender (None: sending is off).
         It is rebuilt after a failure, so connecting Drive later needs no restart."""
@@ -82,10 +82,14 @@ class Watcher:
         self._annotations = None
         self.todoist_factory = todoist_factory
         self._todoist = None
+        self.cleanup_factory = cleanup_factory
+        self._cleanup = None
         self.stop = threading.Event()
 
     def poll_once(self) -> None:
         errors = self._poll_notebooks()
+        if self.cleanup_factory:
+            errors += self._poll_cleanup()
         if self.outbox_factory:
             errors += self._poll_send()
         if self.annotations_factory:
@@ -158,6 +162,26 @@ class Watcher:
                 a.conflicts, a.errors,
             )
         return [f"Annotations: {m}" for m in a.messages]
+
+    def _poll_cleanup(self) -> list[str]:
+        try:
+            if self._cleanup is None:
+                self._cleanup = self.cleanup_factory()
+            c = self._cleanup.run()
+        except Exception as exc:
+            log.exception("clean-up pass failed")
+            self._cleanup = None
+            self.state.set_meta(clean_last_errors=str(exc)[:1000], clean_last_at=_now())
+            return [f"Clean-up: {exc}"]
+        self.state.set_meta(
+            clean_last_at=_now(), clean_last_errors="\n".join(c.messages[:10]) or None
+        )
+        if c.cleaned or c.failed or c.requested:
+            log.info(
+                "clean-up: requested=%d cleaned=%d waiting=%d failed=%d",
+                c.requested, c.cleaned, c.waiting, c.failed,
+            )
+        return [f"Clean-up: {m}" for m in c.messages]
 
     def _poll_todoist(self) -> list[str]:
         try:
