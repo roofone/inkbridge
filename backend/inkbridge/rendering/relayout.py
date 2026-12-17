@@ -51,6 +51,7 @@ class Item:
     strokes: list[int]  # indexes into the page's drawn strokes
     text: str = ""
     drawn: list[int] = field(default_factory=list)  # strokes of a text item that are drawing
+    box: list[int] = field(default_factory=list)  # its checkbox strokes: an action item
 
 
 # --- grouping ---------------------------------------------------------------------------
@@ -135,9 +136,16 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
     if not isinstance(raw, list):
         raise LayoutError("layout reply is not a list")
 
-    used: set[int] = set()
+    # checkboxes belong to their text line (an action), not to a drawing
+    boxed: dict[int, int] = {}
+    for n, it in enumerate(raw):
+        c = it.get("checkbox") if isinstance(it, dict) else None
+        if isinstance(c, int) and 0 <= c < len(clusters) and it.get("kind") == "text":
+            boxed.setdefault(c, n)
+
+    used: set[int] = set(boxed)
     items: list[Item] = []
-    for it in raw:
+    for n, it in enumerate(raw):
         if not isinstance(it, dict):
             continue
         kind = it.get("kind")
@@ -151,13 +159,18 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
         if kind == "mark" and not _in_corner(box_of(cboxes, ids)):
             kind = "drawing"  # only the corner mark may be removed
         used.update(ids)
-        for part in (_split_rows(ids, text, cboxes) if kind == "text" else [(ids, text)]):
-            p_ids, p_text = part
+        parts = _split_rows(ids, text, cboxes) if kind == "text" else [(ids, text)]
+        for k, (p_ids, p_text) in enumerate(parts):
             item = Item(kind, [i for c in p_ids for i in clusters[c]], p_text)
             if kind == "text":
                 for c in (m for m in it.get("mixed", []) if m in p_ids):
                     item.drawn += _drawn_in(clusters[c], boxes, scan, labeller)
+                if k == 0:
+                    item.box = [i for c, owner in boxed.items() if owner == n for i in clusters[c]]
             items.append(item)
+    for c in boxed:  # a checkbox whose line was dropped stays as drawn
+        if not any(it.box and set(clusters[c]) <= set(it.box) for it in items):
+            items.append(Item("drawing", list(clusters[c])))
     left = [i for c in range(len(clusters)) if c not in used for i in clusters[c]]
     if left:
         items.append(Item("drawing", left))  # unread ink stays as drawn
@@ -218,6 +231,18 @@ def ruled_lines(scan: Image.Image) -> list[int]:
     return rows
 
 
+def writing_rules(rules: list[int]) -> tuple[list[int], float]:
+    """The evenly spaced ruled lines that writing sits on, and their spacing. The first line
+    of the run is left out: writing sits on a line with a ruled line above it (a header
+    bar or the top line is not a baseline)."""
+    if len(rules) < 3:
+        return [], 0.0
+    gaps = np.diff(rules)
+    step = float(np.median(gaps))
+    run = [i for i in range(1, len(rules)) if abs(gaps[i - 1] - step) <= 0.1 * step]
+    return [rules[i] for i in run], step
+
+
 def _slope(mask: np.ndarray) -> float:
     """Slope of the writing in degrees: a line through each column's ink centre."""
     ys, xs = np.nonzero(mask)
@@ -254,22 +279,70 @@ class _Fonts:
         return im
 
 
+@dataclass
+class _Line:
+    """A text line ready to draw: the turned text image and where its anchor goes."""
+    item: Item | None
+    image: Image.Image
+    anchor: tuple[float, float]  # point of the image placed at `at`
+    at: list  # [x, y] on the page
+    angle: float
+    left: float
+    base: float  # band bottom (where it sits), level lines only
+    drawn: list[Stroke] = field(default_factory=list)  # its arrows and checkbox
+
+    def bbox(self):
+        ys, xs = np.nonzero(np.array(self.image) > 127)
+        dx, dy = self.at[0] - self.anchor[0], self.at[1] - self.anchor[1]
+        boxes = [(xs.min() + dx, ys.min() + dy, xs.max() + dx, ys.max() + dy)] if len(xs) else []
+        boxes += [stroke_box(s) for s in self.drawn]
+        return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+    def shift(self, dx: float, dy: float) -> None:
+        self.at = [self.at[0] + dx, self.at[1] + dy]
+        self.base += dy
+        self.left += dx
+        self.drawn = [s.moved(dx, dy) for s in self.drawn]
+
+
+def _text_line(fonts, text, size, angle, left, centre, max_width=None, floor=None):
+    while True:  # never wider than the original line
+        im = fonts.text(text, max(12, round(size)))
+        a = np.array(im) > 127
+        tl, tr, tlo, thi = _measure(a, 0.0)
+        if max_width is None or tr - tl <= max_width * 1.08 or size * 0.94 < floor:
+            break
+        size *= 0.94
+    sx, sy = tl, (tlo + thi) / 2
+    turned = im.rotate(-angle, resample=Image.BICUBIC, center=(sx, sy)) if angle else im
+    t = math.radians(angle)
+    at = [left * math.cos(t) - centre * math.sin(t), left * math.sin(t) + centre * math.cos(t)]
+    return turned, (sx, sy), at, (thi - tlo) / 2
+
+
 def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
-             scan: Image.Image) -> tuple[list[Stroke], Image.Image]:
-    """New strokes for the page and the page as they draw it."""
+             scan: Image.Image, tidy: bool = True) -> tuple[list[Stroke], Image.Image]:
+    """New strokes for the page and the page as they draw it.
+
+    With `tidy`, the page is also tidied: level lines that start nearly together start
+    together, two lines on one ruled line are spread out, big blank gaps are closed (blocks
+    move up by whole ruled lines), and checkbox lines are gathered under an "Actions" heading
+    at the foot of the page."""
     fonts = _Fonts(font_bytes)
-    rules = ruled_lines(scan)
-    keep: list[Stroke] = []
+    rules, step = writing_rules(ruled_lines(scan))
+    drawings: list[list[Stroke]] = []
     plan = []
     for it in items:
         if it.kind == "drawing":
-            keep += [strokes[i] for i in it.strokes]
+            drawings.append([strokes[i] for i in it.strokes])
             continue
         if it.kind != "text":
             continue
-        keep += [strokes[i] for i in it.drawn]
         letters = [i for i in it.strokes if i not in set(it.drawn)]
+        extra = [strokes[i] for i in it.drawn + it.box]
         if not letters:
+            drawings.append(extra)
             continue
         mask = np.array(render([strokes[i] for i in letters])) < 128
         angle = _slope(mask)
@@ -278,36 +351,141 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
         left, right, lo, hi = _measure(mask, angle)
         ref = np.array(fonts.text(it.text, 100)) > 127
         _, _, rlo, rhi = _measure(ref, 0.0)
-        plan.append((it, angle, left, right, lo, hi, 100 * (hi - lo) / max(1.0, rhi - rlo)))
-    if not plan and not keep:
+        plan.append({"it": it, "angle": angle, "left": left, "right": right, "lo": lo,
+                     "hi": hi, "size": 100 * (hi - lo) / max(1.0, rhi - rlo), "extra": extra})
+    if not plan and not drawings:
         return [], Image.new("L", (PAGE_W, PAGE_H), 255)
 
-    canvas = Image.new("L", (PAGE_W, PAGE_H), 0)
-    usual = float(np.median([p[6] for p in plan])) if plan else 0.0
-    for it, angle, left, right, lo, hi, size in plan:
-        if SIZE_BAND[0] * usual <= size <= SIZE_BAND[1] * usual:
-            size = usual
-        floor = min(size, MIN_SHRINK * usual)
-        while True:  # never wider than the original line
-            im = fonts.text(it.text, max(12, round(size)))
-            a = np.array(im) > 127
-            tl, tr, tlo, thi = _measure(a, 0.0)
-            if tr - tl <= (right - left) * 1.08 or size * 0.94 < floor:
-                break
-            size *= 0.94
-        centre = (lo + hi) / 2
-        if angle == 0.0 and rules:  # sit on a ruled line when close to one
-            near = min(rules, key=lambda y: abs(y - hi))
-            if abs(near - hi) < 30:
-                centre += (near - 8) - hi
-        sx, sy = tl, (tlo + thi) / 2
-        turned = im.rotate(-angle, resample=Image.BICUBIC, center=(sx, sy))
-        t = math.radians(angle)
-        x = left * math.cos(t) - centre * math.sin(t)
-        y = left * math.sin(t) + centre * math.cos(t)
-        canvas.paste(255, (round(x - sx), round(y - sy)), turned.point(lambda v: 255 if v > 127 else 0))
+    usual = float(np.median([p["size"] for p in plan])) if plan else 0.0
+    if tidy:
+        _even_lefts([p for p in plan if p["angle"] == 0.0])
+    lines: list[_Line] = []
+    for p in plan:
+        size = usual if SIZE_BAND[0] * usual <= p["size"] <= SIZE_BAND[1] * usual else p["size"]
+        centre, base = (p["lo"] + p["hi"]) / 2, p["hi"]
+        if p["angle"] == 0.0 and rules:  # sit on a ruled line when close to one
+            near = min(rules, key=lambda y: abs(y - p["hi"]))
+            if abs(near - p["hi"]) < 0.35 * step:
+                centre += (near - 8) - p["hi"]
+                base = near - 8
+        image, anchor, at, _ = _text_line(fonts, p["it"].text, size, p["angle"], p["left"],
+                                          centre, p["right"] - p["left"],
+                                          min(size, MIN_SHRINK * usual))
+        lines.append(_Line(p["it"], image, anchor, at, p["angle"], p["left"], base, p["extra"]))
+    for d in drawings:
+        if d:
+            lines.append(_Line(None, Image.new("L", (1, 1), 0), (0, 0), [0, 0], 0.0, 0.0, 0.0, d))
 
+    if tidy and rules:
+        _one_per_rule(lines, step)
+        actions = [ln for ln in lines if ln.item is not None and ln.item.box]
+        rest = [ln for ln in lines if ln not in actions]
+        _close_gaps(rest, rules, step)
+        heading = _gather_actions(actions, rest, rules, step, fonts, usual)
+        if heading is not None:
+            lines.append(heading)
+
+    canvas = Image.new("L", (PAGE_W, PAGE_H), 0)
+    keep: list[Stroke] = []
+    for ln in lines:
+        keep += ln.drawn
+        if ln.item is None and ln.image.size == (1, 1):
+            continue
+        pos = (round(ln.at[0] - ln.anchor[0]), round(ln.at[1] - ln.anchor[1]))
+        canvas.paste(255, pos, ln.image.point(lambda v: 255 if v > 127 else 0))
+    keep = [s for s in keep if _on_page(s)]
     first = max((s.seq for s in keep), default=0) + 1
     made, _ = ink_to_strokes(np.array(canvas) > 127, first_seq=first)
     final = made + keep
     return final, render(final)
+
+
+def _on_page(s: Stroke) -> bool:
+    b = stroke_box(s)
+    return b[0] >= 0 and b[1] >= 0 and b[2] <= PAGE_W and b[3] <= PAGE_H
+
+
+def _even_lefts(plan) -> None:
+    """Level lines starting within 30 px of each other start at the leftmost of them."""
+    order = sorted(plan, key=lambda p: p["left"])
+    group: list[dict] = []
+    for p in [*order, None]:
+        if p is not None and group and p["left"] - group[0]["left"] <= 30:
+            group.append(p)
+            continue
+        if len(group) > 1:
+            x = group[0]["left"]
+            for g in group:
+                g["right"] += x - g["left"]
+                g["left"] = x
+        group = [p] if p is not None else []
+
+
+def _overlap_x(a, b) -> bool:
+    return a[0] < b[2] and b[0] < a[2]
+
+
+def _one_per_rule(lines: list[_Line], step: float) -> None:
+    """A level line that lands on a ruled line another line above it already sits on (they
+    overlap side to side) moves down to the next ruled line."""
+    level = sorted((ln for ln in lines if ln.item is not None and ln.angle == 0.0),
+                   key=lambda ln: ln.base)
+    for i, ln in enumerate(level):
+        for other in level[:i]:
+            if abs(other.base - ln.base) < 0.5 * step and _overlap_x(other.bbox(), ln.bbox()):
+                ln.shift(0, step)
+
+
+def _blocks(lines: list[_Line]) -> list[list[_Line]]:
+    """Lines whose heights overlap (a line and the arrows beside it) move together."""
+    boxes = {id(ln): ln.bbox() for ln in lines}
+    order = sorted(lines, key=lambda ln: boxes[id(ln)][1])
+    out: list[list[_Line]] = []
+    bottom = -1.0
+    for ln in order:
+        b = boxes[id(ln)]
+        if out and b[1] < bottom:
+            out[-1].append(ln)
+            bottom = max(bottom, b[3])
+        else:
+            out.append([ln])
+            bottom = b[3]
+    return out
+
+
+def _close_gaps(lines: list[_Line], rules: list[int], step: float) -> None:
+    """Move blocks up by whole ruled lines so no gap is more than one blank line, and the
+    first block starts on the first writing line."""
+    ceiling = rules[0] - step  # top of the first writing row
+    for block in _blocks(lines):
+        top = min(ln.bbox()[1] for ln in block)
+        bottom = max(ln.bbox()[3] for ln in block)
+        allowed = 0.25 * step if ceiling == rules[0] - step else 1.2 * step
+        k = math.floor((top - ceiling - allowed) / step)
+        if k > 0:
+            for ln in block:
+                ln.shift(0, -k * step)
+            bottom -= k * step
+        ceiling = max(ceiling, bottom)
+
+
+def _gather_actions(actions, rest, rules, step, fonts, usual):
+    """Checkbox lines under an "Actions" heading on the last ruled lines (or just below the
+    rest when that is lower). Left where they are if they don't fit."""
+    if not actions or not all(ln.angle == 0.0 for ln in actions):
+        return None
+    bottom = max((ln.bbox()[3] for ln in rest), default=rules[0] - step)
+    first_free = next((i for i, r in enumerate(rules) if r - step >= bottom + step * 0.5), None)
+    need = len(actions) + 1
+    if first_free is None or first_free + need > len(rules):
+        return None
+    start = max(first_free, len(rules) - need)
+    actions.sort(key=lambda ln: ln.base)
+    x = min(ln.left for ln in actions)
+    heading_size = max(12, round(usual * 1.1))
+    image, anchor, _, half = _text_line(fonts, "Actions", heading_size, 0.0, x, 0)
+    heading = _Line(Item("text", [], "Actions"), image, anchor,
+                    [x, rules[start] - 8 - half], 0.0, x, rules[start] - 8)
+    for k, ln in enumerate(actions, start=1):
+        ln.shift(0, (rules[start + k] - 8) - ln.base)
+    return heading

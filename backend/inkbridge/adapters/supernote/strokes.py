@@ -98,6 +98,27 @@ class Stroke:
     def status(self) -> int:
         return struct.unpack_from("<i", self.raw, self._offsets()[0] + 8)[0]
 
+    def moved(self, dx: float, dy: float) -> Stroke:
+        """The same stroke shifted by (dx, dy) page pixels: points, box and outline."""
+        r = bytearray(self.raw)
+        n = struct.unpack_from("<I", r, 0xD4)[0]
+        for i in range(n):
+            y, x = struct.unpack_from("<2i", r, 0xD8 + 8 * i)
+            struct.pack_into("<2i", r, 0xD8 + 8 * i, round(y + dy * SCALE), round(x - dx * SCALE))
+        box = list(struct.unpack_from("<6i", r, 0x64))
+        struct.pack_into("<6i", r, 0x64,
+                         *[round(v + (dx if k % 2 == 0 else dy)) for k, v in enumerate(box)])
+        _, q = self._offsets()
+        k = struct.unpack_from("<I", r, q)[0]
+        q += 4
+        for _ in range(k if k <= 1000 else 0):
+            m = struct.unpack_from("<I", r, q)[0]
+            for j in range(m):
+                x, y = struct.unpack_from("<2f", r, q + 4 + 8 * j)
+                struct.pack_into("<2f", r, q + 4 + 8 * j, x + dx, y + dy)
+            q += 4 + 8 * m
+        return Stroke(bytes(r))
+
     @property
     def seq(self) -> int:
         """The stroke's sequence number on the page."""

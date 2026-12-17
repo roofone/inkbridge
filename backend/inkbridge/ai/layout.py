@@ -12,13 +12,16 @@ The page's transcript:
 {transcript}
 ---
 Sort every numbered box into items. Reply with JSON only: a list of
-{{"ids": [box numbers], "kind": "text" | "drawing" | "mark", "text": "...", "mixed": [box numbers]}}.
+{{"ids": [box numbers], "kind": "text" | "drawing" | "mark", "text": "...", "mixed": [box numbers],
+"checkbox": box number}}.
 - "text": ONE physical line of handwriting. Never combine two lines, even when a sentence wraps
   onto the next line: each line is its own item. "text" is that line's exact words, spelled as in
   the transcript (fix only misreadings). Leave out list marks, arrows and checkboxes drawn
   before the words.
 - "drawing": arrows, lines, brackets, boxes, checkboxes, underlines, sketches. No "text".
 - "mark": only the circled c in the bottom-right corner (the clean-up mark). No "text".
+- A text line that is a to-do with a drawn checkbox in front of it: give the checkbox's box
+  number in "checkbox" (and leave it out of every other item).
 - A box holding both words and an arrow, line or other drawing goes under text, with its
   number also in "mixed".
 Every box number appears in exactly one item."""

@@ -154,3 +154,44 @@ def test_turned_writing_stays_turned():
 def test_ruled_lines_are_found():
     rows = R.ruled_lines(_scan([]))
     assert rows[:2] == [300, 395]
+
+
+def _label_all_text(strokes, texts):
+    """Labels each group (top to bottom) as a text line with the next of `texts`."""
+    groups = R.group(strokes)
+    return FakeLabeller([{"ids": [k], "kind": "text", "text": t} for k, t in enumerate(texts)][: len(groups)])
+
+
+def test_tidy_closes_big_gaps_by_whole_ruled_lines():
+    a = _word_strokes("top", 300, 330, 70)
+    b = _word_strokes("far", 300, 1500, 70, seq0=60)
+    strokes = a + b
+    scan = _scan(strokes)
+    items = R.read_layout(strokes, scan, "top far", _label_all_text(strokes, ["top", "far"]))
+    _, page = R.relayout(strokes, items, FONT, scan)
+    ink = np.array(page) < 128
+    rows = np.nonzero(ink.any(axis=1))[0]
+    assert rows.max() < 800  # "far" moved up next to "top"
+    _, kept = R.relayout(strokes, items, FONT, scan, tidy=False)
+    assert np.nonzero((np.array(kept) < 128).any(axis=1))[0].max() > 1400
+
+
+def test_tidy_gathers_checkbox_lines_under_actions_at_the_foot():
+    words = _word_strokes("note", 300, 330, 70)
+    todo = _word_strokes("call", 300, 520, 70, seq0=60)
+    box = [_box(200, 540, 250, 590, 200)]
+    strokes = words + todo + box
+    scan = _scan(strokes)
+    groups = R.group(strokes)
+    gid = {g[0]: k for k, g in enumerate(groups)}
+    lab = FakeLabeller([
+        {"ids": [gid[0]], "kind": "text", "text": "note"},
+        {"ids": [gid[len(words)]], "kind": "text", "text": "call", "checkbox": gid[len(words) + len(todo)]},
+    ])
+    items = R.read_layout(strokes, scan, "note\n- [ ] call", lab)
+    assert any(it.box for it in items)
+    new, page = R.relayout(strokes, items, FONT, scan)
+    moved_box = [s for s in new if s.seq == 200]
+    assert moved_box and R.stroke_box(moved_box[0])[1] > 1800  # the box went down with its line
+    ink = np.array(page) < 128
+    assert ink[1700:, 250:].any() and not ink[480:620, 250:].any()

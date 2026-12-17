@@ -62,6 +62,7 @@ class CleanupPass:
         quiet_seconds: int = 600,
         clock: Callable[[], float] = time.time,
         labeller=None,
+        tidy: bool = True,
     ) -> None:
         self.state = state
         self.publisher = publisher
@@ -71,6 +72,7 @@ class CleanupPass:
         self.quiet_seconds = quiet_seconds
         self.clock = clock
         self.labeller = labeller  # Claude reading the layout; None writes top to bottom
+        self.tidy = tidy
 
     def run(self) -> CleanupSummary:
         out = CleanupSummary()
@@ -135,7 +137,7 @@ class CleanupPass:
             items = read_layout(ink, scan, text, self.labeller)
         except (ValueError, KeyError, TypeError) as exc:
             raise LayoutError(f"couldn't read the page's layout: {exc}") from exc
-        return relayout(ink, items, font, scan)
+        return relayout(ink, items, font, scan, tidy=self.tidy)
 
     def _clean_file(self, writer, font: bytes, reqs: list[dict], out: CleanupSummary) -> None:
         first = reqs[0]

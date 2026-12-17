@@ -225,6 +225,7 @@ def build_cleanup(s: Settings, state):
         font=handwriting_font_loader(s, needed=True),
         quiet_seconds=s.clean_quiet_minutes * 60,
         labeller=_layout_reader(s),
+        tidy=s.clean_layout == "tidy",
     )
 
 

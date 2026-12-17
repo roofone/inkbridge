@@ -50,7 +50,7 @@ options:
   handwriting_font: ""
   clean_up: false
   clean_quiet_minutes: 10
-  clean_layout: keep
+  clean_layout: tidy
   annotations: true
   auto_apply: high
   preferences: true
@@ -90,8 +90,9 @@ schema:
   # Needs handwriting_font, and Drive connected again with full access (open /drive).
   clean_up: bool
   clean_quiet_minutes: int(1,1440)
-  # keep: redraw each line where you wrote it, keep arrows and drawings. reflow: top to bottom.
-  clean_layout: list(keep|reflow)
+  # tidy: each line redrawn where you wrote it, arrows kept, gaps closed, to-dos gathered under
+  # "Actions". keep: the same without tidying. reflow: top to bottom.
+  clean_layout: list(tidy|keep|reflow)
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
   # Apply a proposed edit at once when Claude's confidence is at least this (undo with
