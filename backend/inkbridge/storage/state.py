@@ -121,6 +121,20 @@ CREATE TABLE IF NOT EXISTS proposals (
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cleanups (
+    sync_key       TEXT PRIMARY KEY,           -- the page to rewrite in the font (ADR 0013)
+    content_hash   TEXT NOT NULL,              -- the page version that was asked for
+    via            TEXT NOT NULL,              -- mark (circled c on the page) | notion (box)
+    status         TEXT NOT NULL,              -- pending | done | failed
+    detail         TEXT,
+    requested_at   TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS page_texts (
+    sync_key     TEXT PRIMARY KEY,             -- last transcript of a per-page record
+    content_hash TEXT NOT NULL,
+    markdown     TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -337,6 +351,8 @@ class StateStore:
             (new_key, page.notebook_file_id, page.notebook_rel_path, page.page_index, old_key),
         )
         self.db.execute("UPDATE transcripts SET sync_key=? WHERE sync_key=?", (new_key, old_key))
+        for table in ("cleanups", "page_texts"):
+            self.db.execute(f"UPDATE {table} SET sync_key=? WHERE sync_key=?", (new_key, old_key))
         self.db.execute(
             "UPDATE tasks SET task_id = ? || substr(task_id, ?), sync_key = ? WHERE sync_key = ?",
             (new_key, len(old_key) + 1, new_key, old_key),
@@ -359,7 +375,7 @@ class StateStore:
 
     def forget_page(self, sync_key: str) -> None:
         """Stop tracking a record (it stays in Notion), with its transcript and task rows."""
-        for table in ("pages", "transcripts", "tasks"):
+        for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts"):
             self.db.execute(f"DELETE FROM {table} WHERE sync_key = ?", (sync_key,))
         self.db.commit()
 
@@ -630,6 +646,72 @@ class StateStore:
             (_now(), sync_key, action, detail),
         )
         self.db.commit()
+
+    # --- clean-up requests (ADR 0013) -------------------------------------------------
+    def request_cleanup(self, sync_key: str, content_hash: str, via: str) -> bool:
+        """Ask for this page version to be rewritten in the font. False when it already was
+        asked for (or done) for this exact version."""
+        row = self.db.execute(
+            "SELECT content_hash, status FROM cleanups WHERE sync_key = ?", (sync_key,)
+        ).fetchone()
+        if row and row["content_hash"] == content_hash and row["status"] != "failed":
+            return False
+        self.db.execute(
+            """INSERT INTO cleanups VALUES (?,?,?,'pending',NULL,?,?)
+               ON CONFLICT(sync_key) DO UPDATE SET content_hash=excluded.content_hash,
+                 via=excluded.via, status='pending', detail=NULL,
+                 requested_at=excluded.requested_at, updated_at=excluded.updated_at""",
+            (sync_key, content_hash, via, _now(), _now()),
+        )
+        self.db.commit()
+        return True
+
+    def save_page_text(self, sync_key: str, content_hash: str, markdown: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO page_texts VALUES (?,?,?)", (sync_key, content_hash, markdown)
+        )
+        self.db.commit()
+
+    def page_text(self, sync_key: str, content_hash: str) -> str | None:
+        row = self.db.execute(
+            "SELECT markdown FROM page_texts WHERE sync_key = ? AND content_hash = ?",
+            (sync_key, content_hash),
+        ).fetchone()
+        return row[0] if row else None
+
+    def pending_cleanups(self) -> list[dict]:
+        """Pending requests with what the clean-up needs: the page's record, its notebook's
+        Drive file and the fingerprint InkBridge last synced it at."""
+        rows = self.db.execute(
+            """SELECT c.sync_key, c.content_hash AS wanted_hash, c.via, c.requested_at,
+                      p.content_hash, p.notion_page_id, p.notion_last_edited, p.page_id,
+                      p.notebook_file_id, p.notebook_rel_path, p.page_index,
+                      f.source_id, f.fingerprint, f.complete
+               FROM cleanups c
+               JOIN pages p ON p.sync_key = c.sync_key
+               LEFT JOIN files f ON f.rel_path = p.notebook_rel_path
+               WHERE c.status = 'pending'
+               ORDER BY p.notebook_rel_path, p.page_index"""
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def finish_cleanup(self, sync_key: str, status: str, detail: str | None = None) -> None:
+        self.db.execute(
+            "UPDATE cleanups SET status=?, detail=?, updated_at=? WHERE sync_key=?",
+            (status, detail, _now(), sync_key),
+        )
+        self.db.commit()
+
+    def cleanup_counts(self) -> dict[str, int]:
+        rows = self.db.execute("SELECT status, COUNT(*) FROM cleanups GROUP BY status")
+        return {r[0]: r[1] for r in rows}
+
+    def sync_key_for(self, notion_page_id: str) -> str | None:
+        row = self.db.execute(
+            "SELECT sync_key FROM pages WHERE replace(notion_page_id, '-', '') = ?",
+            (notion_page_id.replace("-", ""),),
+        ).fetchone()
+        return row[0] if row else None
 
     # --- status -------------------------------------------------------------------
     def set_meta(self, **values: str | None) -> None:

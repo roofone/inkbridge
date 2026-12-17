@@ -9,9 +9,11 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
 
 ## Rules
 
-- **Never modify a native `.note` notebook** (MVP rule). Sources are read-only: Drive uses the
-  `drive.readonly` scope, local files are opened `rb`, and a test asserts bytes and mtime are
-  unchanged after a sync. Keep it that way. Phase 3 writes to Drive only through OAuth
+- **Never modify a native `.note` notebook**, except pages the owner marks for clean-up
+  (ADR 0013). Sources are read-only: Drive uses the `drive.readonly` scope, local files are
+  opened `rb`, and a test asserts bytes and mtime are unchanged after a sync. Keep it that way.
+  Only `sync/cleanup.py` writes a notebook, only with `clean_up` on, only marked pages, and
+  only after archiving the original in Notion and passing its freshness and rewrite checks. Phase 3 writes to Drive only through OAuth
   `drive.file` (InkBridge's own folder and PDFs), and never replaces a PDF that has a `.mark`
   annotation file (ADR 0007).
 - **Annotations are logged and reversible.** Every pen mark becomes a row in the "Proposed
@@ -63,6 +65,12 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet.
   Options `handwriting` + `handwriting_font` (Drive file, read by the service account) set
   sent PDFs in it (`runtime.handwriting_font_loader`, `pdf.font_css`; not in the content hash)
+- Clean-up (ADR 0013, option `clean_up`): `adapters/supernote/strokes.py` (`TOTALPATH` pen
+  strokes: read, write, render), `rendering/handstrokes.py` (transcript → font → centre-line
+  strokes, numpy + Pillow only), `adapters/supernote/rewrite.py` (replace one page's ink, verify
+  the rest is unchanged), `sync/cleanup.py` (the pass, run by the watcher after each sync).
+  Trigger: circled c bottom-right (transcriber ends with `[clean up]`) or the record's
+  "Clean up" box; original zipped into the "Original" column first. Needs full `drive` OAuth (asked for on /drive only while `clean_up` is on)
 - `config.py` settings from env, overridden by HA options in `/data/options.json`
 
 Page identity is the tablet's `FILE_ID` + `PAGEID`. A page is re-transcribed only when its

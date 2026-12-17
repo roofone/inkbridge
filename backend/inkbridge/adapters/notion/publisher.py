@@ -28,7 +28,15 @@ SCHEMA = {
     "Decisions": {"rich_text": {}},
     "Open questions": {"rich_text": {}},
     "Follow-ups": {"rich_text": {}},
+    # Clean-up (ADR 0013): the owner ticks the box (or draws a circled c on the page) to have
+    # the page rewritten in their font; the page's original .note is kept in "Original".
+    "Clean up": {"checkbox": {}},
+    "Original": {"files": {}},
 }
+CLEAN_COLUMN = "Clean up"
+ORIGINAL_COLUMN = "Original"
+# Notion's single-part upload limit; a bigger notebook isn't archived, so isn't cleaned.
+MAX_UPLOAD = 20 * 1024 * 1024
 MARGIN_COLUMNS = {"decisions": "Decisions", "questions": "Open questions", "follow_ups": "Follow-ups"}
 
 # Relation from each synced page to its row in the Notebooks database, and the name of the
@@ -487,7 +495,70 @@ class NotionPublisher:
     def last_edited(self, notion_page_id: str) -> str:
         return self.client.pages.retrieve(page_id=notion_page_id)["last_edited_time"]
 
+    # --- clean-up (ADR 0013) ------------------------------------------------------
+    def clean_requests(self) -> list[str]:
+        """Records whose "Clean up" box is ticked."""
+        ids: list[str] = []
+        cursor = None
+        while True:
+            kwargs = {"start_cursor": cursor} if cursor else {}
+            res = self.client.data_sources.query(
+                data_source_id=self.data_source_id,
+                filter={"property": CLEAN_COLUMN, "checkbox": {"equals": True}},
+                page_size=100,
+                **kwargs,
+            )
+            ids += [r["id"] for r in res["results"] if not r.get("in_trash")]
+            if not res.get("has_more"):
+                return ids
+            cursor = res["next_cursor"]
+
+    def archive_original(
+        self, notion_page_id: str, filename: str, archive: bytes, png: bytes | None
+    ) -> str:
+        """Add the notebook as it was (a .zip holding the .note) and the page scan to the
+        record's "Original" column, keeping earlier ones, and untick "Clean up". Returns the
+        record's new last-edited time."""
+        if len(archive) > MAX_UPLOAD:
+            raise ValueError(f"notebook too large to keep in Notion ({len(archive) >> 20} MB)")
+        page = self.client.pages.retrieve(page_id=notion_page_id)
+        files = list((page["properties"].get(ORIGINAL_COLUMN) or {}).get("files") or [])
+        kept = []
+        for f in files:  # a files write replaces the list, so send the earlier ones back
+            kind = f.get("type")
+            if kind in ("file", "external"):
+                kept.append({"name": f["name"], "type": kind, kind: {"url": f[kind]["url"]}})
+        new = [{"name": filename, "type": "file_upload",
+                "file_upload": {"id": self._upload(archive, filename, "application/zip")}}]
+        if png:
+            scan = filename.rsplit(".", 1)[0] + ".png"
+            new.append({"name": scan, "type": "file_upload",
+                        "file_upload": {"id": self._upload(png, scan, "image/png")}})
+        self.client.pages.update(
+            page_id=notion_page_id,
+            properties={
+                ORIGINAL_COLUMN: {"files": kept + new},
+                CLEAN_COLUMN: {"checkbox": False},
+            },
+        )
+        return self.last_edited(notion_page_id)
+
+    def untick_clean(self, notion_page_id: str) -> str:
+        self.client.pages.update(
+            page_id=notion_page_id, properties={CLEAN_COLUMN: {"checkbox": False}}
+        )
+        return self.last_edited(notion_page_id)
+
     # --- writes -----------------------------------------------------------------
+    def _upload(self, data: bytes, filename: str, content_type: str) -> str:
+        up = self.client.file_uploads.create(
+            mode="single_part", filename=filename, content_type=content_type
+        )
+        self.client.file_uploads.send(
+            file_upload_id=up["id"], file=(filename, data, content_type)
+        )
+        return up["id"]
+
     def _upload_png(self, png: bytes, filename: str) -> str:
         up = self.client.file_uploads.create(
             mode="single_part", filename=filename, content_type="image/png"

@@ -98,6 +98,11 @@ class Settings:
     handwriting: bool = False
     # Where that font is: a Drive link or file ID the service account can read, or a path.
     handwriting_font: str | None = None
+    # Rewrite pages marked with a circled c (or ticked "Clean up" in Notion) in the handwriting
+    # font, in place in the notebook (ADR 0013). Needs handwriting_font and full Drive access.
+    clean_up: bool = False
+    # Only rewrite a notebook nobody has changed for this long (the tablet may be syncing).
+    clean_quiet_minutes: int = 10
     google_oauth_client: str | None = None
     google_oauth_client_json: str | None = None
     google_oauth_token: Path | None = None
@@ -176,6 +181,8 @@ class Settings:
             send_notes_page=_bool(os.getenv("INKBRIDGE_SEND_NOTES_PAGE"), True),
             handwriting=_bool(os.getenv("INKBRIDGE_HANDWRITING"), False),
             handwriting_font=os.getenv("INKBRIDGE_HANDWRITING_FONT") or None,
+            clean_up=_bool(os.getenv("INKBRIDGE_CLEAN_UP"), False),
+            clean_quiet_minutes=int(os.getenv("INKBRIDGE_CLEAN_QUIET_MINUTES") or "10"),
             google_oauth_client=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT") or None,
             google_oauth_client_json=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT_JSON") or None,
             google_oauth_token=(

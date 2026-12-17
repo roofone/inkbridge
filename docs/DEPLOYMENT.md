@@ -405,6 +405,8 @@ Update the app (step 7), then on the **Configuration** tab:
 | `send_notes_page` | `true` adds the lined Notes page at the end of each PDF. |
 | `handwriting` | `true` sets the PDFs' text in your handwriting font (needs `handwriting_font`). |
 | `handwriting_font` | Drive link or file ID of the font from `inkbridge font-build`. Put the file in a folder InkBridge's service account can read, such as the Supernote Note folder. |
+| `clean_up` | `true` lets you clean up pages: a circled **c** in a page's bottom-right corner (or the **Clean up** box on its record) rewrites the page in your font, in place. Needs `handwriting_font` and Drive connected with full access. See "Clean up handwritten pages". |
+| `clean_quiet_minutes` | Only rewrite a notebook that hasn't changed for this long (default 10). |
 
 **Save** and **Restart**.
 
@@ -517,6 +519,27 @@ How it behaves:
 - Tasks already done when first seen aren't added. A task deleted in Todoist stays deleted;
   a row deleted in Notion leaves its Todoist task alone. At most 50 new tasks per poll.
 - `/status` has a `todoist` section; `POST /todoist` runs a pass now.
+
+## Clean up handwritten pages
+
+With `clean_up: true`, InkBridge can rewrite a page neatly in your handwriting font, inside
+the same notebook, as pen strokes you can still lasso and erase (ADR 0013).
+
+1. Set `handwriting_font` (see above) and `clean_up: true`, then restart the app.
+2. Open the status page's Drive link and connect again. Google now asks for access to your
+   whole Drive, because InkBridge has to change files the tablet created. Google may warn
+   that the app isn't verified; it's your own OAuth client, so continue.
+3. On the tablet, draw a small **c** with a circle around it in the bottom-right corner of a
+   page you want cleaned. (Or tick **Clean up** on the page's record in Notion, after fixing
+   any transcription mistakes there.)
+4. After the next check, once the notebook has been left alone for 10 minutes, the page is
+   rewritten from its transcript. The original notebook (zipped) and the page scan are in
+   the record's **Original** column. To undo, download that zip and put the .note back in
+   the Supernote folder on Drive.
+
+Not cleaned (the status page says why): text with `[illegible]`, more text than fits one
+page, pages with ink on extra layers or text boxes, landscape pages, and notebooks split by
+heading.
 
 ## 11. Writing preferences (how Claude reads your handwriting)
 

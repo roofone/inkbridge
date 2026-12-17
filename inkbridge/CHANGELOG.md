@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0
+
+- Clean-up (off by default; new options `clean_up` and `clean_quiet_minutes`): draw a small
+  circled **c** in the bottom-right corner of a page, or tick **Clean up** on its record in
+  Notion, and InkBridge rewrites that page in your handwriting font, in place in the same
+  notebook, as real pen strokes you can lasso, move and erase. Needs `handwriting_font` and
+  Google Drive connected again with full access (open the status page's Drive link).
+- Before rewriting, InkBridge keeps the notebook as it was (zipped) and the page scan in the
+  record's new **Original** column. It waits until the notebook has been unchanged for
+  `clean_quiet_minutes` (default 10) and checks again just before uploading. Pages with
+  `[illegible]` text, more text than fits one page, extra layers, text boxes or landscape
+  orientation are not rewritten; the status page says why.
+
 ## 0.12.0
 
 - PDFs sent to the Supernote can be set in your handwriting font. New options: `handwriting`

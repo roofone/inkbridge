@@ -89,11 +89,27 @@ def _plain(text: str) -> str:
     return re.sub(r"\*\*|~~|</?u>|\*|⭐", "", text).strip()
 
 
+# The transcriber ends its answer with this line when the page carries a circled "c" in its
+# bottom-right corner: the owner asking for the page to be rewritten in their font (ADR 0013).
+CLEAN_MARK = "[clean up]"
+
+
+def split_clean_mark(markdown: str) -> tuple[str, bool]:
+    """(markdown without the clean-up line, whether it was there)."""
+    lines = markdown.rstrip().splitlines()
+    found = False
+    while lines and lines[-1].strip().lower() in (CLEAN_MARK, f"`{CLEAN_MARK}`"):
+        lines.pop()
+        found = True
+    return ("\n".join(lines).rstrip() if found else markdown), found
+
+
 @dataclass(frozen=True)
 class Transcript:
     markdown: str
     source: str  # "native" | "claude" | "none"
     model: str | None = None
+    clean_up: bool = False  # the page carries the circled-c clean-up mark
 
     @property
     def highlights(self) -> list[str]:
