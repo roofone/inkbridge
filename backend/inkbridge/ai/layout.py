@@ -13,11 +13,15 @@ The page's transcript:
 ---
 Sort every numbered box into items. Reply with JSON only: a list of
 {{"ids": [box numbers], "kind": "text" | "drawing" | "mark", "text": "...", "mixed": [box numbers],
-"checkbox": box number}}.
+"checkbox": box number, "angle": degrees}}.
 - "text": ONE physical line of handwriting. Never combine two lines, even when a sentence wraps
   onto the next line: each line is its own item. "text" is that line's exact words, spelled as in
   the transcript (fix only misreadings). Leave out list marks, arrows and checkboxes drawn
   before the words.
+- "angle" (text only): how far the line is turned, in degrees clockwise: 0 for level
+  writing, 90 for writing that runs down the page (letter tops facing right), -90 for writing
+  that runs up the page (letter tops facing left). Turned writing is also one item per line:
+  each column of sideways writing is its own item.
 - "drawing": arrows, lines, brackets, boxes, checkboxes, underlines, sketches. No "text".
 - "mark": only the circled c in the bottom-right corner (the clean-up mark). No "text".
 - A text line that is a to-do with a drawn checkbox in front of it: give the checkbox's box

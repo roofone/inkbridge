@@ -195,3 +195,30 @@ def test_tidy_gathers_checkbox_lines_under_actions_at_the_foot():
     assert moved_box and R.stroke_box(moved_box[0])[1] > 1800  # the box went down with its line
     ink = np.array(page) < 128
     assert ink[1700:, 250:].any() and not ink[480:620, 250:].any()
+
+
+def test_split_rows_never_drops_ink():
+    cboxes = [(300, 557, 400, 596), (320, 587, 480, 660), (300, 800, 600, 860)]
+    parts = R._split_rows([0, 1, 2], "Test", cboxes)
+    assert sorted(c for p, _ in parts for c in p) == [0, 1, 2]
+    assert all(t for _, t in parts)
+
+
+def test_lines_near_the_margin_line_start_just_right_of_it():
+    plan = [{"left": 300.0, "right": 900.0}, {"left": 700.0, "right": 900.0}]
+    R._to_margin(plan, 230)
+    assert plan[0]["left"] == 258 and plan[0]["right"] == 858
+    assert plan[1]["left"] == 700  # an indented line stays put
+
+
+def test_sideways_writing_keeps_its_turn_with_claudes_hint():
+    words = _word_strokes("down the side", 1500, 300, 70, angle=90)
+    scan = _scan(words)
+    n = len(R.group(words, rules=R.ruled_lines(scan)))
+    lab = FakeLabeller([{"ids": list(range(n)), "kind": "text", "text": "down the side", "angle": 90}])
+    items = R.read_layout(words, scan, "down the side", lab)
+    text = [i for i in items if i.kind == "text"]
+    assert len(text) == 1 and text[0].angle == 90  # not split into rows
+    _, page = R.relayout(words, text, FONT, scan)
+    ys, xs = np.nonzero(np.array(page) < 128)
+    assert ys.max() - ys.min() > 3 * (xs.max() - xs.min())  # still runs down the page

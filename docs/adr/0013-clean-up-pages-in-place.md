@@ -52,7 +52,12 @@ another overlapping line already uses moves to the next one; blocks (lines plus 
 beside them) move up by whole ruled lines so no gap is more than one blank line and writing
 starts on the first writing line; text lines Claude marks as having a drawn checkbox move,
 with their box, under an "Actions" heading on the last ruled lines (left in place if they
-don't fit). Spelling follows the transcript, since the words are redrawn from it.
+don't fit). Spelling follows the transcript, since the words are redrawn from it. Level lines starting
+within 160 px right of the template's vertical margin line start 28 px right of it, and no
+line runs past the page edge (it shrinks). Claude also reports each line's turn (0 level,
+90 running down, -90 running up); turned lines aren't split into rows and their angle is
+the ink's long axis taken in that direction. On ruled pages, strokes in different rows don't
+group together.
 
 **Safeguards.**
 

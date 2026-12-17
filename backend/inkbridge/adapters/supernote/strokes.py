@@ -241,6 +241,8 @@ def render(strokes: list[Stroke], size: tuple[int, int] = (PAGE_W, PAGE_H)):
             continue
         mask = np.zeros((y1 - y0, x1 - x0), bool)
         for ring in rings:
+            if len(ring) < 3:
+                continue
             im = Image.new("1", (x1 - x0, y1 - y0), 0)
             ImageDraw.Draw(im).polygon([(x - x0, y - y0) for x, y in ring], fill=1)
             mask ^= np.array(im)

@@ -52,6 +52,7 @@ class Item:
     text: str = ""
     drawn: list[int] = field(default_factory=list)  # strokes of a text item that are drawing
     box: list[int] = field(default_factory=list)  # its checkbox strokes: an action item
+    angle: float = 0.0  # Claude's reading of how far the line is turned, degrees clockwise
 
 
 # --- grouping ---------------------------------------------------------------------------
@@ -61,10 +62,14 @@ def stroke_box(s: Stroke) -> tuple[float, float, float, float]:
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def group(strokes: list[Stroke], gap: float = 16) -> list[list[int]]:
+def group(strokes: list[Stroke], gap: float = 16, rules: list[int] | None = None) -> list[list[int]]:
     """Clusters of strokes that touch or nearly touch side by side on the same line (letters
-    of a word), ordered top to bottom, left to right."""
+    of a word), ordered top to bottom, left to right. With ruled lines, strokes whose middles
+    sit in different rows never join (a descender doesn't pull in the line below)."""
     boxes = [stroke_box(s) for s in strokes]
+    import bisect
+
+    row = [bisect.bisect_left(rules, (b[1] + b[3]) / 2) if rules else 0 for b in boxes]
     parent = list(range(len(strokes)))
 
     def find(i):
@@ -78,6 +83,8 @@ def group(strokes: list[Stroke], gap: float = 16) -> list[list[int]]:
             b = boxes[j]
             overlap = min(a[3], b[3]) - max(a[1], b[1])
             shorter = max(12.0, min(a[3] - a[1], b[3] - b[1]))
+            if row[i] != row[j]:
+                continue
             if a[0] - gap <= b[2] and b[0] - gap <= a[2] and overlap >= 0.35 * shorter:
                 parent[find(i)] = find(j)
     found: dict[int, list[int]] = {}
@@ -130,7 +137,7 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
                 labeller: Labeller) -> list[Item]:
     """Ask Claude what each cluster is; return items covering every stroke once."""
     boxes = [stroke_box(s) for s in strokes]
-    clusters = group(strokes)
+    clusters = group(strokes, rules=ruled_lines(scan))
     cboxes = [box_of(boxes, c) for c in clusters]
     raw = labeller.label(numbered(scan, cboxes), transcript)
     if not isinstance(raw, list):
@@ -159,9 +166,15 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
         if kind == "mark" and not _in_corner(box_of(cboxes, ids)):
             kind = "drawing"  # only the corner mark may be removed
         used.update(ids)
-        parts = _split_rows(ids, text, cboxes) if kind == "text" else [(ids, text)]
+        try:
+            angle = float(it.get("angle") or 0.0)
+        except (TypeError, ValueError):
+            angle = 0.0
+        level = abs(angle) < 20
+        parts = _split_rows(ids, text, cboxes) if kind == "text" and level else [(ids, text)]
         for k, (p_ids, p_text) in enumerate(parts):
-            item = Item(kind, [i for c in p_ids for i in clusters[c]], p_text)
+            item = Item(kind, [i for c in p_ids for i in clusters[c]], p_text,
+                        angle=angle if kind == "text" else 0.0)
             if kind == "text":
                 for c in (m for m in it.get("mixed", []) if m in p_ids):
                     item.drawn += _drawn_in(clusters[c], boxes, scan, labeller)
@@ -171,7 +184,8 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
     for c in boxed:  # a checkbox whose line was dropped stays as drawn
         if not any(it.box and set(clusters[c]) <= set(it.box) for it in items):
             items.append(Item("drawing", list(clusters[c])))
-    left = [i for c in range(len(clusters)) if c not in used for i in clusters[c]]
+    placed = {i for it in items for i in it.strokes + it.box}
+    left = [i for i in range(len(strokes)) if i not in placed]
     if left:
         items.append(Item("drawing", left))  # unread ink stays as drawn
     return items
@@ -183,30 +197,39 @@ def _in_corner(b) -> bool:
 
 def _split_rows(ids, text, cboxes):
     """One item per physical line: a text item spanning lines is split, its words shared out
-    by the lines' widths."""
+    by the lines' widths. Groups whose heights overlap are on the same line. No ink is lost:
+    a line left without words joins the line above it."""
     rows: list[list[int]] = []
+    spans: list[list[float]] = []
     for c in sorted(ids, key=lambda c: (cboxes[c][1] + cboxes[c][3]) / 2):
-        mid = (cboxes[c][1] + cboxes[c][3]) / 2
-        if rows:
-            last = rows[-1]
-            centre = float(np.mean([(cboxes[k][1] + cboxes[k][3]) / 2 for k in last]))
-            height = float(np.median([cboxes[k][3] - cboxes[k][1] for k in last]))
-            if abs(mid - centre) < 0.6 * max(40.0, height):
-                last.append(c)
-                continue
-        rows.append([c])
+        top, bottom = cboxes[c][1], cboxes[c][3]
+        if spans and top < spans[-1][1] and bottom > spans[-1][0]:
+            rows[-1].append(c)
+            spans[-1] = [min(spans[-1][0], top), max(spans[-1][1], bottom)]
+        else:
+            rows.append([c])
+            spans.append([top, bottom])
     if len(rows) == 1:
         return [(ids, text)]
     words = text.split()
     widths = [sum(cboxes[c][2] - cboxes[c][0] for c in r) for r in rows]
     total = sum(widths) or 1
-    out, start = [], 0
+    out: list[tuple[list[int], str]] = []
+    start = 0
     for k, (r, w) in enumerate(zip(rows, widths, strict=True)):
         n = len(words) - start if k == len(rows) - 1 else max(1, round(len(words) * w / total))
         part = " ".join(words[start : start + n])
         start += n
-        out.append((r, part))
-    return [(r, t) for r, t in out if t] or [(ids, text)]
+        if part or not out:
+            out.append((list(r), part))
+        else:
+            out[-1][0].extend(r)
+    if not out[0][1]:  # the first line got no words: give its ink to the next line
+        first = out.pop(0)
+        if not out:
+            return [(ids, text)]
+        out[0] = (first[0] + out[0][0], out[0][1])
+    return out
 
 
 def _drawn_in(idx, boxes, scan, labeller) -> list[int]:
@@ -254,6 +277,25 @@ def _slope(mask: np.ndarray) -> float:
     cx = np.array([k * 8 for k in cols], float)
     cy = np.array([np.mean(v) for v in cols.values()])
     return math.degrees(math.atan(np.polyfit(cx, cy, 1)[0]))
+
+
+def _angle(mask: np.ndarray, hint: float) -> float:
+    """How far the line is turned. Near level: the slope of the writing. Turned (Claude's
+    hint of 20 degrees or more): the ink's long axis, taken in the hint's direction; the hint
+    itself when the ink is too short to tell (one short word)."""
+    if abs(hint) < 20:
+        return _slope(mask)
+    ys, xs = np.nonzero(mask)
+    pts = np.stack([xs, ys], 1).astype(float)
+    pts -= pts.mean(0)
+    vals, vecs = np.linalg.eigh(np.cov(pts.T))
+    if vals[1] < 2.0 * max(vals[0], 1.0):
+        return hint
+    v = vecs[:, 1]
+    a = math.degrees(math.atan2(v[1], v[0]))
+    candidates = [a, a + 180, a - 180, a - 360, a + 360]
+    best = min(candidates, key=lambda c: abs(c - hint))
+    return best if abs(best - hint) <= 30 else hint
 
 
 def _measure(mask: np.ndarray, angle: float):
@@ -307,16 +349,26 @@ class _Line:
 
 
 def _text_line(fonts, text, size, angle, left, centre, max_width=None, floor=None):
-    while True:  # never wider than the original line
+    # never wider than the original line (down to `floor`), and never off the page
+    room = (PAGE_W - 40 - left) if angle == 0.0 else None
+    while True:
         im = fonts.text(text, max(12, round(size)))
         a = np.array(im) > 127
         tl, tr, tlo, thi = _measure(a, 0.0)
-        if max_width is None or tr - tl <= max_width * 1.08 or size * 0.94 < floor:
+        fits = max_width is None or tr - tl <= max_width * 1.08 or size * 0.94 < floor
+        on_page = room is None or tr - tl <= room or size < 16
+        if fits and on_page:
             break
         size *= 0.94
     sx, sy = tl, (tlo + thi) / 2
-    turned = im.rotate(-angle, resample=Image.BICUBIC, center=(sx, sy)) if angle else im
     t = math.radians(angle)
+    turned = im
+    if angle:  # turn clockwise around the image centre, keeping it all; follow the anchor
+        turned = im.rotate(-angle, resample=Image.BICUBIC, expand=True)
+        cx, cy = im.width / 2, im.height / 2
+        dx, dy = sx - cx, sy - cy
+        sx = dx * math.cos(t) - dy * math.sin(t) + turned.width / 2
+        sy = dx * math.sin(t) + dy * math.cos(t) + turned.height / 2
     at = [left * math.cos(t) - centre * math.sin(t), left * math.sin(t) + centre * math.cos(t)]
     return turned, (sx, sy), at, (thi - tlo) / 2
 
@@ -345,7 +397,7 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
             drawings.append(extra)
             continue
         mask = np.array(render([strokes[i] for i in letters])) < 128
-        angle = _slope(mask)
+        angle = _angle(mask, it.angle)
         if abs(angle) < TURNED:
             angle = 0.0
         left, right, lo, hi = _measure(mask, angle)
@@ -358,10 +410,13 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
 
     usual = float(np.median([p["size"] for p in plan])) if plan else 0.0
     if tidy:
-        _even_lefts([p for p in plan if p["angle"] == 0.0])
+        level = [p for p in plan if p["angle"] == 0.0]
+        _even_lefts(level)
+        _to_margin(level, margin_line(scan))
     lines: list[_Line] = []
     for p in plan:
-        size = usual if SIZE_BAND[0] * usual <= p["size"] <= SIZE_BAND[1] * usual else p["size"]
+        # the page's usual size, unless written clearly bigger (smaller is usually a misread)
+        size = p["size"] if p["size"] > SIZE_BAND[1] * usual else usual
         centre, base = (p["lo"] + p["hi"]) / 2, p["hi"]
         if p["angle"] == 0.0 and rules:  # sit on a ruled line when close to one
             near = min(rules, key=lambda y: abs(y - p["hi"]))
@@ -403,6 +458,24 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
 def _on_page(s: Stroke) -> bool:
     b = stroke_box(s)
     return b[0] >= 0 and b[1] >= 0 and b[2] <= PAGE_W and b[3] <= PAGE_H
+
+
+def margin_line(scan: Image.Image) -> int | None:
+    """x of the template's vertical margin line (dark down most of the page), if any."""
+    g = np.array(scan.convert("L"))
+    dark = (g[PAGE_H // 8 : PAGE_H - PAGE_H // 8, : PAGE_W // 3] < 200).mean(axis=0) > 0.85
+    xs = np.nonzero(dark)[0]
+    return int(xs.max()) if len(xs) else None
+
+
+def _to_margin(plan, margin: int | None, reach: float = 160, gap: float = 28) -> None:
+    """Level lines starting a little right of the margin line start just right of it."""
+    if margin is None:
+        return
+    for p in plan:
+        if margin < p["left"] <= margin + reach:
+            p["right"] += margin + gap - p["left"]
+            p["left"] = margin + gap
 
 
 def _even_lefts(plan) -> None:

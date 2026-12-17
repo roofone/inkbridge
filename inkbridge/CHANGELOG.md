@@ -12,6 +12,10 @@
   with its arrows), and lines with a drawn checkbox move to an "Actions" heading at the foot
   of the page with their boxes. `keep` skips the tidying; `reflow` keeps the old
   top-to-bottom rewrite.
+- Lines that start a little right of the page's margin line start just right of it; a line
+  never runs off the page; sideways writing (Claude reports how far each line is turned)
+  stays sideways, one line per column; a line never pulls in the line below through a
+  descender, and no ink is ever dropped when a line is split.
 - Page previews now leave the inside of drawn boxes and loops white.
 
 ## 0.13.0
