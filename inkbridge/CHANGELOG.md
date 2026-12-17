@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.14.0
+
+- Clean-up keeps the page's layout (new option `clean_layout`, default `tidy`): each line is
+  redrawn in your font where you wrote it, at its angle when it is turned, at an even size
+  and sitting on the ruled lines; arrows, lines, boxes and sketches stay exactly as drawn,
+  and the circled c is removed. Claude reads which strokes are text and which are drawings
+  (needs `anthropic_api_key`).
+- `tidy` also tidies the page: lines that start nearly together start together, two lines on
+  one ruled line are spread out, blank lines close, so the text sits on consecutive ruled
+  lines (it moves up by whole ruled lines, with its arrows), and lines with a drawn checkbox move to an "Actions" heading at the foot
+  of the page with their boxes. `keep` skips the tidying; `reflow` keeps the old
+  top-to-bottom rewrite.
+- Spelling and slips of the pen are fixed line by line before redrawing (a short extra
+  Claude call). Lines that start a little right of the page's margin line start just right of it; a line
+  never runs off the page; sideways writing (Claude reports how far each line is turned)
+  stays sideways, one line per column; a line never pulls in the line below through a
+  descender, and no ink is ever dropped when a line is split.
+- New option `clean_keep_original` (off by default): the marked page stays as you wrote it
+  and the clean page is added right after it, on the same template. Titles, keywords and
+  links on later pages move with their pages.
+- New option `clean_notebooks`: clean only these notebooks (names without `.note`); marks in
+  any other notebook are ignored and reported. Empty cleans every notebook.
+- Page previews now leave the inside of drawn boxes and loops white.
+
 ## 0.13.0
 
 - Clean-up (off by default; new options `clean_up` and `clean_quiet_minutes`): draw a small

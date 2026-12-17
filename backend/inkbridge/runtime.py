@@ -224,7 +224,20 @@ def build_cleanup(s: Settings, state):
         has_full_access=lambda: has_full_access(TokenStore(s.oauth_token_path).load()),
         font=handwriting_font_loader(s, needed=True),
         quiet_seconds=s.clean_quiet_minutes * 60,
+        labeller=_layout_reader(s),
+        tidy=s.clean_layout == "tidy",
+        notebooks=s.clean_notebooks,
+        keep_original=s.clean_keep_original,
     )
+
+
+def _layout_reader(s: Settings):
+    """Claude reading a page's layout, when clean-up should keep it."""
+    if s.clean_layout == "reflow" or not s.anthropic_api_key:
+        return None
+    from inkbridge.ai.layout import ClaudeLayout
+
+    return ClaudeLayout(api_key=s.anthropic_api_key, model=s.claude_model)
 
 
 def build_todoist(s: Settings, state):

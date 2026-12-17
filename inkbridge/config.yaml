@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.13.0"
+version: "0.14.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -50,6 +50,9 @@ options:
   handwriting_font: ""
   clean_up: false
   clean_quiet_minutes: 10
+  clean_layout: tidy
+  clean_notebooks: []
+  clean_keep_original: false
   annotations: true
   auto_apply: high
   preferences: true
@@ -89,6 +92,14 @@ schema:
   # Needs handwriting_font, and Drive connected again with full access (open /drive).
   clean_up: bool
   clean_quiet_minutes: int(1,1440)
+  # tidy: each line redrawn where you wrote it, arrows kept, gaps closed, to-dos gathered under
+  # "Actions". keep: the same without tidying. reflow: top to bottom.
+  clean_layout: list(tidy|keep|reflow)
+  # Only clean these notebooks (names without .note); empty = all. Marks elsewhere are ignored.
+  clean_notebooks:
+    - str
+  # Keep the original page and add the clean one right after it.
+  clean_keep_original: bool
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
   # Apply a proposed edit at once when Claude's confidence is at least this (undo with

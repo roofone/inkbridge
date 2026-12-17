@@ -98,6 +98,32 @@ class Stroke:
     def status(self) -> int:
         return struct.unpack_from("<i", self.raw, self._offsets()[0] + 8)[0]
 
+    def moved(self, dx: float, dy: float) -> Stroke:
+        """The same stroke shifted by (dx, dy) page pixels: points, box and outline."""
+        r = bytearray(self.raw)
+        n = struct.unpack_from("<I", r, 0xD4)[0]
+        for i in range(n):
+            y, x = struct.unpack_from("<2i", r, 0xD8 + 8 * i)
+            struct.pack_into("<2i", r, 0xD8 + 8 * i, round(y + dy * SCALE), round(x - dx * SCALE))
+        box = list(struct.unpack_from("<6i", r, 0x64))
+        struct.pack_into("<6i", r, 0x64,
+                         *[round(v + (dx if k % 2 == 0 else dy)) for k, v in enumerate(box)])
+        _, q = self._offsets()
+        k = struct.unpack_from("<I", r, q)[0]
+        q += 4
+        for _ in range(k if k <= 1000 else 0):
+            m = struct.unpack_from("<I", r, q)[0]
+            for j in range(m):
+                x, y = struct.unpack_from("<2f", r, q + 4 + 8 * j)
+                struct.pack_into("<2f", r, q + 4 + 8 * j, x + dx, y + dy)
+            q += 4 + 8 * m
+        return Stroke(bytes(r))
+
+    @property
+    def seq(self) -> int:
+        """The stroke's sequence number on the page."""
+        return struct.unpack_from("<I", self.raw, self._offsets()[0] + 16)[0]
+
     @property
     def points(self) -> list[tuple[float, float]]:
         """Centre line in page pixels."""
@@ -195,13 +221,30 @@ def make_stroke(
 
 
 def render(strokes: list[Stroke], size: tuple[int, int] = (PAGE_W, PAGE_H)):
-    """The page as the tablet draws it from these strokes: black on white (PIL "L")."""
+    """The page as the tablet draws it from these strokes: black on white (PIL "L").
+
+    A stroke's outline rings are filled even-odd, so an inner ring (the inside of a drawn box
+    or loop) stays white."""
+    import numpy as np
     from PIL import Image, ImageDraw
 
-    img = Image.new("L", size, 255)
-    d = ImageDraw.Draw(img)
+    ink = np.zeros((size[1], size[0]), bool)
     for s in strokes:
-        if s.drawn:
-            for ring in s.rings:
-                d.polygon(ring, fill=0)
-    return img
+        if not s.drawn:
+            continue
+        rings = s.rings
+        xs = [x for r in rings for x, _ in r]
+        ys = [y for r in rings for _, y in r]
+        x0, y0 = max(0, int(min(xs))), max(0, int(min(ys)))
+        x1, y1 = min(size[0], int(max(xs)) + 2), min(size[1], int(max(ys)) + 2)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        mask = np.zeros((y1 - y0, x1 - x0), bool)
+        for ring in rings:
+            if len(ring) < 3:
+                continue
+            im = Image.new("1", (x1 - x0, y1 - y0), 0)
+            ImageDraw.Draw(im).polygon([(x - x0, y - y0) for x, y in ring], fill=1)
+            mask ^= np.array(im)
+        ink[y0:y1, x0:x1] |= mask
+    return Image.fromarray(np.where(ink, 0, 255).astype(np.uint8), "L")

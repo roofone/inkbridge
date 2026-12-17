@@ -407,6 +407,9 @@ Update the app (step 7), then on the **Configuration** tab:
 | `handwriting_font` | Drive link or file ID of the font from `inkbridge font-build`. Put the file in a folder InkBridge's service account can read, such as the Supernote Note folder. |
 | `clean_up` | `true` lets you clean up pages: a circled **c** in a page's bottom-right corner (or the **Clean up** box on its record) rewrites the page in your font, in place. Needs `handwriting_font` and Drive connected with full access. See "Clean up handwritten pages". |
 | `clean_quiet_minutes` | Only rewrite a notebook that hasn't changed for this long (default 10). |
+| `clean_layout` | `tidy` (default): each line is redrawn where you wrote it, arrows and drawings stay as drawn, blank lines close up, left edges line up and to-dos with a drawn checkbox gather under "Actions" at the foot. `keep`: the same without tidying. Both need `anthropic_api_key`. `reflow`: the transcript is written top to bottom. |
+| `clean_notebooks` | Clean only these notebooks (names without `.note`, case ignored). Marks in other notebooks are ignored and show as failed on the status page. Empty (default) = every notebook. |
+| `clean_keep_original` | `false` (default): the marked page is rewritten in place. `true`: the marked page stays and the clean page is added right after it, on the same template. Useful while testing. |
 
 **Save** and **Restart**.
 
@@ -533,7 +536,8 @@ the same notebook, as pen strokes you can still lasso and erase (ADR 0013).
    page you want cleaned. (Or tick **Clean up** on the page's record in Notion, after fixing
    any transcription mistakes there.)
 4. After the next check, once the notebook has been left alone for 10 minutes, the page is
-   rewritten from its transcript. The original notebook (zipped) and the page scan are in
+   rewritten from its transcript: each line where you wrote it (at its angle if you wrote it
+   turned), with your arrows, boxes and sketches left exactly as drawn. The original notebook (zipped) and the page scan are in
    the record's **Original** column. To undo, download that zip and put the .note back in
    the Supernote folder on Drive.
 

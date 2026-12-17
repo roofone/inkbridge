@@ -131,6 +131,30 @@ def test_replace_ink_changes_only_the_marked_page():
     assert len(S.read_strokes(after.pages[1].totalpath)) == len(new_strokes)
 
 
+def test_keep_original_adds_the_clean_page_after_it():
+    a = NotebookAuthor(equipment="N5", seed=3)
+    for i in range(3):
+        st = [_line(200, 300 + 100 * i, 900, 1)]
+        a.add_page(background="ruled", main_image=S.render(st))
+        a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    a.add_keyword(2, "later")  # on the page after the marked one: must move with it
+    data = a.to_bytes()
+    nb = load(io.BytesIO(data))
+    target = nb.pages[1].page_id
+    new_strokes, image = hs.text_to_strokes("clean", FONT)
+    after = load(io.BytesIO(replace_ink(data, {target: (new_strokes, image)},
+                                        keep_original=True)))
+    ids = [p.page_id for p in after.pages]
+    assert len(ids) == 4 and len(set(ids)) == 4
+    assert ids[:2] == [p.page_id for p in nb.pages[:2]] and ids[3] == nb.pages[2].page_id
+    for old, new in ((0, 0), (1, 1), (2, 3)):  # originals untouched, the marked one too
+        assert after.pages[new].totalpath == nb.pages[old].totalpath
+        assert after.pages[new].layers[0].content == nb.pages[old].layers[0].content
+    assert after.pages[2].style == nb.pages[1].style
+    assert len(S.read_strokes(after.pages[2].totalpath)) == len(new_strokes)
+    assert [after.pages[k.page_number].page_id for k in after.keywords] == [ids[3]]
+
+
 def test_replace_ink_refuses_unknown_pages_and_other_tablets():
     data = _notebook(1)
     with pytest.raises(RewriteError):
@@ -293,3 +317,75 @@ def test_sync_alone_never_writes_the_notebook(publisher):
     drive = DriveNotebooks(_notebook(1))
     _setup(publisher, drive)
     assert drive.writes == []
+
+
+class DrawingLabeller:
+    """Calls every group of strokes a drawing, so the page keeps its ink."""
+
+    def __init__(self):
+        self.seen = 0
+
+    def label(self, png, transcript):
+        self.seen += 1
+        return [{"ids": [0], "kind": "drawing"}]
+
+    def drawn(self, png):
+        return []
+
+
+def test_layout_reader_keeps_drawings_in_place(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    before = load(io.BytesIO(drive.data))
+    state, _ = _setup(publisher, drive)
+    lab = DrawingLabeller()
+    p = _pass(state, publisher, drive)
+    p.labeller = lab
+    out = p.run()
+    assert (out.cleaned, out.failed) == (1, 0), out.messages
+    assert lab.seen == 1
+    after = load(io.BytesIO(drive.data))
+    assert [s.raw for s in S.read_strokes(after.pages[0].totalpath)] == \
+        [s.raw for s in S.read_strokes(before.pages[0].totalpath)]
+
+
+class BrokenLabeller(DrawingLabeller):
+    def label(self, png, transcript):
+        raise ValueError("no JSON in the reply")
+
+
+def test_unreadable_layout_fails_the_page_without_writing(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, archived = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+    p.labeller = BrokenLabeller()
+    out = p.run()
+    assert (out.cleaned, out.failed) == (0, 1)
+    assert "layout" in out.messages[0]
+    assert not drive.writes and not archived
+
+
+def test_clean_up_only_in_listed_notebooks(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, archived = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+    p.notebooks = {"another notebook"}
+    out = p.run()
+    assert (out.cleaned, out.failed) == (0, 1)
+    assert "clean_notebooks" in out.messages[0]
+    assert not drive.writes and not archived and state.pending_cleanups() == []
+
+
+def test_keep_original_pass_adds_a_page(publisher):
+    drive = DriveNotebooks(_notebook(2))
+    before = load(io.BytesIO(drive.data))
+    state, _ = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+    p.notebooks = {"my notebook"}
+    p.keep_original = True
+    out = p.run()
+    assert (out.cleaned, out.failed) == (1, 0), out.messages
+    after = load(io.BytesIO(drive.data))
+    assert len(after.pages) == 3
+    assert after.pages[0].totalpath == before.pages[0].totalpath
+    assert after.pages[2].page_id == before.pages[1].page_id
+    assert len(S.read_strokes(after.pages[1].totalpath)) > 5
