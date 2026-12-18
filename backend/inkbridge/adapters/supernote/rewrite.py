@@ -269,6 +269,38 @@ def remove_page(data: bytes, page_id: str) -> bytes:
     return out
 
 
+def only_page(data: bytes, page_id: str) -> bytes:
+    """A copy of the notebook holding just this page, with its own titles and keywords (links
+    are left out). It is what the clean-up archives: enough for undo, and small enough for
+    Notion's upload limit (5 MiB on the free plan) however big the notebook grows."""
+    nb = load(io.BytesIO(data))
+    index = next((i for i, p in enumerate(nb.pages) if p.page_id == page_id), None)
+    if index is None:
+        raise RewriteError("page not in the notebook any more")
+    author = NotebookAuthor.from_notebook(nb, upgrade_signature=False)
+    work = author._notebook
+    for attr in ("titles", "keywords", "links"):
+        items = getattr(work, attr, None)
+        if items is None:
+            continue
+        items[:] = [x for x in items if x.page_number == index and attr != "links"]
+        for item in items:
+            item.page_number = 0
+    work.pages[:] = [work.pages[index]]
+    work.metadata.pages[:] = [work.metadata.pages[index]]
+    work.pages[0]._page_index = 0
+    work.metadata.header.final_operation_page = 1
+    out = author.to_bytes()
+    after = load(io.BytesIO(out))
+    if [p.page_id for p in after.pages] != [page_id]:
+        raise RewriteError("the archive copy lost the page")
+    if nb.metadata.header.file_id != after.metadata.header.file_id:
+        raise RewriteError("notebook ID changed")
+    if not _same(nb.pages[index], after.pages[0]):
+        raise RewriteError("the archive copy of the page isn't the same")
+    return out
+
+
 def restore_page(data: bytes, page_id: str, original: bytes) -> bytes:
     """The notebook with one page's ink (strokes, layers, recognition) put back as it is in
     `original` (the archived notebook from before clean-up). Every other page is checked to
