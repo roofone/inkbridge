@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.1
+
+- Restructure: the date stays at the right end of the title's row, written as in the notes,
+  however Claude sets it off ("| 12/17/26", "- 12/17/26", "(12/17/26)"). No blank line right
+  under a section heading.
+- Restructure: the tablet's own stars (a hand-drawn ⭐ the tablet recognises) move onto the
+  redrawn star, so the page stays starred where the star now is.
+- Transcriber: knows today's date, so a year that reads one off (a 6 read as a 5) is read as
+  this year.
+
 ## 0.17.0
 
 - Clean-up: a line whose reading left words out (its ink holds clearly more letters than the

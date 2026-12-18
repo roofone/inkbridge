@@ -34,6 +34,8 @@ class PageMarks:
 
     titles: list[tuple[Box, int]] = field(default_factory=list)  # (box, level 1-3)
     keywords: list[tuple[str, Box | None]] = field(default_factory=list)
+    # Where the page's tablet stars (FIVESTAR) now are, in page order; None leaves them be.
+    stars: list[Box] | None = None
 
 
 def page_marks(nb, index: int) -> PageMarks:
@@ -111,9 +113,33 @@ def replace_ink(
     return out
 
 
+def _move_stars(page, boxes: list[Box]) -> None:
+    """The page's tablet stars (FIVESTAR: "x1,y1,...,x5,y5,flag") moved and scaled onto
+    `boxes`, in order; stars with no box are dropped. A star can't be made from nothing (the
+    flag's meaning is unknown), so only as many as the page had are kept."""
+    out = []
+    for entry, (x0, y0, x1, y1) in zip(list(page.metadata.five_star or []), boxes, strict=False):
+        parts = str(entry).split(",")
+        try:
+            nums = [float(v) for v in parts[:10]]
+        except ValueError:
+            continue
+        if len(nums) != 10:
+            continue
+        xs, ys = nums[0::2], nums[1::2]
+        w, h = max(1.0, max(xs) - min(xs)), max(1.0, max(ys) - min(ys))
+        pts = []
+        for x, y in zip(xs, ys, strict=True):
+            pts += [round(x0 + (x - min(xs)) / w * (x1 - x0)), round(y0 + (y - min(ys)) / h * (y1 - y0))]
+        out.append(",".join([*map(str, pts), *parts[10:]]))
+    page.metadata.five_star = out
+
+
 def _set_marks(author: NotebookAuthor, index: int, marks: PageMarks, image: Image.Image) -> None:
     """The page's titles and keywords become `marks`; a title's bitmap is cut from `image`."""
     work = author._notebook
+    if marks.stars is not None:
+        _move_stars(work.pages[index], marks.stars)
     work.titles[:] = [t for t in work.titles if t.page_number != index]
     work.keywords[:] = [k for k in work.keywords if k.page_number != index]
     ink = image.convert("L")
