@@ -42,7 +42,14 @@ from inkbridge.adapters.supernote.rewrite import (
 from inkbridge.adapters.supernote.strokes import read_strokes
 from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
-from inkbridge.rendering.relayout import LayoutError, read_layout, relayout
+from inkbridge.rendering.relayout import (
+    LayoutError,
+    margin_line,
+    read_layout,
+    relayout,
+    ruled_lines,
+    writing_rules,
+)
 
 log = logging.getLogger(__name__)
 
@@ -157,13 +164,17 @@ class CleanupPass:
         else the transcript top to bottom. `restructure`: the notes reorganised by Claude,
         written top to bottom."""
         if style == "restructure":
+            scan = Image.open(io.BytesIO(render_page_png(nb, index)))
+            rules, step = writing_rules(ruled_lines(scan))
+            margin = margin_line(scan)
             reorganise = getattr(self.labeller, "restructure", None)
             if reorganise is not None:
                 try:
-                    text = reorganise(text)
+                    text = reorganise(text, max_lines=len(rules) or 30)
                 except (ValueError, KeyError, TypeError) as exc:
                     raise LayoutError(f"couldn't reorganise the notes: {exc}") from exc
-            return text_to_strokes(text, font)
+            return text_to_strokes(text, font, rules=rules, step=step,
+                                   left=None if margin is None else margin + 28)
         if self.labeller is None:
             return text_to_strokes(text, font)
         ink = [s for s in read_strokes(nb.pages[index].totalpath) if s.drawn]

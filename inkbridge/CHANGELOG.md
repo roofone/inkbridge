@@ -6,7 +6,8 @@
   new "Restructure" box in Notion) and the page is rewritten as tidy notes instead of
   keeping its layout: a title, the points grouped under headings, then Decisions, Actions
   and Open questions. Claude only reorganises the page's own transcript; nothing is dropped
-  or added. Written top to bottom in the handwriting font. Same safeguards as clean-up.
+  or added. Written in the handwriting font, one line per ruled line of the page's
+  template (Claude is asked to fit the page's lines). Same safeguards as clean-up.
 - Words the transcription isn't sure of get " (?)" after them, in Notion and on clean pages.
   `[illegible]` is now kept for words with no reasonable guess.
 - Circled numbers (① ② ③) are written as a number in a circle; the handwriting font has no

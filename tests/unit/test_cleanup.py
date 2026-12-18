@@ -475,8 +475,9 @@ class RestructureLabeller(DrawingLabeller):
         self.reply = reply
         self.given: list[str] = []
 
-    def restructure(self, markdown):
+    def restructure(self, markdown, max_lines=30):
         self.given.append(markdown)
+        self.max_lines = max_lines
         if not self.reply:
             raise ValueError("empty reply")
         return self.reply
@@ -534,3 +535,15 @@ def test_circled_numbers_are_drawn_even_without_the_glyph():
     im = Image.new("L", (400, 120), 0)
     draw_text(ImageDraw.Draw(im), (10, 10), "\u2460", f)
     assert im.getbbox() is not None and text_length("\u2460 a", f) > text_length("a", f)
+
+
+def test_restructured_lines_sit_on_the_ruled_lines():
+    from inkbridge.rendering.handstrokes import layout_ruled, lines_from_markdown
+
+    rules = [300 + 100 * i for i in range(20)]
+    img = layout_ruled(lines_from_markdown("# Title\n\n- one\n- two"), FONT, rules, 100.0)
+    ink = np.array(img) > 127
+    rows = np.nonzero(ink.any(axis=1))[0]
+    # the text's bottom sits just above a rule, and nothing is written above the first rule
+    assert rows.min() > 300 - 100 and any(0 < r - rows.max() < 40 for r in rules)
+    assert layout_ruled(lines_from_markdown("\n".join(["- x"] * 30)), FONT, rules, 100.0) is None

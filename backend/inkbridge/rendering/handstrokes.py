@@ -119,9 +119,9 @@ def lines_from_markdown(markdown: str) -> list[Line]:
     return out
 
 
-def _wrap(lines: list[Line], font_bytes: bytes, size: int) -> list[tuple[Line, str, object]]:
-    """Each line broken to fit the page width, with the font to draw it in."""
-    width = PAGE_W - 2 * MARGIN_X
+def _wrap(lines: list[Line], font_bytes: bytes, size: int,
+          width: int = PAGE_W - 2 * MARGIN_X) -> list[tuple[Line, str, object]]:
+    """Each line broken to fit `width`, with the font to draw it in."""
     fonts: dict[float, ImageFont.FreeTypeFont] = {}
     out = []
     for line in lines:
@@ -288,11 +288,56 @@ def _outline(points, width: int):
     return ring, has_hole
 
 
-def text_to_strokes(markdown: str, font_bytes: bytes, size: int = 76) -> tuple[list[Stroke], Image.Image]:
+def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: float,
+                 left: int | None = None, size: int = 76) -> Image.Image | None:
+    """The text written one line per ruled line, sitting on it, from the top rule down; a
+    blank line skips a rule. None when it won't fit the page's rules even without the blank
+    rules and at the smallest size."""
+    if not rules or step <= 0:
+        return None
+    x0 = left if left is not None else MARGIN_X
+    width = PAGE_W - MARGIN_X - x0
+    size = min(size, round(step * 0.72))
+    while True:
+        rows = _wrap(lines, font_bytes, size, width)
+        for gaps in (True, False):
+            plan = []
+            for row in rows:
+                if row[1]:
+                    plan.append(row)
+                elif gaps and plan and plan[-1] is not None:
+                    plan.append(None)
+            while plan and plan[-1] is None:
+                plan.pop()
+            if len(plan) <= len(rules):
+                break
+        else:
+            if size <= MIN_SIZE:
+                return None
+            size = max(MIN_SIZE, size - 6)
+            continue
+        break
+    img = Image.new("L", (PAGE_W, PAGE_H), 0)
+    d = ImageDraw.Draw(img)
+    lift = max(4, round(step * 0.08))
+    for rule, row in zip(rules, plan):
+        if row is None:
+            continue
+        line, text, f = row
+        top = rule - lift - f.getmetrics()[0]
+        draw_text(d, (x0 + line.indent * size, top), text, f)
+    return img
+
+
+def text_to_strokes(markdown: str, font_bytes: bytes, size: int = 76, rules: list[int] | None = None,
+                    step: float = 0.0, left: int | None = None) -> tuple[list[Stroke], Image.Image]:
     """Strokes writing the transcript in the font, and the page as they draw it (for the
-    page bitmap). Raises TooLong if it won't fit one page."""
+    page bitmap). With the template's ruled lines (`rules`, spaced `step`), each line sits
+    on one, starting at `left`. Raises TooLong if it won't fit one page."""
     lines = lines_from_markdown(markdown)
-    img = layout(lines, font_bytes, size)
+    img = layout_ruled(lines, font_bytes, rules or [], step, left, size) if rules else None
+    if img is None:
+        img = layout(lines, font_bytes, size)
     return ink_to_strokes(np.array(img) > 127)
 
 

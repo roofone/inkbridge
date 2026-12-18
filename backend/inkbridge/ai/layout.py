@@ -65,7 +65,8 @@ master note-taker would, as a clean page in Markdown:
   "## Actions" (as "- [ ] " checkboxes, ticked ones as "- [x] "), "## Open questions".
 - Nothing dropped and nothing invented: every fact, name, number and question stays. Tighten
   wording only where the meaning is unchanged. Keep every " (?)" and [illegible] as written.
-- Short enough for one notebook page: about 30 lines at most.
+- Short enough for one notebook page: {max_lines} lines at most, counting blank lines.
+  Combine short related points onto one line rather than drop anything.
 Reply with the Markdown only.
 ---
 {notes}"""
@@ -106,12 +107,13 @@ class ClaudeLayout:
         out = _json(self._ask(image_png, DRAWN_PROMPT), "[", "]")
         return [n for n in out if isinstance(n, int)]
 
-    def restructure(self, markdown: str) -> str:
-        """The notes reorganised as a note-taker would (Markdown)."""
+    def restructure(self, markdown: str, max_lines: int = 30) -> str:
+        """The notes reorganised as a note-taker would (Markdown), in at most `max_lines`
+        lines (the page's ruled lines)."""
         response = self.client.messages.create(
             model=self.model,
             max_tokens=4000,
-            messages=[{"role": "user", "content": RESTRUCTURE_PROMPT.format(notes=markdown)}],
+            messages=[{"role": "user", "content": RESTRUCTURE_PROMPT.format(notes=markdown, max_lines=max_lines)}],
         )
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
         text = text.strip().removeprefix("```markdown").removeprefix("```").removesuffix("```")

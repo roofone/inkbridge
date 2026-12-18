@@ -121,6 +121,8 @@ match). Before writing, the notebook as it is now is archived on the marked page
 `[restructure]`) or the record's "Restructure" box queues the page with style `restructure`
 in the `cleanups` table. Instead of the layout pass, one text-only Claude call reorganises
 the transcript (title, grouped headings, then Decisions / Actions / Open questions; told to
-drop and invent nothing) and the result is written top to bottom. Everything else (archive,
+drop and invent nothing, and to fit the page's ruled lines) and the result is written one
+line per ruled line (`handstrokes.layout_ruled`), from the margin line; a page with no rules,
+or text that won't fit them, is written top to bottom instead. Everything else (archive,
 quiet/md5 checks, `clean_keep_original`, `clean_notebooks`, undo) is the same. Unsure words
 carry " (?)" from the transcriber and are written onto the page as they are.
