@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.0
+
+- Restructured clean-up: draw a circled r in the bottom-right corner (or tick the record's
+  new "Restructure" box in Notion) and the page is rewritten as tidy notes instead of
+  keeping its layout: a title, the points grouped under headings, then Decisions, Actions
+  and Open questions. Claude only reorganises the page's own transcript; nothing is dropped
+  or added. Written top to bottom in the handwriting font. Same safeguards as clean-up.
+- Words the transcription isn't sure of get " (?)" after them, in Notion and on clean pages.
+  `[illegible]` is now kept for words with no reasonable guess.
+
 ## 0.15.0
 
 - Undo a clean-up: draw a circled u in the bottom-right corner of the clean page, or tick

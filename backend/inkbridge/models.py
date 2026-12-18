@@ -94,23 +94,25 @@ def _plain(text: str) -> str:
 CLEAN_MARK = "[clean up]"
 # ... and with this line when it carries a circled "u" there: undo the page's clean-up.
 UNDO_MARK = "[undo clean up]"
+# ... and with this line for a circled "r": clean up, reorganised as a note-taker would.
+RESTRUCTURE_MARK = "[restructure]"
+_MARKS = (CLEAN_MARK, UNDO_MARK, RESTRUCTURE_MARK)
 
 
-def split_marks(markdown: str) -> tuple[str, bool, bool]:
-    """(markdown without the mark lines, clean-up asked for, undo asked for)."""
+def split_marks(markdown: str) -> tuple[str, set[str]]:
+    """(markdown without the mark lines at its end, the marks found)."""
     lines = markdown.rstrip().splitlines()
     found: set[str] = set()
-    while lines and (tail := lines[-1].strip().lower().strip("`")) in (CLEAN_MARK, UNDO_MARK):
+    while lines and (tail := lines[-1].strip().lower().strip("`")) in _MARKS:
         lines.pop()
         found.add(tail)
-    text = "\n".join(lines).rstrip() if found else markdown
-    return text, CLEAN_MARK in found, UNDO_MARK in found
+    return ("\n".join(lines).rstrip() if found else markdown), found
 
 
 def split_clean_mark(markdown: str) -> tuple[str, bool]:
     """(markdown without the clean-up line, whether it was there)."""
-    text, clean, _ = split_marks(markdown)
-    return text, clean
+    text, found = split_marks(markdown)
+    return text, CLEAN_MARK in found
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,7 @@ class Transcript:
     model: str | None = None
     clean_up: bool = False  # the page carries the circled-c clean-up mark
     undo_clean: bool = False  # the page carries the circled-u undo mark
+    restructure: bool = False  # the page carries the circled-r restructure mark
 
     @property
     def highlights(self) -> list[str]:

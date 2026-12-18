@@ -117,3 +117,10 @@ back from the archived notebook named in the record (`rewrite.restore_page`, tem
 match). Before writing, the notebook as it is now is archived on the marked page's record
 (`... undo.zip`), and the same quiet/md5 checks run as for clean-up.
 
+**Restructure** (0.16.0). A circled r bottom-right (the transcriber ends with
+`[restructure]`) or the record's "Restructure" box queues the page with style `restructure`
+in the `cleanups` table. Instead of the layout pass, one text-only Claude call reorganises
+the transcript (title, grouped headings, then Decisions / Actions / Open questions; told to
+drop and invent nothing) and the result is written top to bottom. Everything else (archive,
+quiet/md5 checks, `clean_keep_original`, `clean_notebooks`, undo) is the same. Unsure words
+carry " (?)" from the transcriber and are written onto the page as they are.

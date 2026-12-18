@@ -395,8 +395,9 @@ def test_keep_original_pass_adds_a_page(publisher):
 
 # --- undo --------------------------------------------------------------------------------
 def test_undo_mark_is_split_off():
-    assert split_marks("# N\n\n[undo clean up]") == ("# N", False, True)
-    assert split_marks("# N\n[clean up]") == ("# N", True, False)
+    assert split_marks("# N\n\n[undo clean up]") == ("# N", {"[undo clean up]"})
+    assert split_marks("# N\n[clean up]") == ("# N", {"[clean up]"})
+    assert split_marks("# N\n[restructure]") == ("# N", {"[restructure]"})
     from inkbridge.ai.transcriber import PROMPT
 
     assert "[undo clean up]" in PROMPT
@@ -459,3 +460,66 @@ def test_undo_without_a_clean_up_fails_cleanly(publisher):
     out = _pass(state, publisher, drive).run()
     assert any("no clean-up of this page" in m for m in out.messages)
     assert out.undone == 0
+
+
+# --- restructured clean-up and unsure words ----------------------------------------------
+def test_prompt_asks_for_restructure_mark_and_unsure_words():
+    from inkbridge.ai.transcriber import PROMPT
+
+    assert "[restructure]" in PROMPT and "(?)" in PROMPT
+
+
+class RestructureLabeller(DrawingLabeller):
+    def __init__(self, reply="# Notes\n\n## Topic\n- clean me (?)\n\n## Actions\n- [ ] call"):
+        super().__init__()
+        self.reply = reply
+        self.given: list[str] = []
+
+    def restructure(self, markdown):
+        self.given.append(markdown)
+        if not self.reply:
+            raise ValueError("empty reply")
+        return self.reply
+
+
+class RestructureTranscriber:
+    def transcribe(self, page, png):
+        return Transcript("# Page 1\n\nclean me", "test", restructure=True)
+
+
+def test_circled_r_queues_a_restructured_clean_up(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state = StateStore(":memory:")
+    SyncEngine(drive, publisher, RestructureTranscriber(), state).run()
+    (req,) = state.pending_cleanups()
+    assert req["style"] == "restructure"
+
+
+def test_restructure_box_rewrites_the_notes_top_to_bottom(publisher):
+    drive = DriveNotebooks(_notebook(2))
+    state, _ = _setup(publisher, drive)
+    second = next(pid for pid, p in publisher.pages.items() if p["text"].startswith("# Page 2"))
+    publisher.restructure_requests = lambda: [second]
+    lab = RestructureLabeller()
+    p = _pass(state, publisher, drive)
+    p.labeller = lab
+    out = p.run()
+    assert (out.cleaned, out.failed) == (2, 0), out.messages
+    assert lab.given == ["# Page 2\n\nclean me"]  # only page 2 is restructured
+    assert lab.seen == 1  # page 1 (circled c) still keeps its layout
+    after = load(io.BytesIO(drive.data))
+    assert len(S.read_strokes(after.pages[1].totalpath)) > 5
+
+
+def test_failed_restructure_writes_nothing(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state = StateStore(":memory:")
+    SyncEngine(drive, publisher, RestructureTranscriber(), state).run()
+    publisher.archive_original = lambda *a, **k: publisher._tick()
+    publisher.clean_requests = list
+    publisher.undo_requests = list
+    p = _pass(state, publisher, drive)
+    p.labeller = RestructureLabeller(reply="")
+    out = p.run()
+    assert (out.cleaned, out.failed) == (0, 1)
+    assert "reorganise" in out.messages[0] and not drive.writes

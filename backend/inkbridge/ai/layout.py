@@ -20,7 +20,8 @@ Sort every numbered box into items. Reply with JSON only: a list of
   even when they sit on the same ruled line. "text" is the words the writer meant, spelled
   correctly. Start from the transcript, but it copies slips of the pen and misreads (a
   dropped or swapped letter that makes a different word or no word): write the word that
-  fits the sentence instead. Never reword or rephrase. Leave out list marks (dashes, bullets,
+  fits the sentence instead. Never reword or rephrase. Keep a " (?)" the transcript puts after
+  a word it was unsure of. Leave out list marks (dashes, bullets,
   circled numbers), arrows and checkboxes drawn before the words: when one shares a box with
   the words, that box goes in "mixed" so the mark is kept as drawn.
 - "angle" (text only): how far the line is turned, in degrees clockwise: 0 for level
@@ -48,9 +49,26 @@ DRAWN_PROMPT = (
 PROOF_PROMPT = """These are lines of a handwritten note, already read from the page. Proofread
 them for a clean copy: fix spelling mistakes, slips of the pen and misread words, including a
 slip that is itself a real word but doesn't fit the sentence. Never reword, rephrase, add or
-drop words, and keep each line's words on that line. Reply with JSON only: the list of lines,
+drop words, and keep each line's words on that line. Keep every " (?)" mark (it flags a word
+that may be misread); when you are sure of the right word, write it without the mark. Reply with JSON only: the list of lines,
 same count and order.
 {lines}"""
+
+
+RESTRUCTURE_PROMPT = """These are handwritten notes, already transcribed. Rewrite them as a
+master note-taker would, as a clean page in Markdown:
+- A "# " title (with the date, if the notes have one) and, when clear, one line of context
+  (who or what the page is about).
+- Related points grouped under short "## " headings, even when they were written in different
+  places on the page; bullets and indented sub-bullets; arrows become "→ " lines.
+- At the end, only the sections that have content, in this order: "## Decisions",
+  "## Actions" (as "- [ ] " checkboxes, ticked ones as "- [x] "), "## Open questions".
+- Nothing dropped and nothing invented: every fact, name, number and question stays. Tighten
+  wording only where the meaning is unchanged. Keep every " (?)" and [illegible] as written.
+- Short enough for one notebook page: about 30 lines at most.
+Reply with the Markdown only.
+---
+{notes}"""
 
 
 def _json(text: str, open_: str, close: str):
@@ -87,6 +105,19 @@ class ClaudeLayout:
     def drawn(self, image_png: bytes) -> list[int]:
         out = _json(self._ask(image_png, DRAWN_PROMPT), "[", "]")
         return [n for n in out if isinstance(n, int)]
+
+    def restructure(self, markdown: str) -> str:
+        """The notes reorganised as a note-taker would (Markdown)."""
+        response = self.client.messages.create(
+            model=self.model,
+            max_tokens=4000,
+            messages=[{"role": "user", "content": RESTRUCTURE_PROMPT.format(notes=markdown)}],
+        )
+        text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
+        text = text.strip().removeprefix("```markdown").removeprefix("```").removesuffix("```")
+        if not text.strip():
+            raise ValueError("empty restructured notes")
+        return text.strip()
 
     def proofread(self, lines: list[str]) -> list[str]:
         """The lines with spelling and slips fixed (same count), or unchanged on a bad reply."""
