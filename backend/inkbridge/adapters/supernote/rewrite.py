@@ -206,6 +206,26 @@ def _copy_after(author: NotebookAuthor, index: int):
     return page
 
 
+def _label(item) -> str:
+    text = getattr(item, "keyword", None)
+    return repr(text) if text is not None else "?"
+
+
+def _difference(before, old: list, new: list) -> str:
+    """Which items went missing or appeared, by page number in the original notebook, for
+    the failure message (e.g. "p30 'Abacus' missing")."""
+    pos = {p.page_id: i + 1 for i, p in enumerate(before.pages)}
+    gone, extra = list(old), []
+    for item in new:
+        if item in gone:
+            gone.remove(item)
+        else:
+            extra.append(item)
+    parts = [f"p{pos.get(pid, '+')} {label} missing" for pid, label in gone]
+    parts += [f"p{pos.get(pid, '+')} {label} new" for pid, label in extra]
+    return ", ".join(parts[:6]) or "moved"
+
+
 def _verify(before, after, changed: set[int], added: dict[int, str] | None = None) -> None:
     added = added or {}
     # Where each original page sits in the new file.
@@ -222,13 +242,15 @@ def _verify(before, after, changed: set[int], added: dict[int, str] | None = Non
     # titles and keywords may change only on rewritten and added pages; links never
     free = {before.pages[i].page_id for i in changed} | set(added.values())
     for attr in ("titles", "keywords", "links"):
-        old = [before.pages[x.page_number].page_id for x in getattr(before, attr, None) or []]
-        new = [after.pages[x.page_number].page_id for x in getattr(after, attr, None) or []]
+        old = [(before.pages[x.page_number].page_id, _label(x))
+               for x in getattr(before, attr, None) or []]
+        new = [(after.pages[x.page_number].page_id, _label(x))
+               for x in getattr(after, attr, None) or []]
         if attr != "links":
-            old = [p for p in old if p not in free]
-            new = [p for p in new if p not in free]
-        if sorted(old) != sorted(new):
-            raise RewriteError(f"{attr} changed")
+            old = [p for p in old if p[0] not in free]
+            new = [p for p in new if p[0] not in free]
+        if sorted(p for p, _ in old) != sorted(p for p, _ in new):
+            raise RewriteError(f"{attr} changed: " + _difference(before, old, new))
     for i, a in enumerate(before.pages):
         b = after.pages[where[i]]
         if a.style != b.style:
