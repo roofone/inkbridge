@@ -361,3 +361,28 @@ def test_a_sentence_carried_down_the_page_starts_each_line_together():
     ]
     R._sentence_lefts(plan)
     assert [p["left"] for p in plan] == [150.0, 150.0, 150.0, 300.0]  # a capital starts anew
+
+
+def test_a_descender_does_not_join_the_next_line():
+    # "3. Orig page" with a long g/p tail touching "removed." on the line below
+    cboxes = [(176, 890, 238, 959), (359, 901, 460, 965), (444, 930, 494, 1006),
+              (558, 916, 742, 1021), (389, 1001, 763, 1071)]
+    parts = R._split_rows([0, 1, 2, 3, 4], "3. Orig page removed.", cboxes)
+    assert [t for _, t in parts] == ["3. Orig page", "removed."]
+
+
+def _line(text, left, lo):
+    return {"it": R.Item("text", [], text), "left": left, "right": left + 600, "lo": lo,
+            "hi": lo + 60, "extra": []}
+
+
+def test_a_carried_on_line_hangs_under_the_list_text():
+    a, b = _line("3. Orig page returned & cleaned", 180, 900), _line("removed.", 390, 1000)
+    R._sentence_lefts([a, b])
+    R._to_margin([a, b], 100)
+    R._hang_lefts([a, b], lambda mark: 50.0)
+    assert a["left"] == 128 and b["left"] == 178
+    c, d = _line("This page should be cleaned", 180, 300), _line("and then undone", 400, 400)
+    R._sentence_lefts([c, d])
+    R._hang_lefts([c, d], lambda mark: 50.0)
+    assert d["left"] == c["left"] == 180

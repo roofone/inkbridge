@@ -8,7 +8,10 @@
   with each line's words resting on a rule. Lines are no longer shrunk because a descender
   touches the line below.
 - Tidy: a sentence carried on down the page, each line starting further right, starts every
-  line at the first line's left edge.
+  line at the first line's left edge, on the next rule down. Under a numbered or bulleted
+  line it starts under the text, not the number.
+- Clean-up: a descender (g, p) touching the line below no longer pulls that line's words
+  into its own line; words are shared out by word groups when they match the text.
 - Restructure: no filler headings ("Other", "Numbered points"), the writer's own opening
   words kept as the title, ↳ lines kept as sub-points, and side notes never joined to a
   sentence. The transcriber keeps a sentence whole when a side note sits beside it.

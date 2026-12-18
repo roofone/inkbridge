@@ -20,6 +20,7 @@ from __future__ import annotations
 import io
 import itertools
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -223,7 +224,8 @@ def _split_rows(ids, text, cboxes):
     big = [c for c in ids if cboxes[c][3] - cboxes[c][1] >= 0.35 * tall]
     for c in sorted(big, key=lambda c: (cboxes[c][1] + cboxes[c][3]) / 2):
         top, bottom = cboxes[c][1], cboxes[c][3]
-        if spans and top < spans[-1][1] and bottom > spans[-1][0]:
+        shared = min(bottom, spans[-1][1]) - max(top, spans[-1][0]) if spans else 0.0
+        if spans and shared >= 0.35 * min(bottom - top, tall):  # not just a descender
             rows[-1].append(c)
             spans[-1] = [min(spans[-1][0], top), max(spans[-1][1], bottom)]
         else:
@@ -242,6 +244,9 @@ def _split_rows(ids, text, cboxes):
         return [(ids, text)]  # one line written sloping down the page, word by word
     words = text.split()
     widths = [sum(cboxes[c][2] - cboxes[c][0] for c in r) for r in rows]
+    counts = [sum(1 for c in r if c in big) for r in rows]
+    if abs(sum(counts) - len(words)) <= max(2, len(words) // 4):
+        widths = counts  # about one group per word: share the words out by groups
     total = sum(widths) or 1
     out: list[tuple[list[int], str]] = []
     start = 0
@@ -342,9 +347,12 @@ class _Fonts:
         self.data = font_bytes
         self.cache: dict[int, ImageFont.FreeTypeFont] = {}
 
-    def text(self, text: str, size: int) -> Image.Image:
-        f = self.cache.get(size) or self.cache.setdefault(
+    def font(self, size: int) -> ImageFont.FreeTypeFont:
+        return self.cache.get(size) or self.cache.setdefault(
             size, ImageFont.truetype(io.BytesIO(self.data), size))
+
+    def text(self, text: str, size: int) -> Image.Image:
+        f = self.font(size)
         im = Image.new("L", (round(text_length(text, f)) + 2 * size, 3 * size), 0)
         draw_text(ImageDraw.Draw(im), (size, size), text, f)
         return im
@@ -480,6 +488,8 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
         _sentence_lefts(level)
         _even_lefts(level)
         _to_margin(level, margin_line(scan))
+        f = fonts.font(max(1, round(usual)))
+        _hang_lefts(level, lambda mark: text_length(mark, f))
     lines: list[_Line] = []
     for p in plan:
         # the page's usual size, unless written clearly bigger (smaller is usually a misread)
@@ -707,6 +717,23 @@ def _sentence_lefts(plan) -> None:
             continue
         b["right"] += a["left"] - b["left"]
         b["left"] = a["left"]
+        b["under"] = a  # _hang_lefts keeps it there once lefts are evened
+
+
+_LIST_MARK = re.compile(r"^(\d{1,2}[.)]|[a-z][.)]|[-*•□◆?→↳]|\[[ x]\])\s+")
+
+
+def _hang_lefts(plan, width) -> None:
+    """A carried-on line starts where the line above does, or under its text when that line
+    starts with a list mark ("3. Orig page ...": the next line starts under "Orig")."""
+    for b in sorted(plan, key=lambda p: p["lo"]):
+        a = b.pop("under", None)
+        if a is None:
+            continue
+        m = _LIST_MARK.match(a["it"].text.strip())
+        x = a["left"] + (width(m.group(0)) if m else 0.0)
+        b["right"] += x - b["left"]
+        b["left"] = x
 
 
 def _even_lefts(plan) -> None:
