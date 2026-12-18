@@ -71,7 +71,9 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   `clean_layout: tidy|keep`: Claude labels stroke groups text/drawing/mark; lines redrawn in
   place, drawings kept; tidy closes gaps and gathers checkbox lines under "Actions"), `adapters/supernote/rewrite.py` (replace one page's ink, or with
   `clean_keep_original` add a clean page after it; verify the rest is unchanged), `sync/cleanup.py` (the pass, run by the watcher after each sync).
-  `clean_notebooks` limits which notebooks are cleaned.
+  `clean_notebooks` limits which notebooks are cleaned. Undo: circled u
+  (`[undo clean up]`) or the "Undo clean-up" box; `rewrite.remove_page` / `restore_page`, the
+  `cleaned` + `undos` state tables.
   Trigger: circled c bottom-right (transcriber ends with `[clean up]`) or the record's
   "Clean up" box; original zipped into the "Original" column first. Needs full `drive` OAuth (asked for on /drive only while `clean_up` is on)
 - `config.py` settings from env, overridden by HA options in `/data/options.json`

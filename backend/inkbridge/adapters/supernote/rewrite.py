@@ -136,3 +136,90 @@ def _verify(before, after, changed: set[int], added: dict[int, str] | None = Non
         )
         if not same:
             raise RewriteError(f"page {i + 1} would change")
+
+
+# --- undo (ADR 0013) -------------------------------------------------------------------
+def remove_page(data: bytes, page_id: str) -> bytes:
+    """The notebook without the page (a clean page InkBridge added). Titles, keywords and
+    links on that page go with it; those on later pages move up one page with their pages.
+    Every other page is checked to be byte-for-byte the same."""
+    nb = load(io.BytesIO(data))
+    index = next((i for i, p in enumerate(nb.pages) if p.page_id == page_id), None)
+    if index is None:
+        raise RewriteError("page not in the notebook any more")
+    if len(nb.pages) < 2:
+        raise RewriteError("it is the notebook's only page")
+    author = NotebookAuthor.from_notebook(nb, upgrade_signature=False)
+    work = author._notebook
+    for attr in ("titles", "keywords", "links"):
+        items = getattr(work, attr, None)
+        if items is None:
+            continue
+        items[:] = [x for x in items if x.page_number != index]
+        for item in items:
+            if item.page_number > index:
+                item.page_number -= 1
+    del work.pages[index]
+    del work.metadata.pages[index]
+    for n, p in enumerate(work.pages):
+        p._page_index = n
+    work.metadata.header.final_operation_page = max(1, index)
+    out = author.to_bytes()
+    after = load(io.BytesIO(out))
+    kept = [p for p in nb.pages if p.page_id != page_id]
+    if [p.page_id for p in after.pages] != [p.page_id for p in kept]:
+        raise RewriteError("pages changed order")
+    if nb.metadata.header.file_id != after.metadata.header.file_id:
+        raise RewriteError("notebook ID changed")
+    for a, b in zip(kept, after.pages, strict=True):
+        if not _same(a, b):
+            raise RewriteError(f"page {after.pages.index(b) + 1} would change")
+    for attr in ("titles", "keywords", "links"):
+        old = sorted(nb.pages[x.page_number].page_id for x in getattr(nb, attr, None) or []
+                     if x.page_number != index)
+        new = sorted(after.pages[x.page_number].page_id for x in getattr(after, attr, None) or [])
+        if old != new:
+            raise RewriteError(f"{attr} changed")
+    return out
+
+
+def restore_page(data: bytes, page_id: str, original: bytes) -> bytes:
+    """The notebook with one page's ink (strokes, layers, recognition) put back as it is in
+    `original` (the archived notebook from before clean-up). Every other page is checked to
+    be byte-for-byte the same."""
+    nb = load(io.BytesIO(data))
+    old = load(io.BytesIO(original))
+    index = next((i for i, p in enumerate(nb.pages) if p.page_id == page_id), None)
+    src = next((p for p in old.pages if p.page_id == page_id), None)
+    if index is None:
+        raise RewriteError("page not in the notebook any more")
+    if src is None:
+        raise RewriteError("the archived notebook doesn't have this page")
+    if src.style != nb.pages[index].style:
+        raise RewriteError("the page's template changed since it was cleaned")
+    author = NotebookAuthor.from_notebook(nb, upgrade_signature=False)
+    page = author._notebook.pages[index]
+    if len(page.layers) != len(src.layers):
+        raise RewriteError("the page's layers changed since it was cleaned")
+    for mine, theirs in zip(page.layers, src.layers, strict=True):
+        mine.content = theirs.content
+    page.totalpath = src.totalpath
+    page.recogn_text = src.recogn_text
+    page.recogn_file = src.recogn_file
+    page.metadata.recogn_status = src.metadata.recogn_status
+    out = author.to_bytes()
+    after = load(io.BytesIO(out))
+    _verify(nb, after, {index})
+    if not _same(src, after.pages[index]):
+        raise RewriteError("the page didn't come back as it was")
+    return out
+
+
+def _same(a, b) -> bool:
+    return (
+        a.totalpath == b.totalpath
+        and a.recogn_text == b.recogn_text
+        and a.recogn_file == b.recogn_file
+        and len(a.layers) == len(b.layers)
+        and all(x.content == y.content for x, y in zip(a.layers, b.layers, strict=True))
+    )

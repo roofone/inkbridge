@@ -130,6 +130,22 @@ CREATE TABLE IF NOT EXISTS cleanups (
     requested_at   TEXT NOT NULL,
     updated_at     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cleaned (
+    out_key      TEXT PRIMARY KEY,             -- the clean page: the page itself, or the page added
+    original_key TEXT NOT NULL,                -- the page that was marked
+    mode         TEXT NOT NULL,                -- replaced (in place) | added (after the original)
+    archive      TEXT,                         -- name of the archived notebook in "Original"
+    status       TEXT NOT NULL,                -- live | undone
+    cleaned_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS undos (
+    sync_key     TEXT PRIMARY KEY,             -- the page whose clean-up to undo
+    via          TEXT NOT NULL,                -- mark (circled u on the page) | notion (box)
+    status       TEXT NOT NULL,                -- pending | done | failed
+    detail       TEXT,
+    requested_at TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS page_texts (
     sync_key     TEXT PRIMARY KEY,             -- last transcript of a per-page record
     content_hash TEXT NOT NULL,
@@ -351,7 +367,7 @@ class StateStore:
             (new_key, page.notebook_file_id, page.notebook_rel_path, page.page_index, old_key),
         )
         self.db.execute("UPDATE transcripts SET sync_key=? WHERE sync_key=?", (new_key, old_key))
-        for table in ("cleanups", "page_texts"):
+        for table in ("cleanups", "page_texts", "undos"):
             self.db.execute(f"UPDATE {table} SET sync_key=? WHERE sync_key=?", (new_key, old_key))
         self.db.execute(
             "UPDATE tasks SET task_id = ? || substr(task_id, ?), sync_key = ? WHERE sync_key = ?",
@@ -375,7 +391,7 @@ class StateStore:
 
     def forget_page(self, sync_key: str) -> None:
         """Stop tracking a record (it stays in Notion), with its transcript and task rows."""
-        for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts"):
+        for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts", "undos"):
             self.db.execute(f"DELETE FROM {table} WHERE sync_key = ?", (sync_key,))
         self.db.commit()
 
@@ -704,6 +720,71 @@ class StateStore:
 
     def cleanup_counts(self) -> dict[str, int]:
         rows = self.db.execute("SELECT status, COUNT(*) FROM cleanups GROUP BY status")
+        return {r[0]: r[1] for r in rows}
+
+    # --- undoing a clean-up -------------------------------------------------------------
+    def record_cleaned(self, out_key: str, original_key: str, mode: str,
+                       archive: str | None) -> None:
+        self.db.execute(
+            """INSERT INTO cleaned VALUES (?,?,?,?,'live',?)
+               ON CONFLICT(out_key) DO UPDATE SET original_key=excluded.original_key,
+                 mode=excluded.mode, archive=excluded.archive, status='live',
+                 cleaned_at=excluded.cleaned_at""",
+            (out_key, original_key, mode, archive, _now()),
+        )
+        self.db.execute("DELETE FROM undos WHERE sync_key IN (?,?)", (out_key, original_key))
+        self.db.commit()
+
+    def cleaned_for(self, sync_key: str) -> dict | None:
+        """The live clean-up a page is part of: as the clean page itself, or as the original
+        a clean page was added after (newest first)."""
+        row = self.db.execute(
+            """SELECT * FROM cleaned WHERE status = 'live'
+                 AND (out_key = ? OR (original_key = ? AND mode = 'added'))
+               ORDER BY out_key = ? DESC, cleaned_at DESC LIMIT 1""",
+            (sync_key, sync_key, sync_key),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def set_cleaned_status(self, out_key: str, status: str) -> None:
+        self.db.execute("UPDATE cleaned SET status=? WHERE out_key=?", (status, out_key))
+        self.db.commit()
+
+    def request_undo(self, sync_key: str, via: str) -> bool:
+        """Ask for the page's clean-up to be undone. False when already asked for."""
+        row = self.db.execute("SELECT status FROM undos WHERE sync_key = ?", (sync_key,)).fetchone()
+        if row and row["status"] != "failed":
+            return False
+        self.db.execute(
+            """INSERT INTO undos VALUES (?,?,'pending',NULL,?,?)
+               ON CONFLICT(sync_key) DO UPDATE SET via=excluded.via, status='pending',
+                 detail=NULL, requested_at=excluded.requested_at, updated_at=excluded.updated_at""",
+            (sync_key, via, _now(), _now()),
+        )
+        self.db.commit()
+        return True
+
+    def pending_undos(self) -> list[dict]:
+        rows = self.db.execute(
+            """SELECT u.sync_key, u.via, p.notion_page_id, p.page_id, p.notebook_file_id,
+                      p.notebook_rel_path, p.page_index, f.source_id, f.fingerprint, f.complete
+               FROM undos u
+               JOIN pages p ON p.sync_key = u.sync_key
+               LEFT JOIN files f ON f.rel_path = p.notebook_rel_path
+               WHERE u.status = 'pending'
+               ORDER BY p.notebook_rel_path, p.page_index"""
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def finish_undo(self, sync_key: str, status: str, detail: str | None = None) -> None:
+        self.db.execute(
+            "UPDATE undos SET status=?, detail=?, updated_at=? WHERE sync_key=?",
+            (status, detail, _now(), sync_key),
+        )
+        self.db.commit()
+
+    def undo_counts(self) -> dict[str, int]:
+        rows = self.db.execute("SELECT status, COUNT(*) FROM undos GROUP BY status")
         return {r[0]: r[1] for r in rows}
 
     def sync_key_for(self, notion_page_id: str) -> str | None:

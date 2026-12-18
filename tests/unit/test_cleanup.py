@@ -14,7 +14,7 @@ from supernote.notebook.author import NotebookAuthor
 
 from inkbridge.adapters.supernote import strokes as S
 from inkbridge.adapters.supernote.rewrite import RewriteError, replace_ink
-from inkbridge.models import NotebookFile, Transcript, split_clean_mark
+from inkbridge.models import NotebookFile, Transcript, split_clean_mark, split_marks
 from inkbridge.rendering import handstrokes as hs
 from inkbridge.storage.state import StateStore
 from inkbridge.sync.cleanup import CleanupPass
@@ -227,7 +227,7 @@ def _setup(publisher, drive):
     SyncEngine(drive, publisher, MarkingTranscriber(), state).run()
     archived = []
 
-    def archive(notion_id, name, data, png):
+    def archive(notion_id, name, data, png, untick=None):
         drive.order.append("archive")
         archived.append((notion_id, name, data, png))
         publisher.pages[notion_id]["last_edited"] = publisher._tick()
@@ -235,6 +235,8 @@ def _setup(publisher, drive):
 
     publisher.archive_original = archive
     publisher.clean_requests = list
+    publisher.undo_requests = list
+    publisher.untick_undo = lambda nid: publisher.pages[nid]["last_edited"]
     return state, archived
 
 
@@ -389,3 +391,71 @@ def test_keep_original_pass_adds_a_page(publisher):
     assert after.pages[0].totalpath == before.pages[0].totalpath
     assert after.pages[2].page_id == before.pages[1].page_id
     assert len(S.read_strokes(after.pages[1].totalpath)) > 5
+
+
+# --- undo --------------------------------------------------------------------------------
+def test_undo_mark_is_split_off():
+    assert split_marks("# N\n\n[undo clean up]") == ("# N", False, True)
+    assert split_marks("# N\n[clean up]") == ("# N", True, False)
+    from inkbridge.ai.transcriber import PROMPT
+
+    assert "[undo clean up]" in PROMPT
+
+
+def _resync(publisher, drive, state):
+    SyncEngine(drive, publisher, MarkingTranscriber(), state).run()
+
+
+def test_undo_takes_an_added_clean_page_out_again(publisher):
+    drive = DriveNotebooks(_notebook(2))
+    before = load(io.BytesIO(drive.data))
+    state, archived = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+    p.keep_original = True
+    assert p.run().cleaned == 1
+    _resync(publisher, drive, state)
+    added = load(io.BytesIO(drive.data)).pages[1].page_id
+    key = next(k for k, *_ in state.page_files() if k.endswith(added))
+    assert state.request_undo(key, "mark")
+
+    out = p.run()
+    assert (out.undone, out.failed) == (1, 0), out.messages
+    after = load(io.BytesIO(drive.data))
+    assert [x.page_id for x in after.pages] == [x.page_id for x in before.pages]
+    for a, b in zip(before.pages, after.pages, strict=True):
+        assert a.totalpath == b.totalpath
+    name = archived[-1][1]
+    assert name.endswith(" undo.zip")  # the notebook with the clean page is kept first
+    orig_key = next(k for k, *_ in state.page_files() if k.endswith(before.pages[0].page_id))
+    assert archived[-1][0] == state.get(orig_key).notion_page_id  # on the record that stays
+    assert not p.run().undone  # nothing left to undo
+
+
+def test_undo_puts_an_in_place_page_back_from_the_archive(publisher):
+    drive = DriveNotebooks(_notebook(2))
+    before = load(io.BytesIO(drive.data))
+    state, archived = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+    assert p.run().cleaned == 1
+    assert load(io.BytesIO(drive.data)).pages[0].totalpath != before.pages[0].totalpath
+    _resync(publisher, drive, state)
+    files = {name: data for _, name, data, _ in archived}
+    publisher.original_file = lambda nid, name: files.get(name)
+    key = next(k for k, *_ in state.page_files() if k.endswith(before.pages[0].page_id))
+    state.request_undo(key, "notion")
+
+    out = p.run()
+    assert (out.undone, out.failed) == (1, 0), out.messages
+    after = load(io.BytesIO(drive.data))
+    assert after.pages[0].totalpath == before.pages[0].totalpath
+    assert after.pages[1].totalpath == before.pages[1].totalpath
+
+
+def test_undo_without_a_clean_up_fails_cleanly(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, _ = _setup(publisher, drive)
+    key = state.page_files()[0][0]
+    state.request_undo(key, "mark")
+    out = _pass(state, publisher, drive).run()
+    assert any("no clean-up of this page" in m for m in out.messages)
+    assert out.undone == 0
