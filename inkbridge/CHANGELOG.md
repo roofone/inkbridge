@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.5
+
+- Clean-up: when the safety check refuses a rewrite because titles or keywords would change,
+  the message says which ones (page and text), e.g. "keywords changed: p30 'Abacus' missing".
+
 ## 0.17.4
 
 - Clean-up: a keyword the tablet stored without its text (no recognized word yet) is kept
