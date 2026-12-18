@@ -97,3 +97,12 @@ original page byte-for-byte unchanged and in order, the new page only after its 
 titles/keywords/links still on the same PAGEIDs. The original's Ⓒ stays, but its request is
 done for that page version, so it isn't cleaned twice. `clean_notebooks` limits the pass to
 named notebooks; other requests fail with a note so a later mark can retry.
+
+**Polish after the first tablet test** (0.14.1). The "Actions" heading is drawn with a pen
+1.8× the text's width. Checkboxes on action lines are redrawn as squares (0.55× the usual
+text size) on one right edge, sitting on the line's base; boxes on turned lines stay as
+written. A line is only written turned when it is long enough for its slope to mean
+something (3× as long as tall) or Claude says it is turned. Flat strokes under a level line's words (covering most of them, within 1.5
+body heights below) are its underline and are redrawn straight under the new words. Lines are
+capped at 1.3× the usual size; lines whose words would overlap are redrawn smaller (0.88× per
+step); a line that would leave the page is moved back on. Gap closing moves level lines only.

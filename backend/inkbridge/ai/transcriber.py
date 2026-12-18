@@ -14,7 +14,11 @@ PROMPT = """Transcribe this handwritten notebook page to Markdown.
 Rules:
 - Verbatim: keep the writer's words and order. Do not summarize, fix grammar, or add content.
 - Headings the writer marked or wrote as titles become Markdown headings (#, ##).
-- Bulleted or numbered lists stay lists.
+- Bulleted or numbered lists stay lists. Keep the writer's own numbers, including circled
+  numbers (write ① ② ③), as text at the start of the item ("- ① text"), in the order the
+  items appear on the page; never renumber or reorder them.
+- Never add punctuation the writer didn't write. Words written apart (a margin note, an
+  amount written off to the side) are separate lines, not joined with commas.
 - A small hand-drawn square at the start of a line is a checkbox: write "- [ ] text". A tick,
   cross, or fill inside the square means done: write "- [x] text". A square in the left margin
   beside a line is a checkbox for that line too.
