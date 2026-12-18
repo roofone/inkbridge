@@ -241,14 +241,16 @@ def text_to_strokes(markdown: str, font_bytes: bytes, size: int = 76) -> tuple[l
     return ink_to_strokes(np.array(img) > 127)
 
 
-def ink_to_strokes(ink: np.ndarray, first_seq: int = 1) -> tuple[list[Stroke], Image.Image]:
+def ink_to_strokes(
+    ink: np.ndarray, first_seq: int = 1, width: int | None = None
+) -> tuple[list[Stroke], Image.Image]:
     """Pen strokes drawing a page-sized boolean ink image (text set in the font), and the
-    page as they draw it."""
+    page as they draw it. `width` sets the pen width; by default it is the ink's own."""
     if not ink.any():
         return [], Image.new("L", (PAGE_W, PAGE_H), 255)
     skeleton = thin(ink)
     # stroke width = twice the typical distance from the centre line to the edge
-    width = max(3, _stroke_width(ink, skeleton))
+    width = width or pen_width(ink, skeleton)
     strokes: list[Stroke] = []
     page = Image.new("L", (PAGE_W, PAGE_H), 255)
     draw = ImageDraw.Draw(page)
@@ -273,6 +275,11 @@ def ink_to_strokes(ink: np.ndarray, first_seq: int = 1) -> tuple[list[Stroke], I
             pts.append(path[-1])
         emit(pts)
     return strokes, page
+
+
+def pen_width(ink: np.ndarray, skeleton: np.ndarray | None = None) -> int:
+    """The pen width that draws this ink."""
+    return max(3, _stroke_width(ink, thin(ink) if skeleton is None else skeleton))
 
 
 def _stroke_width(ink: np.ndarray, skeleton: np.ndarray) -> int:

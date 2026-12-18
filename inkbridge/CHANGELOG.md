@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.1
+
+- Clean-up: the "Actions" heading is written bold; checkboxes are redrawn as clean squares,
+  all the same size, lined up and sitting on their line.
+- A short word written level stays level (one short word gives no reliable slope; only
+  Claude's own reading turns it).
+- Letters that run on into an underline are rewritten as text instead of kept as a drawing.
+
 ## 0.14.0
 
 - Clean-up keeps the page's layout (new option `clean_layout`, default `tidy`): each line is

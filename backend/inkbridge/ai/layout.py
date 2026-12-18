@@ -29,12 +29,15 @@ Sort every numbered box into items. Reply with JSON only: a list of
 - A text line that is a to-do with a drawn checkbox in front of it: give the checkbox's box
   number in "checkbox" (and leave it out of every other item).
 - A box holding both words and an arrow, line or other drawing goes under text, with its
-  number also in "mixed".
+  number also in "mixed". That includes an underline or box that also holds a few letters of
+  the line (the end of a word that runs into its underline): those letters are text.
 Every box number appears in exactly one item."""
 
 DRAWN_PROMPT = (
     "Handwriting with each pen stroke boxed and numbered. Which strokes belong to an arrow, "
-    "line, box or other drawing rather than to letters? Reply with a JSON list of numbers only."
+    "line, box or other drawing rather than to letters? A stroke that forms any letter is a "
+    "letter stroke, even when it runs on into an underline or flourish. Reply with a JSON "
+    "list of numbers only."
 )
 
 

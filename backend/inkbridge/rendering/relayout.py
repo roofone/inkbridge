@@ -26,9 +26,13 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, render
-from inkbridge.rendering.handstrokes import ink_to_strokes
+from inkbridge.rendering.handstrokes import ink_to_strokes, pen_width
 
 TURNED = 6.0  # degrees; a line tilted less than this is written level
+SHORT = 3.0  # a line less than this many times as long as it is tall is written level
+#             unless Claude says it is turned: one short word gives no reliable slope
+BOX = 0.55  # checkbox side, times the page's usual text size
+BOLD = 1.8  # heading pen width, times the text's
 SIZE_BAND = (0.6, 1.5)  # sizes within this share of the page's usual size use the usual size
 MIN_SHRINK = 0.7  # a line shrinks to fit its original width, but not below this share
 
@@ -338,13 +342,15 @@ class _Line:
     angle: float
     left: float
     base: float  # band bottom (where it sits), level lines only
-    drawn: list[Stroke] = field(default_factory=list)  # its arrows and checkbox
+    drawn: list[Stroke] = field(default_factory=list)  # its arrows
+    box: list[Stroke] = field(default_factory=list)  # its checkbox, as written
+    bold: bool = False
 
     def bbox(self):
         ys, xs = np.nonzero(np.array(self.image) > 127)
         dx, dy = self.at[0] - self.anchor[0], self.at[1] - self.anchor[1]
         boxes = [(xs.min() + dx, ys.min() + dy, xs.max() + dx, ys.max() + dy)] if len(xs) else []
-        boxes += [stroke_box(s) for s in self.drawn]
+        boxes += [stroke_box(s) for s in self.drawn + self.box]
         return (min(b[0] for b in boxes), min(b[1] for b in boxes),
                 max(b[2] for b in boxes), max(b[3] for b in boxes))
 
@@ -353,6 +359,7 @@ class _Line:
         self.base += dy
         self.left += dx
         self.drawn = [s.moved(dx, dy) for s in self.drawn]
+        self.box = [s.moved(dx, dy) for s in self.box]
 
 
 def _text_line(fonts, text, size, angle, left, centre, max_width=None, floor=None):
@@ -399,19 +406,21 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
         if it.kind != "text":
             continue
         letters = [i for i in it.strokes if i not in set(it.drawn)]
-        extra = [strokes[i] for i in it.drawn + it.box]
+        extra = [strokes[i] for i in it.drawn if i not in set(it.box)]
+        box = [strokes[i] for i in it.box]
         if not letters:
-            drawings.append(extra)
+            drawings.append(extra + box)
             continue
         mask = np.array(render([strokes[i] for i in letters])) < 128
         angle = _angle(mask, it.angle)
-        if abs(angle) < TURNED:
+        if abs(angle) < TURNED or (abs(it.angle) < TURNED and _short(mask, angle)):
             angle = 0.0
         left, right, lo, hi = _measure(mask, angle)
         ref = np.array(fonts.text(it.text, 100)) > 127
         _, _, rlo, rhi = _measure(ref, 0.0)
         plan.append({"it": it, "angle": angle, "left": left, "right": right, "lo": lo,
-                     "hi": hi, "size": 100 * (hi - lo) / max(1.0, rhi - rlo), "extra": extra})
+                     "hi": hi, "size": 100 * (hi - lo) / max(1.0, rhi - rlo), "extra": extra,
+                     "box": box})
     if not plan and not drawings:
         return [], Image.new("L", (PAGE_W, PAGE_H), 255)
 
@@ -433,7 +442,8 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
         image, anchor, at, _ = _text_line(fonts, p["it"].text, size, p["angle"], p["left"],
                                           centre, p["right"] - p["left"],
                                           min(size, MIN_SHRINK * usual))
-        lines.append(_Line(p["it"], image, anchor, at, p["angle"], p["left"], base, p["extra"]))
+        lines.append(_Line(p["it"], image, anchor, at, p["angle"], p["left"], base, p["extra"],
+                           p["box"]))
     for d in drawings:
         if d:
             lines.append(_Line(None, Image.new("L", (1, 1), 0), (0, 0), [0, 0], 0.0, 0.0, 0.0, d))
@@ -448,18 +458,50 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
             lines.append(heading)
 
     canvas = Image.new("L", (PAGE_W, PAGE_H), 0)
+    bold = Image.new("L", (PAGE_W, PAGE_H), 0)
     keep: list[Stroke] = []
     for ln in lines:
         keep += ln.drawn
         if ln.item is None and ln.image.size == (1, 1):
             continue
         pos = (round(ln.at[0] - ln.anchor[0]), round(ln.at[1] - ln.anchor[1]))
-        canvas.paste(255, pos, ln.image.point(lambda v: 255 if v > 127 else 0))
+        (bold if ln.bold else canvas).paste(255, pos, ln.image.point(lambda v: 255 if v > 127 else 0))
+    ink = np.array(canvas) > 127
+    width = pen_width(ink) if ink.any() else 4
+    keep += _checkboxes(lines, canvas, usual, width)
     keep = [s for s in keep if _on_page(s)]
     first = max((s.seq for s in keep), default=0) + 1
-    made, _ = ink_to_strokes(np.array(canvas) > 127, first_seq=first)
-    final = made + keep
+    made, _ = ink_to_strokes(np.array(canvas) > 127, first_seq=first, width=width)
+    heavy, _ = ink_to_strokes(np.array(bold) > 127, first_seq=first + len(made),
+                              width=round(width * BOLD))
+    final = made + heavy + keep
     return final, render(final)
+
+
+def _short(mask: np.ndarray, angle: float) -> bool:
+    """Too short for its slope to mean anything (one short word)."""
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        return True
+    t = math.radians(angle)
+    along = xs * math.cos(t) + ys * math.sin(t)
+    across = -xs * math.sin(t) + ys * math.cos(t)
+    return np.ptp(along) < SHORT * (np.ptp(across) + 1)
+
+
+def _checkboxes(lines: list[_Line], canvas: Image.Image, usual: float, width: int):
+    """Each level action line's checkbox redrawn as a square: all the same size, lined up on
+    one right edge, sitting on the line. Boxes on turned lines stay as written."""
+    level = [ln for ln in lines if ln.box and ln.angle == 0.0]
+    if not level:
+        return [s for ln in lines for s in ln.box]
+    side = max(16, round(BOX * usual))
+    right = float(np.median([max(stroke_box(s)[2] for s in ln.box) for ln in level]))
+    draw = ImageDraw.Draw(canvas)
+    for ln in level:
+        x1, y1 = round(right), round(ln.base)
+        draw.rectangle((x1 - side, y1 - side, x1, y1), outline=255, width=width)
+    return [s for ln in lines if ln.box and ln.angle != 0.0 for s in ln.box]
 
 
 def _on_page(s: Stroke) -> bool:
@@ -575,7 +617,7 @@ def _gather_actions(actions, rest, rules, step, fonts, usual):
     heading_size = max(12, round(usual * 1.1))
     image, anchor, _, half = _text_line(fonts, "Actions", heading_size, 0.0, x, 0)
     heading = _Line(Item("text", [], "Actions"), image, anchor,
-                    [x, rules[start] - 8 - half], 0.0, x, rules[start] - 8)
+                    [x, rules[start] - 8 - half], 0.0, x, rules[start] - 8, bold=True)
     for k, ln in enumerate(actions, start=1):
         ln.shift(0, (rules[start + k] - 8) - ln.base)
     return heading
