@@ -42,7 +42,14 @@ from inkbridge.adapters.supernote.rewrite import (
 from inkbridge.adapters.supernote.strokes import read_strokes
 from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
-from inkbridge.rendering.relayout import LayoutError, read_layout, relayout
+from inkbridge.rendering.relayout import (
+    LayoutError,
+    margin_line,
+    read_layout,
+    relayout,
+    ruled_lines,
+    writing_rules,
+)
 
 log = logging.getLogger(__name__)
 
@@ -131,17 +138,20 @@ class CleanupPass:
         return False
 
     def _notion_requests(self, out: CleanupSummary) -> None:
-        fetch = getattr(self.publisher, "clean_requests", None)
-        if fetch is None:
-            return
-        for notion_id in fetch():
-            key = self.state.sync_key_for(notion_id)
-            page = self.state.get(key) if key else None
-            if not page:
-                continue  # a section of a split notebook, or not InkBridge's record
-            if self.state.request_cleanup(key, page.content_hash, "notion"):
-                out.requested += 1
-                self.state.event(key, "clean-requested", "Clean up ticked in Notion")
+        for method, style in (("restructure_requests", "restructure"),
+                              ("clean_requests", "layout")):
+            fetch = getattr(self.publisher, method, None)
+            if fetch is None:
+                continue
+            for notion_id in fetch():
+                key = self.state.sync_key_for(notion_id)
+                page = self.state.get(key) if key else None
+                if not page:
+                    continue  # a section of a split notebook, or not InkBridge's record
+                if self.state.request_cleanup(key, page.content_hash, "notion", style=style):
+                    out.requested += 1
+                    box = "Restructure" if style == "restructure" else "Clean up"
+                    self.state.event(key, "clean-requested", f"{box} ticked in Notion")
 
     def _fail(self, req: dict, why: str, out: CleanupSummary) -> None:
         self.state.finish_cleanup(req["sync_key"], "failed", why)
@@ -149,9 +159,22 @@ class CleanupPass:
         out.failed += 1
         out.messages.append(f"{req['notebook_rel_path']} p{req['page_index'] + 1}: {why}")
 
-    def _write(self, nb, index: int, text: str, font: bytes):
+    def _write(self, nb, index: int, text: str, font: bytes, style: str = "layout"):
         """The page's new strokes: in place, keeping the layout, when Claude can read it;
-        else the transcript top to bottom."""
+        else the transcript top to bottom. `restructure`: the notes reorganised by Claude,
+        written top to bottom."""
+        if style == "restructure":
+            scan = Image.open(io.BytesIO(render_page_png(nb, index)))
+            rules, step = writing_rules(ruled_lines(scan))
+            margin = margin_line(scan)
+            reorganise = getattr(self.labeller, "restructure", None)
+            if reorganise is not None:
+                try:
+                    text = reorganise(text, max_lines=len(rules) or 30)
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise LayoutError(f"couldn't reorganise the notes: {exc}") from exc
+            return text_to_strokes(text, font, rules=rules, step=step,
+                                   left=None if margin is None else margin + 28)
         if self.labeller is None:
             return text_to_strokes(text, font)
         ink = [s for s in read_strokes(nb.pages[index].totalpath) if s.drawn]
@@ -204,7 +227,7 @@ class CleanupPass:
                 continue
             try:
                 index = check_page(nb, r["page_id"])
-                strokes, image = self._write(nb, index, text, font)
+                strokes, image = self._write(nb, index, text, font, r.get("style") or "layout")
             except (RewriteError, TooLong, LayoutError) as exc:
                 self._fail(r, str(exc), out)
                 continue
