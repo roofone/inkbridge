@@ -91,8 +91,13 @@ def _width(s: str, kind: str, font) -> float:
     if kind in ("box", "hook"):
         return size * 0.7
     if kind == "star":
-        return size * 0.8
+        return size * 1.15
     return font.getlength(s)
+
+
+def _star(x: float, base: float, size: float) -> tuple[float, float, float]:
+    """Radius and centre of a drawn ⭐: about as tall as a capital letter."""
+    return size * 0.46, x + size * 0.55, base - size * 0.42
 
 
 def text_length(text: str, font) -> float:
@@ -132,7 +137,7 @@ def draw_text(draw, xy, text: str, font, fill=255) -> None:
             draw.line((x0 + size * 0.36, base - size * 0.38, x0 + size * 0.5, base - size * 0.25,
                        x0 + size * 0.36, base - size * 0.12), fill=fill, width=pen)
         elif kind == "star":
-            r, cx, cy = size * 0.3, x + size * 0.36, base - size * 0.33
+            r, cx, cy = _star(x, base, size)
             pts = [(cx + (r if k % 2 == 0 else r * 0.42) * math.sin(math.pi * k / 5),
                     cy - (r if k % 2 == 0 else r * 0.42) * math.cos(math.pi * k / 5))
                    for k in range(10)]
@@ -414,8 +419,8 @@ def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: f
                 if ch == "\u2b50":
                     sx = x + text_length(text[:k], f)
                     base = rule - lift
-                    stars.append((round(sx + f.size * 0.06), round(base - f.size * 0.63),
-                                  round(sx + f.size * 0.66), round(base - f.size * 0.03)))
+                    r, cx, cy = _star(sx, base, f.size)
+                    stars.append((round(cx - r), round(cy - r), round(cx + r), round(cy + r)))
         if placed is not None:  # (line, its text on this row, box drawn)
             placed.append((line, text, (round(x), round(rule - lift - f.size * 0.8),
                                         round(x + text_length(text, f)), round(rule))))

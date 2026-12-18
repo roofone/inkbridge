@@ -17,7 +17,7 @@ from PIL import Image
 from supernote.notebook import fileformat, load, schema
 from supernote.notebook.author import NotebookAuthor
 
-from .strokes import PAGE_H, PAGE_W, Stroke, write_strokes
+from .strokes import PAGE_H, PAGE_W, SCALE, SPACE_W, Stroke, write_strokes
 
 
 class RewriteError(RuntimeError):
@@ -43,7 +43,7 @@ def page_marks(nb, index: int) -> PageMarks:
     out = PageMarks()
     for t in getattr(nb, "titles", None) or []:
         if t.page_number == index:
-            out.titles.append((tuple(t.rect), max(1, min(3, t.level or 1))))
+            out.titles.append((tuple(t.rect), max(1, min(3, t.metadata.heading_level))))
     for k in getattr(nb, "keywords", None) or []:
         if k.page_number == index and k.keyword:
             out.keywords.append((k.keyword, tuple(k.rect)))
@@ -114,9 +114,10 @@ def replace_ink(
 
 
 def _move_stars(page, boxes: list[Box]) -> None:
-    """The page's tablet stars (FIVESTAR: "x1,y1,...,x5,y5,flag") moved and scaled onto
-    `boxes`, in order; stars with no box are dropped. A star can't be made from nothing (the
-    flag's meaning is unknown), so only as many as the page had are kept."""
+    """The page's tablet stars moved and scaled onto `boxes` (pixels), in order; stars with
+    no box are dropped. A star can't be made from nothing (the flag's meaning is unknown), so
+    only as many as the page had are kept. FIVESTAR is "a1,b1,...,a5,b5,flag" in the tablet's
+    pen space, like TOTALPATH: a = y * SCALE, b = SPACE_W - x * SCALE."""
     out = []
     for entry, (x0, y0, x1, y1) in zip(list(page.metadata.five_star or []), boxes, strict=False):
         parts = str(entry).split(",")
@@ -126,13 +127,21 @@ def _move_stars(page, boxes: list[Box]) -> None:
             continue
         if len(nums) != 10:
             continue
-        xs, ys = nums[0::2], nums[1::2]
+        xs = [(SPACE_W - b) / SCALE for b in nums[1::2]]
+        ys = [a / SCALE for a in nums[0::2]]
         w, h = max(1.0, max(xs) - min(xs)), max(1.0, max(ys) - min(ys))
         pts = []
         for x, y in zip(xs, ys, strict=True):
-            pts += [round(x0 + (x - min(xs)) / w * (x1 - x0)), round(y0 + (y - min(ys)) / h * (y1 - y0))]
+            px = x0 + (x - min(xs)) / w * (x1 - x0)
+            py = y0 + (y - min(ys)) / h * (y1 - y0)
+            pts += [round(py * SCALE), round(SPACE_W - px * SCALE)]
         out.append(",".join([*map(str, pts), *parts[10:]]))
     page.metadata.five_star = out
+
+
+# TITLESTYLE is how the tablet stores a heading's level (and its look); the library always
+# writes level 1's.
+_TITLE_STYLES = {1: "1000254", 2: "1157254", 3: "1201000"}
 
 
 def _set_marks(author: NotebookAuthor, index: int, marks: PageMarks, image: Image.Image) -> None:
@@ -144,8 +153,14 @@ def _set_marks(author: NotebookAuthor, index: int, marks: PageMarks, image: Imag
     work.keywords[:] = [k for k in work.keywords if k.page_number != index]
     ink = image.convert("L")
     for (x0, y0, x1, y1), level in marks.titles:
-        author.add_title(index, rect=(int(x0), int(y0), int(x1 - x0), int(y1 - y0)), level=level,
-                         source_image=ink)
+        title = author.add_title(index, rect=(int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
+                                 level=level)
+        # The tablet keeps a title's picture at the size of its box (the library writes a
+        # whole page, which the tablet shows as an empty title).
+        r = title.metadata.rect
+        crop = ink.crop((r.left, r.top, r.left + r.width, r.top + r.height)).convert("RGBA")
+        title.content = author._rle_encoder.encode(crop, white_is_transparent=True)
+        title.metadata.style = _TITLE_STYLES.get(level, _TITLE_STYLES[1])  # the tablet's level
     for word, box in marks.keywords:
         word = " ".join(word.replace("<", "").replace(">", "").split())[:40]
         if not word:
