@@ -708,19 +708,40 @@ def test_a_title_date_goes_to_the_right_whatever_its_form():
 def test_a_tablet_star_moves_onto_the_redrawn_star():
     from inkbridge.adapters.supernote.rewrite import PageMarks
 
+    star = "11644,14620,12601,14319,11996,15123,11996,14116,12601,14922,1"  # as the tablet wrote it
     data = _notebook(1)
     nb = load(io.BytesIO(data))
     author = NotebookAuthor.from_notebook(nb, upgrade_signature=False)
-    author._notebook.pages[0].metadata.five_star = ["300,300,320,340,340,300,310,330,330,330,0"]
+    author._notebook.pages[0].metadata.five_star = [star]
     data = author.to_bytes()
     pid = load(io.BytesIO(data)).pages[0].page_id
     st = [_line(300, 600, 800, 1)]
     out = replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
-                      marks={pid: PageMarks(stars=[(1000, 1000, 1040, 1040)])})
+                      marks={pid: PageMarks(stars=[(1000, 1000, 1060, 1060)])})
     pages = load(io.BytesIO(out)).pages
-    assert pages[0].metadata.five_star == ["300,300,320,340,340,300,310,330,330,330,0"]
+    assert pages[0].metadata.five_star == [star]
     nums = [int(v) for v in pages[1].metadata.five_star[0].split(",")]
-    assert min(nums[0:10:2]) == 1000 and max(nums[1:10:2]) == 1040 and nums[10] == 0
+    ys = [a / S.SCALE for a in nums[0:10:2]]  # pen space back to pixels
+    xs = [(S.SPACE_W - b) / S.SCALE for b in nums[1:10:2]]
+    assert round(min(xs)) == 1000 and round(max(xs)) == 1060
+    assert round(min(ys)) == 1000 and round(max(ys)) == 1060 and nums[10] == 1
+
+
+def test_a_new_title_has_a_picture_the_size_of_its_box_and_its_level():
+    from supernote.notebook.decoder import RattaRleX2Decoder
+
+    from inkbridge.adapters.supernote.rewrite import PageMarks
+
+    data = _notebook(1)
+    pid = load(io.BytesIO(data)).pages[0].page_id
+    st = [_line(300, 600, 800, 1)]
+    marks = PageMarks(titles=[((290, 560, 810, 640), 2)])
+    out = load(io.BytesIO(replace_ink(data, {pid: (st, S.render(st))}, marks={pid: marks})))
+    (title,) = out.titles
+    r = title.metadata.rect
+    assert (r.width, r.height) == (520, 80) and title.metadata.heading_level == 2
+    raw, _, _ = RattaRleX2Decoder().decode(title.content, r.width, r.height)
+    assert len(raw) == r.width * r.height
 
 
 def test_restructured_stars_are_located():

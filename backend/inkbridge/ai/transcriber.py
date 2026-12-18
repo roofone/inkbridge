@@ -86,10 +86,13 @@ def build_prompt(page: PageRecord, preferences: str = "") -> str:
             f"- level {h.level}: box {_box(h.rect)}"
             for h in sorted(page.headings, key=lambda h: (h.rect[1], h.rect[0]))
         ]
+        where = (", and use the first one as the page's first line" if page.split else
+                 ", each in its place among the page's lines (where it is written, not moved"
+                 " to the top)")
         prompt += (
             "\n\nThe writer marked these areas as headings on the tablet (pixel boxes on this"
             " image, top to bottom). Make the text inside each one a Markdown heading " + level
-            + ", and use the first one as the page's first line:\n"
+            + where + ":\n"
             + "\n".join(lines)
         )
     if page.split:

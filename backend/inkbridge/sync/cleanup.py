@@ -475,7 +475,7 @@ def split_keywords(markdown: str) -> tuple[str, list[str]]:
     if lines and lines[-1].strip().lower().startswith(("keywords:", "**keywords:**")):
         words = lines.pop().split(":", 1)[1].replace("*", "")
         return "\n".join(lines).rstrip() + "\n", [
-            w.strip() for w in words.split(",") if w.strip()][:5]
+            w.strip() for w in words.split(",") if w.strip()][:2]
     return markdown, []
 
 

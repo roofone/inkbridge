@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.3
+
+- Clean-up: tablet headings added to a clean page now show their words in the tablet's
+  heading list (the picture is stored at the size of the heading's box, as the tablet does)
+  and keep their level (TITLESTYLE).
+- Clean-up: a tablet star moved onto the redrawn star lands in the right place (FIVESTAR is
+  in the tablet's pen space, not pixels). The drawn ⭐ is about as tall as a capital letter.
+- Transcriber: a heading marked on the tablet stays where it is written instead of moving to
+  the top (split notebooks still start each record with it).
+- Restructure: fixes spelling in headings too; a heading written mid-page stays there; at most
+  two keywords, singular, about what the page is about (or none).
+
 ## 0.17.2
 
 - Clean-up: the original kept in Notion's "Original" column is now just the marked page (with
