@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.16.1
+
+- Clean-up: a dot (the i's dot, a full stop) no longer counts as a line of its own. Before,
+  it could take the first word of a line and swap words around.
+- Clean-up: a line written word by word down the page is kept as one line, and in tidy mode
+  a line that only drifted up or down is written level (Claude is told to give an angle only
+  for writing turned on purpose). Turned writing still keeps its turn.
+- Restructured pages read more easily: headings in a heavier pen with a free ruled line
+  above them, wrapped list items indented past their bullet, one point per line (Claude is
+  told not to join points with semicolons, to keep the writer's own structure and numbering,
+  and to shorten wording rather than merge points to fit the page).
+
 ## 0.16.0
 
 - Restructured clean-up: draw a circled r in the bottom-right corner (or tick the record's

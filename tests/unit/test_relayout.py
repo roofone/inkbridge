@@ -143,13 +143,19 @@ def test_relayout_writes_lines_in_place_keeps_drawings_and_drops_the_mark():
 def test_turned_writing_stays_turned():
     words = _word_strokes("slanted words here", 300, 600, 80, angle=20)
     scan = _scan(words)
-    lab = FakeLabeller([{"ids": list(range(len(R.group(words)))), "kind": "text",
-                         "text": "slanted words here"}])
+    ids = list(range(len(R.group(words))))
+    lab = FakeLabeller([{"ids": ids, "kind": "text", "text": "slanted words here",
+                         "angle": 20}])
     items = R.read_layout(words, scan, "slanted words here", lab)
     assert len(items) >= 1
     _, page = R.relayout(words, [i for i in items if i.kind == "text"], FONT, scan)
     angle = R._slope(np.array(page) < 128)
     assert abs(angle - 20) < 6, angle
+    # read as level writing that drifted: tidy writes it level
+    lab = FakeLabeller([{"ids": ids, "kind": "text", "text": "slanted words here"}])
+    items = R.read_layout(words, scan, "slanted words here", lab)
+    _, page = R.relayout(words, [i for i in items if i.kind == "text"], FONT, scan)
+    assert abs(R._slope(np.array(page) < 128)) < 3
 
 
 def test_ruled_lines_are_found():
@@ -323,3 +329,19 @@ def test_capital_only_proofreading_is_ignored():
     items = R.read_layout(words, _scan(words), "", Proof(
         [{"ids": list(range(len(groups))), "kind": "text", "text": "biz plan"}]))
     assert [it.text for it in items if it.kind == "text"] == ["biz plan"]
+
+
+def test_a_dot_never_makes_a_line_of_its_own():
+    # "This is": the i's dot sits above the word, on no row of its own
+    cboxes = [(150, 276, 391, 478), (408, 297, 430, 312), (457, 319, 512, 415),
+              (610, 330, 622, 384), (647, 300, 704, 416)]
+    assert R._split_rows([0, 1, 2, 3, 4], "This is", cboxes) == [([0, 1, 2, 3, 4], "This is")]
+
+
+def test_a_line_written_downhill_stays_one_line():
+    # each word a little lower and further right: one line, not one line per word
+    cboxes = [(100, 300, 300, 380), (330, 400, 500, 480), (530, 500, 700, 580)]
+    assert len(R._split_rows([0, 1, 2], "the test page", cboxes)) == 1
+    # two real lines (the second starts back at the left) are still split
+    cboxes = [(100, 300, 700, 380), (100, 420, 500, 500)]
+    assert len(R._split_rows([0, 1], "one two three", cboxes)) == 2
