@@ -564,3 +564,21 @@ def test_restructured_headings_are_bold_spaced_and_lists_hang():
     assert not (heavy | body)[300:400].any()  # a free rule above the "Topic" heading
     rows = [np.nonzero(body[r - 90 : r].any(axis=0))[0] for r in rules[3:5]]
     assert rows[1].min() > rows[0].min() + 10  # the wrapped row hangs past the bullet
+
+
+def test_boxes_and_hooks_the_font_lacks_are_drawn():
+    from PIL import Image as PILImage
+    from PIL import ImageDraw, ImageFont
+
+    from inkbridge.rendering.handstrokes import draw_text, text_length
+
+    f = ImageFont.truetype(io.BytesIO(FONT), 80)
+    for mark in ("[ ]", "[x]", "\u21b3"):
+        im = PILImage.new("L", (300, 160), 0)
+        draw_text(ImageDraw.Draw(im), (10, 10), mark, f)
+        ink = np.array(im) > 127
+        assert ink.any(), mark
+        if mark == "[ ]":  # a square, not two brackets: ink across its top edge
+            rows = ink.any(axis=1).nonzero()[0]
+            assert ink[rows.min()].sum() > 20
+    assert text_length("[ ] a", f) > text_length("a", f)

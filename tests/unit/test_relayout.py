@@ -345,3 +345,19 @@ def test_a_line_written_downhill_stays_one_line():
     # two real lines (the second starts back at the left) are still split
     cboxes = [(100, 300, 700, 380), (100, 420, 500, 500)]
     assert len(R._split_rows([0, 1], "one two three", cboxes)) == 2
+
+
+def test_a_sentence_carried_down_the_page_starts_each_line_together():
+    class It:
+        def __init__(self, text):
+            self.text = text
+
+    plan = [
+        {"it": It("This is"), "left": 150.0, "right": 700.0, "lo": 340, "hi": 410, "extra": []},
+        {"it": It("the test"), "left": 360.0, "right": 920.0, "lo": 550, "hi": 640, "extra": []},
+        {"it": It("page for"), "left": 420.0, "right": 910.0, "lo": 770, "hi": 870, "extra": []},
+        {"it": It("Next item"), "left": 300.0, "right": 800.0, "lo": 990, "hi": 1060,
+         "extra": []},
+    ]
+    R._sentence_lefts(plan)
+    assert [p["left"] for p in plan] == [150.0, 150.0, 150.0, 300.0]  # a capital starts anew

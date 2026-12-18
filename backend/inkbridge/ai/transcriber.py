@@ -25,7 +25,9 @@ Rules:
   numbers (write ① ② ③), as text at the start of the item ("- ① text"), in the order the
   items appear on the page; never renumber or reorder them.
 - Never add punctuation the writer didn't write. Words written apart (a margin note, an
-  amount written off to the side) are separate lines, not joined with commas.
+  amount written off to the side) are separate lines, not joined with commas. A sentence that
+  runs on over several lines stays whole: never put a side note in the middle of it; write
+  the side note on its own line after it.
 - A small hand-drawn square at the start of a line is a checkbox: write "- [ ] text". A tick,
   cross, or fill inside the square means done: write "- [x] text". A square in the left margin
   beside a line is a checkbox for that line too.

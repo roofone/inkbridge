@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.16.2
+
+- Clean pages draw checkboxes as squares (ticked when done), "->" as the font's own arrow,
+  and ↳ as a hooked arrow, instead of the typed characters.
+- Tidy clean-up writes every line at one size, small enough to sit between two ruled lines,
+  with each line's words resting on a rule. Lines are no longer shrunk because a descender
+  touches the line below.
+- Tidy: a sentence carried on down the page, each line starting further right, starts every
+  line at the first line's left edge.
+- Restructure: no filler headings ("Other", "Numbered points"), the writer's own opening
+  words kept as the title, ↳ lines kept as sub-points, and side notes never joined to a
+  sentence. The transcriber keeps a sentence whole when a side note sits beside it.
+
 ## 0.16.1
 
 - Clean-up: a dot (the i's dot, a full stop) no longer counts as a line of its own. Before,

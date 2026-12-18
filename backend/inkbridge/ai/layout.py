@@ -61,8 +61,12 @@ master note-taker would, as a clean page in Markdown that is quick to scan:
 - A "# " title (with the date, if the notes have one) and, when clear, one line of context
   (who or what the page is about).
 - Related points grouped under short "## " headings, even when they were written in different
-  places on the page. Keep the writer's own structure where it has one (their headings, their
-  numbered points ① ② ③, what sits under what).
+  places on the page, but only real topics named from the notes' own words. Never a filler
+  heading ("Other", "Notes", "Numbered points", "Misc"); a short page may need none at all.
+- Keep the writer's own structure (their headings, their numbered points ① ② ③, what sits
+  under what): a line written with "↳" or indented under another is a sub-bullet of it.
+- Keep the writer's wording of the opening line for the title; don't shorten it. A side note
+  is its own point: never join it to a sentence it was written next to.
 - One point per bullet, short. Details of a point go on indented sub-bullets. Never join
   separate points on one line with semicolons or commas to save space. Arrows become "→ ".
 - At the end, only the sections that have content, in this order: "## Decisions",
