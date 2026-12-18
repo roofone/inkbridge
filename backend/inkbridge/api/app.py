@@ -162,6 +162,7 @@ def _clean_status(st: StateStore, meta: dict) -> dict:
         "last_run_at": meta.get("clean_last_at"),
         "last_errors": (meta.get("clean_last_errors") or "").splitlines(),
         "pages": st.cleanup_counts(),
+        "undos": st.undo_counts(),
     }
 
 

@@ -106,3 +106,14 @@ something (3× as long as tall) or Claude says it is turned. Flat strokes under 
 body heights below) are its underline and are redrawn straight under the new words. Lines are
 capped at 1.3× the usual size; lines whose words would overlap are redrawn smaller (0.88× per
 step); a line that would leave the page is moved back on. Gap closing moves level lines only.
+
+**Undo** (0.15.0). Triggers: a circled u bottom-right (the transcriber ends with
+`[undo clean up]`) or the record's "Undo clean-up" box. InkBridge records each clean-up
+(`cleaned` table: the clean page's key, the marked page's key, mode added|replaced, archive
+name). Undo on the clean page, or on the original when a page was added: an added page is
+removed (`rewrite.remove_page`: titles/keywords/links on it go, later ones move up, every
+other page checked byte for byte); a replaced page gets its layers, strokes and recognition
+back from the archived notebook named in the record (`rewrite.restore_page`, template must
+match). Before writing, the notebook as it is now is archived on the marked page's record
+(`... undo.zip`), and the same quiet/md5 checks run as for clean-up.
+

@@ -411,6 +411,8 @@ Update the app (step 7), then on the **Configuration** tab:
 | `clean_notebooks` | Clean only these notebooks (names without `.note`, case ignored). Marks in other notebooks are ignored and show as failed on the status page. Empty (default) = every notebook. |
 | `clean_keep_original` | `false` (default): the marked page is rewritten in place. `true`: the marked page stays and the clean page is added right after it, on the same template. Useful while testing. |
 
+To undo a clean-up, draw a circled u in the bottom-right corner of the clean page, or tick the record's "Undo clean-up" box in Notion. An added clean page is removed; a page cleaned in place is put back from its archived original. The notebook as it was just before the undo is archived first.
+
 **Save** and **Restart**.
 
 ### 8.4 Connect Google Drive and place the folder

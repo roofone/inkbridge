@@ -92,16 +92,25 @@ def _plain(text: str) -> str:
 # The transcriber ends its answer with this line when the page carries a circled "c" in its
 # bottom-right corner: the owner asking for the page to be rewritten in their font (ADR 0013).
 CLEAN_MARK = "[clean up]"
+# ... and with this line when it carries a circled "u" there: undo the page's clean-up.
+UNDO_MARK = "[undo clean up]"
+
+
+def split_marks(markdown: str) -> tuple[str, bool, bool]:
+    """(markdown without the mark lines, clean-up asked for, undo asked for)."""
+    lines = markdown.rstrip().splitlines()
+    found: set[str] = set()
+    while lines and (tail := lines[-1].strip().lower().strip("`")) in (CLEAN_MARK, UNDO_MARK):
+        lines.pop()
+        found.add(tail)
+    text = "\n".join(lines).rstrip() if found else markdown
+    return text, CLEAN_MARK in found, UNDO_MARK in found
 
 
 def split_clean_mark(markdown: str) -> tuple[str, bool]:
     """(markdown without the clean-up line, whether it was there)."""
-    lines = markdown.rstrip().splitlines()
-    found = False
-    while lines and lines[-1].strip().lower() in (CLEAN_MARK, f"`{CLEAN_MARK}`"):
-        lines.pop()
-        found = True
-    return ("\n".join(lines).rstrip() if found else markdown), found
+    text, clean, _ = split_marks(markdown)
+    return text, clean
 
 
 @dataclass(frozen=True)
@@ -110,6 +119,7 @@ class Transcript:
     source: str  # "native" | "claude" | "none"
     model: str | None = None
     clean_up: bool = False  # the page carries the circled-c clean-up mark
+    undo_clean: bool = False  # the page carries the circled-u undo mark
 
     @property
     def highlights(self) -> list[str]:
