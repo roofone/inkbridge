@@ -31,9 +31,12 @@ SCHEMA = {
     # Clean-up (ADR 0013): the owner ticks the box (or draws a circled c on the page) to have
     # the page rewritten in their font; the page's original .note is kept in "Original".
     "Clean up": {"checkbox": {}},
+    # Tick to undo the page's clean-up: the page goes back to how it was written.
+    "Undo clean-up": {"checkbox": {}},
     "Original": {"files": {}},
 }
 CLEAN_COLUMN = "Clean up"
+UNDO_COLUMN = "Undo clean-up"
 ORIGINAL_COLUMN = "Original"
 # Notion's single-part upload limit; a bigger notebook isn't archived, so isn't cleaned.
 MAX_UPLOAD = 20 * 1024 * 1024
@@ -498,13 +501,39 @@ class NotionPublisher:
     # --- clean-up (ADR 0013) ------------------------------------------------------
     def clean_requests(self) -> list[str]:
         """Records whose "Clean up" box is ticked."""
+        return self._ticked(CLEAN_COLUMN)
+
+    def undo_requests(self) -> list[str]:
+        """Records whose "Undo clean-up" box is ticked."""
+        return self._ticked(UNDO_COLUMN)
+
+    def untick_undo(self, notion_page_id: str) -> str:
+        self.client.pages.update(
+            page_id=notion_page_id, properties={UNDO_COLUMN: {"checkbox": False}}
+        )
+        return self.last_edited(notion_page_id)
+
+    def original_file(self, notion_page_id: str, name: str) -> bytes | None:
+        """A file kept in the record's "Original" column, by name (None if it isn't there)."""
+        import httpx
+
+        page = self.client.pages.retrieve(page_id=notion_page_id)
+        for f in (page["properties"].get(ORIGINAL_COLUMN) or {}).get("files") or []:
+            kind = f.get("type")
+            if f.get("name") == name and kind in ("file", "external"):
+                r = httpx.get(f[kind]["url"], timeout=120, follow_redirects=True)
+                r.raise_for_status()
+                return r.content
+        return None
+
+    def _ticked(self, column: str) -> list[str]:
         ids: list[str] = []
         cursor = None
         while True:
             kwargs = {"start_cursor": cursor} if cursor else {}
             res = self.client.data_sources.query(
                 data_source_id=self.data_source_id,
-                filter={"property": CLEAN_COLUMN, "checkbox": {"equals": True}},
+                filter={"property": column, "checkbox": {"equals": True}},
                 page_size=100,
                 **kwargs,
             )
@@ -514,7 +543,8 @@ class NotionPublisher:
             cursor = res["next_cursor"]
 
     def archive_original(
-        self, notion_page_id: str, filename: str, archive: bytes, png: bytes | None
+        self, notion_page_id: str, filename: str, archive: bytes, png: bytes | None,
+        untick: str = CLEAN_COLUMN,
     ) -> str:
         """Add the notebook as it was (a .zip holding the .note) and the page scan to the
         record's "Original" column, keeping earlier ones, and untick "Clean up". Returns the
@@ -538,7 +568,7 @@ class NotionPublisher:
             page_id=notion_page_id,
             properties={
                 ORIGINAL_COLUMN: {"files": kept + new},
-                CLEAN_COLUMN: {"checkbox": False},
+                untick: {"checkbox": False},
             },
         )
         return self.last_edited(notion_page_id)

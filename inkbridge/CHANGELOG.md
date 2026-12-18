@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0
+
+- Undo a clean-up: draw a circled u in the bottom-right corner of the clean page, or tick
+  the record's new "Undo clean-up" box in Notion. A clean page InkBridge added after the
+  original is taken out again; a page cleaned in place gets its ink back from the archived
+  original. The notebook as it is just before the undo (with anything written since) is
+  archived in the original page's "Original" column first. Same freshness checks as
+  clean-up, and `clean_notebooks` applies. The status page counts undos.
+
 ## 0.14.1
 
 - Clean-up: the "Actions" heading is written bold; checkboxes are redrawn as clean squares,

@@ -604,6 +604,8 @@ class SyncEngine:
             key, content_hash, "mark"
         ):
             self.state.log(run_id, key, "clean-requested", "circled c on the page")
+        if getattr(transcript, "undo_clean", False) and self.state.request_undo(key, "mark"):
+            self.state.log(run_id, key, "undo-requested", "circled u on the page")
 
     def _sync_tasks(self, page, notion_id: str, transcript, summary: RunSummary) -> None:
         """One Tasks row per checkbox. New checkboxes get a row; a box ticked or unticked on the
