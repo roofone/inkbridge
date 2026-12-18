@@ -5,7 +5,7 @@ transcriber spots it) or ticks "Clean up" on its Notion record. The pass then, p
 
 1. waits until the notebook on Drive has been quiet for `quiet_seconds` and is the exact
    version InkBridge last synced (so the transcript describes what is on the page);
-2. keeps the notebook as it was (zipped) and the page scan in the record's "Original" column;
+2. keeps the page as it was (a one-page copy of the notebook, zipped) and the page scan in the record's "Original" column;
 3. replaces each marked page's ink with the transcript written in the font, as real strokes:
    each line where it was written, drawings kept (`rendering/relayout.py`), or top to bottom
    without a layout reader; every other page stays byte-for-byte the same (checked before
@@ -36,6 +36,7 @@ from inkbridge.adapters.supernote.rewrite import (
     PageMarks,
     RewriteError,
     check_page,
+    only_page,
     page_marks,
     remove_page,
     replace_ink,
@@ -160,6 +161,8 @@ class CleanupPass:
                     self.state.event(key, "clean-requested", f"{box} ticked in Notion")
 
     def _fail(self, req: dict, why: str, out: CleanupSummary) -> None:
+        log.warning("clean-up of %s p%d failed: %s", req["notebook_rel_path"],
+                    req["page_index"] + 1, why)
         self.state.finish_cleanup(req["sync_key"], "failed", why)
         self.state.event(req["sync_key"], "clean-failed", why)
         out.failed += 1
@@ -290,9 +293,6 @@ class CleanupPass:
         name = first["notebook_rel_path"].rsplit("/", 1)[-1]
         stamp = time.strftime("%Y%m%d-%H%M", time.gmtime(self.clock()))
         archived: dict[str, str] = {}
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr(name, data)
         for r in todo:
             if r["live"] and r["live"].get("archive"):  # the first original is already kept
                 archived[r["sync_key"]] = r["live"]["archive"]
@@ -303,7 +303,8 @@ class CleanupPass:
             current = self.publisher.last_edited(r["notion_page_id"])
             archived[r["sync_key"]] = f"{name.removesuffix('.note')} p{index + 1} {stamp}.zip"
             edited = self.publisher.archive_original(
-                r["notion_page_id"], archived[r["sync_key"]], archive.getvalue(), scan,
+                r["notion_page_id"], archived[r["sync_key"]],
+                _zipped(name, only_page(data, r["page_id"])), scan,
             )
             if before and before.notion_last_edited == current:
                 # Our own write; keep the conflict check meaningful for the owner's edits.
@@ -429,9 +430,6 @@ class CleanupPass:
         # Keep the notebook as it is now (with anything written since the clean-up).
         name = first["notebook_rel_path"].rsplit("/", 1)[-1]
         stamp = time.strftime("%Y%m%d-%H%M", time.gmtime(self.clock()))
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr(name, data)
         nb = load(io.BytesIO(data))
         ids = [p.page_id for p in nb.pages]
         for r, job in done:
@@ -444,7 +442,8 @@ class CleanupPass:
             current = self.publisher.last_edited(rec.notion_page_id)
             edited = self.publisher.archive_original(
                 rec.notion_page_id, f"{name.removesuffix('.note')} p{index + 1} {stamp} undo.zip",
-                archive.getvalue(), None, untick="Undo clean-up",
+                _zipped(name, only_page(data, r["page_id"]) if r["page_id"] in ids else data),
+                None, untick="Undo clean-up",
             )
             if rec.notion_last_edited == current:
                 self.state.set_last_edited(key, edited)
@@ -507,3 +506,10 @@ def _follow(own: PageMarks, ink, placed) -> PageMarks | None:
 
     return PageMarks(titles=[(moved(b), lvl) for b, lvl in own.titles],
                      keywords=[(w, moved(b) if b else None) for w, b in own.keywords])
+
+
+def _zipped(name: str, data: bytes) -> bytes:
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(name, data)
+    return archive.getvalue()

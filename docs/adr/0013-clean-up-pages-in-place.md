@@ -68,8 +68,10 @@ group together.
    synced (so the transcript matches the page) and it hasn't changed for
    `clean_quiet_minutes` (default 10), and again only if the md5 is unchanged right before the
    upload. A change at any point means "wait and retry next poll".
-3. The original first: before any write, the whole notebook (zipped) and the page scan are
-   added to the record's "Original" files column in Notion. No archive, no rewrite.
+3. The original first: before any write, the page (a one-page copy of the notebook with its
+   titles and keywords, zipped) and the page scan are added to the record's "Original" files
+   column in Notion. No archive, no rewrite. (Until 0.17.2 the whole notebook was kept; a
+   growing notebook passed Notion's 5 MiB free-plan upload limit and blocked clean-up.)
 4. Nothing else moves: the rewritten file is parsed back and must have the same pages in the
    same order, the same notebook ID, and every other page's strokes, layers and recognition
    data byte-for-byte unchanged. Pages with ink on extra layers, text boxes, or landscape

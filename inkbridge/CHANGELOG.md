@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.2
+
+- Clean-up: the original kept in Notion's "Original" column is now just the marked page (with
+  its titles and keywords), not the whole notebook. A big notebook made the archive pass
+  Notion's 5 MiB upload limit (free plan), and then no page of it could be cleaned. Undo works
+  from these one-page archives and from older whole-notebook ones.
+- Clean-up: a page that can't be cleaned is logged with its reason.
+
 ## 0.17.1
 
 - Restructure: the date stays at the right end of the title's row, written as in the notes,
