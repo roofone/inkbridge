@@ -687,3 +687,42 @@ def test_tiny_dots_become_strokes():
     strokes, _ = hs.ink_to_strokes(ink)
     assert len(strokes) == 2
     assert any(abs(s.points[0][0] - 101.5) <= 2 for s in strokes)
+
+
+def test_a_title_date_goes_to_the_right_whatever_its_form():
+    for md in ("# Kieth | 12/17/26", "# Kieth - 12/17/26", "# Kieth (12/17/26)", "# Kieth — 12/17/26"):
+        line = hs.lines_from_markdown(md)[0]
+        assert (line.text, line.date) == ("Kieth", "12/17/26"), md
+    assert hs.lines_from_markdown("# Test - Undo #2")[0].date == ""
+    assert [ln.text for ln in hs.lines_from_markdown("## Decisions\n\n- Stay")] == ["Decisions", "- Stay"]
+    rules = list(range(300, 2400, 100))
+    placed = []
+    _, img = hs.text_to_strokes("# Kieth | 12/17/26\n- one", FONT, rules=rules, step=100.0,
+                                left=200, placed=placed)
+    ink = np.array(img) < 128
+    assert ink[200:300, 1400:1800].any()  # the date sits at the right end of the title's row
+
+
+def test_a_tablet_star_moves_onto_the_redrawn_star():
+    from inkbridge.adapters.supernote.rewrite import PageMarks
+
+    data = _notebook(1)
+    nb = load(io.BytesIO(data))
+    author = NotebookAuthor.from_notebook(nb, upgrade_signature=False)
+    author._notebook.pages[0].metadata.five_star = ["300,300,320,340,340,300,310,330,330,330,0"]
+    data = author.to_bytes()
+    pid = load(io.BytesIO(data)).pages[0].page_id
+    st = [_line(300, 600, 800, 1)]
+    out = replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
+                      marks={pid: PageMarks(stars=[(1000, 1000, 1040, 1040)])})
+    pages = load(io.BytesIO(out)).pages
+    assert pages[0].metadata.five_star == ["300,300,320,340,340,300,310,330,330,330,0"]
+    nums = [int(v) for v in pages[1].metadata.five_star[0].split(",")]
+    assert min(nums[0:10:2]) == 1000 and max(nums[1:10:2]) == 1040 and nums[10] == 0
+
+
+def test_restructured_stars_are_located():
+    stars = []
+    hs.text_to_strokes("# T\n- ⭐ big idea", FONT, rules=list(range(300, 2400, 100)), step=100.0,
+                       left=200, stars=stars)
+    assert len(stars) == 1 and 200 < stars[0][0] < 400
