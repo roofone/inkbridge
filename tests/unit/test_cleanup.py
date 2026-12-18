@@ -523,3 +523,14 @@ def test_failed_restructure_writes_nothing(publisher):
     out = p.run()
     assert (out.cleaned, out.failed) == (0, 1)
     assert "reorganise" in out.messages[0] and not drive.writes
+
+
+def test_circled_numbers_are_drawn_even_without_the_glyph():
+    from PIL import Image, ImageDraw, ImageFont
+
+    from inkbridge.rendering.handstrokes import draw_text, text_length
+
+    f = ImageFont.truetype(io.BytesIO(FONT), 60)
+    im = Image.new("L", (400, 120), 0)
+    draw_text(ImageDraw.Draw(im), (10, 10), "\u2460", f)
+    assert im.getbbox() is not None and text_length("\u2460 a", f) > text_length("a", f)

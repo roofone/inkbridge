@@ -9,6 +9,8 @@
   or added. Written top to bottom in the handwriting font. Same safeguards as clean-up.
 - Words the transcription isn't sure of get " (?)" after them, in Notion and on clean pages.
   `[illegible]` is now kept for words with no reasonable guess.
+- Circled numbers (① ② ③) are written as a number in a circle; the handwriting font has no
+  glyph for them, so they used to vanish from clean pages.
 
 ## 0.15.0
 

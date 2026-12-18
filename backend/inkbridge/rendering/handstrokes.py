@@ -33,6 +33,61 @@ class Line:
     indent: int = 0
 
 
+# --- circled numbers --------------------------------------------------------------------
+# Handwriting fonts rarely have ① ② ③; draw the number with a circle round it instead.
+_CIRCLED = re.compile("([\u2460-\u2473])")
+
+
+def _circled(ch: str) -> str | None:
+    if len(ch) != 1:
+        return None
+    n = ord(ch) - 0x2460 + 1
+    return str(n) if 1 <= n <= 20 else None
+
+
+def _has(font, ch: str) -> bool:
+    try:
+        return font.getmask(ch).getbbox() is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _parts(text: str, font):
+    for part in _CIRCLED.split(text):
+        if part:
+            num = _circled(part)
+            yield (num, True) if num and not _has(font, part) else (part, False)
+
+
+def text_length(text: str, font) -> float:
+    """Width of `text` as `draw_text` writes it."""
+    size = font.size
+    return sum(size * (0.55 + 0.3 * len(s)) if circ else font.getlength(s)
+               for s, circ in _parts(text, font))
+
+
+def draw_text(draw, xy, text: str, font, fill=255) -> None:
+    """`draw.text`, but circled numbers the font lacks are drawn as a number in a circle."""
+    x, y = xy
+    size = font.size
+    for s, circ in _parts(text, font):
+        if not circ:
+            draw.text((x, y), s, font=font, fill=fill)
+            x += font.getlength(s)
+            continue
+        small = font.font_variant(size=max(8, round(size * 0.62)))
+        w = size * (0.45 + 0.3 * len(s))
+        top = y + size * 0.22
+        bottom = top + size * 0.78
+        draw.ellipse((x + size * 0.05, top, x + size * 0.05 + w, bottom), outline=fill,
+                     width=max(2, round(size / 22)))
+        tw = small.getlength(s)
+        asc = small.getbbox(s)
+        draw.text((x + size * 0.05 + (w - tw) / 2, (top + bottom) / 2 - (asc[1] + asc[3]) / 2),
+                  s, font=small, fill=fill)
+        x += size * (0.55 + 0.3 * len(s))
+
+
 def lines_from_markdown(markdown: str) -> list[Line]:
     """The page's transcript as plain lines to write: Markdown marks dropped, list items and
     checkboxes kept as the writer would draw them."""
@@ -81,7 +136,7 @@ def _wrap(lines: list[Line], font_bytes: bytes, size: int) -> list[tuple[Line, s
         cur = ""
         for w in words:
             nxt = f"{cur} {w}" if cur else w
-            if cur and f.getlength(nxt) > room:
+            if cur and text_length(nxt, f) > room:
                 out.append((line, cur, f))
                 cur = w
             else:
@@ -106,7 +161,7 @@ def layout(lines: list[Line], font_bytes: bytes, size: int = 76) -> Image.Image:
     y = MARGIN_TOP
     for line, text, f in rows:
         if text:
-            d.text((MARGIN_X + line.indent * size, y), text, font=f, fill=255)
+            draw_text(d, (MARGIN_X + line.indent * size, y), text, f)
             y += round(step * line.scale)
         else:
             y += round(step * 0.6)
