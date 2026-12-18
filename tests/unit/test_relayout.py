@@ -115,10 +115,11 @@ def test_relayout_writes_lines_in_place_keeps_drawings_and_drops_the_mark():
     scan = _scan(strokes)
     lab = FakeLabeller([])
     groups = R.group(strokes)
-    kinds = []
+    kinds = [{"ids": [k for k, g in enumerate(groups) if g[0] < len(words)], "kind": "text",
+              "text": "hello"}]
     for g in groups:
         if g[0] < len(words):
-            kinds.append({"ids": [groups.index(g)], "kind": "text", "text": "hello"})
+            continue
         elif g[0] < len(words) + 1:
             kinds.append({"ids": [groups.index(g)], "kind": "drawing"})
         else:
@@ -191,10 +192,50 @@ def test_tidy_gathers_checkbox_lines_under_actions_at_the_foot():
     items = R.read_layout(strokes, scan, "note\n- [ ] call", lab)
     assert any(it.box for it in items)
     new, page = R.relayout(strokes, items, FONT, scan)
-    moved_box = [s for s in new if s.seq == 200]
-    assert moved_box and R.stroke_box(moved_box[0])[1] > 1800  # the box went down with its line
+    assert not [s for s in new if s.seq == 200]  # the written box is redrawn as a square
     ink = np.array(page) < 128
-    assert ink[1700:, 250:].any() and not ink[480:620, 250:].any()
+    assert ink[1700:, 250:].any() and not ink[480:620, 150:].any()
+    # the square sits left of its line, down at the foot with it
+    sq = ink[1700:, 150:260]
+    ys, xs = np.nonzero(sq)
+    assert len(xs) and abs((xs.max() - xs.min()) - (ys.max() - ys.min())) <= 4
+
+
+def test_checkboxes_come_out_the_same_size_and_lined_up():
+    a = _word_strokes("one", 300, 330, 70)
+    b = _word_strokes("two", 300, 425, 70, seq0=60)
+    boxes = [_box(190, 345, 260, 410, 200), _box(215, 455, 250, 490, 201)]
+    strokes = a + b + boxes
+    scan = _scan(strokes)
+    groups = R.group(strokes)
+    gid = {g[0]: k for k, g in enumerate(groups)}
+    lab = FakeLabeller([
+        {"ids": [gid[0]], "kind": "text", "text": "one", "checkbox": gid[len(a) + len(b)]},
+        {"ids": [gid[len(a)]], "kind": "text", "text": "two",
+         "checkbox": gid[len(a) + len(b) + 1]},
+    ])
+    items = R.read_layout(strokes, scan, "- [ ] one\n- [ ] two", lab)
+    _, page = R.relayout(strokes, items, FONT, scan, tidy=False)
+    ink = (np.array(page) < 128)[:, 150:285]
+    found = []
+    for lo, hi in ((300, 420), (420, 520)):
+        ys, xs = np.nonzero(ink[lo:hi])
+        found.append((xs.min(), xs.max(), ys.max() - ys.min()))
+    assert found[0] == found[1] or (abs(found[0][0] - found[1][0]) <= 2
+                                    and abs(found[0][2] - found[1][2]) <= 2)
+
+
+def test_actions_heading_is_bold():
+    todo = _word_strokes("call", 300, 520, 70)
+    box = [_box(200, 540, 250, 590, 200)]
+    strokes = todo + box
+    scan = _scan(strokes)
+    groups = R.group(strokes)
+    lab = FakeLabeller([{"ids": [0], "kind": "text", "text": "call", "checkbox": len(groups) - 1}])
+    items = R.read_layout(strokes, scan, "- [ ] call", lab)
+    new, _ = R.relayout(strokes, items, FONT, scan)
+    widths = sorted({s.thickness for s in new})
+    assert len(widths) == 2 and widths[1] >= 1.5 * widths[0]
 
 
 def test_split_rows_never_drops_ink():
@@ -232,3 +273,53 @@ def test_proofread_fixes_text_lines_when_offered():
     lab.proofread = lambda lines: [ln.replace("teh", "the") for ln in lines]
     items = R.read_layout(words, scan, "teh cat", lab)
     assert [i.text for i in items if i.kind == "text"] == ["the cat"]
+
+
+def _flat(x0, x1, y, seq):
+    pts = [(float(x), float(y)) for x in range(x0, x1, 6)]
+    ring = [(x0 - 2.0, y - 2.0), (x1 + 2.0, y - 2.0), (x1 + 2.0, y + 2.0), (x0 - 2.0, y + 2.0)]
+    return S.make_stroke(pts, ring, 4, seq)
+
+
+def test_an_underline_is_redrawn_under_the_new_words():
+    words = _word_strokes("Title", 300, 300, 120)
+    line = [_flat(290, 1000, 430, 300)]  # far wider than the redrawn word will be
+    strokes = words + line
+    scan = _scan(strokes)
+    groups = R.group(strokes)
+    under = next(k for k, g in enumerate(groups) if len(words) in g)
+    lab = FakeLabeller([
+        {"ids": [k for k in range(len(groups)) if k != under], "kind": "text", "text": "Title"},
+        {"ids": [under], "kind": "drawing"},
+    ])
+    items = R.read_layout(strokes, scan, "Title", lab)
+    new, page = R.relayout(strokes, items, FONT, scan, tidy=False)
+    assert line[0].raw not in {s.raw for s in new}  # the hand-drawn line is replaced
+    ink = np.array(page) < 128
+    cols = np.nonzero(ink.any(axis=0))[0]
+    assert cols.max() < 850  # the new underline is only as long as the new word
+
+
+def test_turned_writing_stays_on_the_page():
+    words = _word_strokes("down the side", 1800, 2200, 80, angle=90)
+    scan = _scan(words)
+    lab = FakeLabeller([{"ids": list(range(len(R.group(words)))), "kind": "text",
+                         "text": "down the side of the page and further", "angle": 90}])
+    items = R.read_layout(words, scan, "", lab)
+    new, _ = R.relayout(words, items, FONT, scan)
+    for s in new:
+        b = R.stroke_box(s)
+        assert b[0] >= 0 and b[2] <= S.PAGE_W and b[3] <= S.PAGE_H
+
+
+def test_capital_only_proofreading_is_ignored():
+    words = _word_strokes("biz plan", 300, 400, 80)
+    groups = R.group(words)
+
+    class Proof(FakeLabeller):
+        def proofread(self, lines):
+            return [ln.title() for ln in lines]
+
+    items = R.read_layout(words, _scan(words), "", Proof(
+        [{"ids": list(range(len(groups))), "kind": "text", "text": "biz plan"}]))
+    assert [it.text for it in items if it.kind == "text"] == ["biz plan"]

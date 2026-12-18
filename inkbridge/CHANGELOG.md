@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.14.1
+
+- Clean-up: the "Actions" heading is written bold; checkboxes are redrawn as clean squares,
+  all the same size, lined up and sitting on their line.
+- A short word written level stays level (one short word gives no reliable slope; only
+  Claude's own reading turns it).
+- Letters that run on into an underline are rewritten as text instead of kept as a drawing.
+- Underlines are redrawn straight under the new words, at their width, instead of staying
+  where they were drawn.
+- List marks (dashes, bullets, circled numbers) before words are kept as drawn.
+- A line written bigger is drawn at most 1.3× the usual size; lines whose new words would
+  overlap are drawn smaller until they clear; nothing runs off the page.
+- Closing gaps ignores sideways writing, so a sideways note no longer holds the page still.
+- Proofreading that only changes capitals is ignored.
+- Transcripts keep the writer's own (circled) numbers in page order and add no punctuation;
+  words written apart stay separate lines.
+
 ## 0.14.0
 
 - Clean-up keeps the page's layout (new option `clean_layout`, default `tidy`): each line is
