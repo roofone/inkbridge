@@ -386,3 +386,16 @@ def test_a_carried_on_line_hangs_under_the_list_text():
     R._sentence_lefts([c, d])
     R._hang_lefts([c, d], lambda mark: 50.0)
     assert d["left"] == c["left"] == 180
+
+
+def test_proofreading_never_drops_a_list_number():
+    words = _word_strokes("1. Clean", 300, 400, 80)
+    groups = R.group(words)
+
+    class Proof(FakeLabeller):
+        def proofread(self, lines):
+            return ["Clean" for _ in lines]
+
+    items = R.read_layout(words, _scan(words), "", Proof(
+        [{"ids": list(range(len(groups))), "kind": "text", "text": "1. Clean"}]))
+    assert [it.text for it in items if it.kind == "text"] == ["1. Clean"]

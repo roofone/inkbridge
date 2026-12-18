@@ -740,6 +740,31 @@ class StateStore:
         self.db.execute("DELETE FROM undos WHERE sync_key IN (?,?)", (out_key, original_key))
         self.db.commit()
 
+    def undone_mark(self, original_key: str) -> bool:
+        """True when this page's clean-up was undone and its circled c hasn't been taken off
+        since: the old mark doesn't ask again, even when the page is edited."""
+        row = self.db.execute(
+            "SELECT status FROM cleaned WHERE original_key = ? ORDER BY cleaned_at DESC LIMIT 1",
+            (original_key,),
+        ).fetchone()
+        return bool(row) and row["status"] == "undone"
+
+    def drop_mark_request(self, sync_key: str) -> None:
+        """A clean-up asked for by the page's mark and not yet done is dropped (it was undone)."""
+        self.db.execute(
+            "DELETE FROM cleanups WHERE sync_key = ? AND via = 'mark' AND status = 'pending'",
+            (sync_key,),
+        )
+        self.db.commit()
+
+    def mark_taken_off(self, original_key: str) -> None:
+        """The page was read without its circled c: a new c asks for a clean-up again."""
+        self.db.execute(
+            "UPDATE cleaned SET status='undone-cleared' WHERE original_key = ? AND status='undone'",
+            (original_key,),
+        )
+        self.db.commit()
+
     def cleaned_for(self, sync_key: str) -> dict | None:
         """The live clean-up a page is part of: as the clean page itself, or as the original
         a clean page was added after (newest first)."""

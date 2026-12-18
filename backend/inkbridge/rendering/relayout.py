@@ -201,6 +201,9 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
     texts = [it for it in items if it.kind == "text"]
     if proofread and texts:  # spelling and slips of the pen, line by line
         for it, fixed in zip(texts, proofread([it.text for it in texts]), strict=False):
+            if isinstance(fixed, str) and (m := _LIST_MARK.match(it.text.strip())) \
+                    and not _LIST_MARK.match(fixed.strip()):
+                fixed = m.group(0) + fixed.strip()  # proofreading never drops "1." or "-"
             if isinstance(fixed, str) and fixed.strip() and fixed.lower() != it.text.lower():
                 it.text = fixed  # a change of capitals alone is the writer's choice
     placed = {i for it in items for i in it.strokes + it.box}

@@ -10,6 +10,11 @@
 - Tidy: a sentence carried on down the page, each line starting further right, starts every
   line at the first line's left edge, on the next rule down. Under a numbered or bulleted
   line it starts under the text, not the number.
+- Undo sticks: after an undo, the page's old circled c no longer cleans it again when the page
+  is edited (rub the c out and draw it again, or tick "Clean up", to clean again). A clean-up
+  queued before the undo ran is dropped.
+- Clean-up keeps written list numbers ("1.", "2)"): Claude was told to leave out list marks
+  and dropped them; proofreading can no longer drop them either.
 - Clean-up: a descender (g, p) touching the line below no longer pulls that line's words
   into its own line; words are shared out by word groups when they match the text.
 - Restructure: no filler headings ("Other", "Numbered points"), the writer's own opening

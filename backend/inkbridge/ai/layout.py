@@ -21,9 +21,10 @@ Sort every numbered box into items. Reply with JSON only: a list of
   correctly. Start from the transcript, but it copies slips of the pen and misreads (a
   dropped or swapped letter that makes a different word or no word): write the word that
   fits the sentence instead. Never reword or rephrase. Keep a " (?)" the transcript puts after
-  a word it was unsure of. Leave out list marks (dashes, bullets,
-  circled numbers), arrows and checkboxes drawn before the words: when one shares a box with
-  the words, that box goes in "mixed" so the mark is kept as drawn.
+  a word it was unsure of. Leave out drawn list marks (dashes, bullets,
+  circled numbers), arrows and checkboxes before the words: when one shares a box with the
+  words, that box goes in "mixed" so the mark is kept as drawn. A number or letter written
+  before a point ("1.", "2)", "a.") is not a drawn mark: keep it at the start of "text".
 - "angle" (text only): how far the line is turned, in degrees clockwise: 0 for level
   writing, 90 for writing that runs down the page (letter tops facing right), -90 for writing
   that runs up the page (letter tops facing left). A line that only drifts up or down as it
