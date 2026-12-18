@@ -15,11 +15,14 @@ Sort every numbered box into items. Reply with JSON only: a list of
 {{"ids": [box numbers], "kind": "text" | "drawing" | "mark", "text": "...", "mixed": [box numbers],
 "checkbox": box number, "angle": degrees}}.
 - "text": ONE physical line of handwriting. Never combine two lines, even when a sentence wraps
-  onto the next line: each line is its own item. "text" is the words the writer meant, spelled
+  onto the next line: each line is its own item. Words written apart from a line (a margin
+  note beside it, an amount written off to one side or a little higher) are their own item,
+  even when they sit on the same ruled line. "text" is the words the writer meant, spelled
   correctly. Start from the transcript, but it copies slips of the pen and misreads (a
   dropped or swapped letter that makes a different word or no word): write the word that
-  fits the sentence instead. Never reword or rephrase. Leave out list marks, arrows and checkboxes drawn
-  before the words.
+  fits the sentence instead. Never reword or rephrase. Leave out list marks (dashes, bullets,
+  circled numbers), arrows and checkboxes drawn before the words: when one shares a box with
+  the words, that box goes in "mixed" so the mark is kept as drawn.
 - "angle" (text only): how far the line is turned, in degrees clockwise: 0 for level
   writing, 90 for writing that runs down the page (letter tops facing right), -90 for writing
   that runs up the page (letter tops facing left). Turned writing is also one item per line:
@@ -35,7 +38,8 @@ Every box number appears in exactly one item."""
 
 DRAWN_PROMPT = (
     "Handwriting with each pen stroke boxed and numbered. Which strokes belong to an arrow, "
-    "line, box or other drawing rather than to letters? A stroke that forms any letter is a "
+    "line, box, list mark (dash, bullet, circled number) or other drawing rather than to "
+    "letters? A stroke that forms any letter is a "
     "letter stroke, even when it runs on into an underline or flourish. Reply with a JSON "
     "list of numbers only."
 )

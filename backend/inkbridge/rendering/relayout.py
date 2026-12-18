@@ -34,6 +34,7 @@ SHORT = 3.0  # a line less than this many times as long as it is tall is written
 BOX = 0.55  # checkbox side, times the page's usual text size
 BOLD = 1.8  # heading pen width, times the text's
 SIZE_BAND = (0.6, 1.5)  # sizes within this share of the page's usual size use the usual size
+BIG = 1.3  # a line written clearly bigger is drawn at most this much bigger than usual
 MIN_SHRINK = 0.7  # a line shrinks to fit its original width, but not below this share
 
 
@@ -194,7 +195,8 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
     texts = [it for it in items if it.kind == "text"]
     if proofread and texts:  # spelling and slips of the pen, line by line
         for it, fixed in zip(texts, proofread([it.text for it in texts]), strict=False):
-            it.text = fixed
+            if isinstance(fixed, str) and fixed.strip() and fixed.lower() != it.text.lower():
+                it.text = fixed  # a change of capitals alone is the writer's choice
     placed = {i for it in items for i in it.strokes + it.box}
     left = [i for i in range(len(strokes)) if i not in placed]
     if left:
@@ -345,12 +347,37 @@ class _Line:
     drawn: list[Stroke] = field(default_factory=list)  # its arrows
     box: list[Stroke] = field(default_factory=list)  # its checkbox, as written
     bold: bool = False
+    under: float | None = None  # underlined: how far below the base the line goes
+    remake: object = None  # scale -> (image, anchor, at): the line redrawn smaller
+
+    def ink_box(self):
+        ys, xs = np.nonzero(np.array(self.image) > 127)
+        if not len(xs):
+            return None
+        dx, dy = self.at[0] - self.anchor[0], self.at[1] - self.anchor[1]
+        return (xs.min() + dx, ys.min() + dy, xs.max() + dx, ys.max() + dy)
+
+    def shrink(self, scale: float) -> None:
+        image, anchor, at = self.remake(scale)
+        # keep every shift made since it was first drawn
+        moved = (self.at[0] - self._at0[0], self.at[1] - self._at0[1])
+        self.image, self.anchor = image, anchor
+        self._at0 = list(at)
+        self.at = [at[0] + moved[0], at[1] + moved[1]]
+
+    def text_span(self):
+        """(left, right) of the drawn words alone."""
+        xs = np.nonzero((np.array(self.image) > 127).any(axis=0))[0]
+        dx = self.at[0] - self.anchor[0]
+        return (xs.min() + dx, xs.max() + dx) if len(xs) else None
 
     def bbox(self):
         ys, xs = np.nonzero(np.array(self.image) > 127)
         dx, dy = self.at[0] - self.anchor[0], self.at[1] - self.anchor[1]
         boxes = [(xs.min() + dx, ys.min() + dy, xs.max() + dx, ys.max() + dy)] if len(xs) else []
         boxes += [stroke_box(s) for s in self.drawn + self.box]
+        if self.under is not None and len(xs):
+            boxes.append((xs.min() + dx, self.base, xs.max() + dx, self.base + self.under + 4))
         return (min(b[0] for b in boxes), min(b[1] for b in boxes),
                 max(b[2] for b in boxes), max(b[3] for b in boxes))
 
@@ -425,6 +452,7 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
         return [], Image.new("L", (PAGE_W, PAGE_H), 255)
 
     usual = float(np.median([p["size"] for p in plan])) if plan else 0.0
+    _find_underlines(plan, drawings)
     if tidy:
         level = [p for p in plan if p["angle"] == 0.0]
         _even_lefts(level)
@@ -432,18 +460,24 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
     lines: list[_Line] = []
     for p in plan:
         # the page's usual size, unless written clearly bigger (smaller is usually a misread)
-        size = p["size"] if p["size"] > SIZE_BAND[1] * usual else usual
+        size = min(p["size"], BIG * usual) if p["size"] > SIZE_BAND[1] * usual else usual
         centre, base = (p["lo"] + p["hi"]) / 2, p["hi"]
         if p["angle"] == 0.0 and rules:  # sit on a ruled line when close to one
             near = min(rules, key=lambda y: abs(y - p["hi"]))
             if abs(near - p["hi"]) < 0.35 * step:
                 centre += (near - 8) - p["hi"]
                 base = near - 8
-        image, anchor, at, _ = _text_line(fonts, p["it"].text, size, p["angle"], p["left"],
-                                          centre, p["right"] - p["left"],
-                                          min(size, MIN_SHRINK * usual))
-        lines.append(_Line(p["it"], image, anchor, at, p["angle"], p["left"], base, p["extra"],
-                           p["box"]))
+        def remake(scale, p=p, size=size, centre=centre):
+            image, anchor, at, _ = _text_line(fonts, p["it"].text, size * scale, p["angle"],
+                                              p["left"], centre, p["right"] - p["left"],
+                                              min(size, MIN_SHRINK * usual) * scale)
+            return image, anchor, at
+
+        image, anchor, at = remake(1.0)
+        ln = _Line(p["it"], image, anchor, at, p["angle"], p["left"], base, p["extra"],
+                   p["box"], under=p.get("under"), remake=remake)
+        ln._at0 = list(at)
+        lines.append(ln)
     for d in drawings:
         if d:
             lines.append(_Line(None, Image.new("L", (1, 1), 0), (0, 0), [0, 0], 0.0, 0.0, 0.0, d))
@@ -452,11 +486,13 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
         _one_per_rule(lines, step)
         actions = [ln for ln in lines if ln.item is not None and ln.item.box]
         rest = [ln for ln in lines if ln not in actions]
-        _close_gaps(rest, rules, step)
+        _close_gaps([ln for ln in rest if ln.angle == 0.0], rules, step)  # turned text stays
         heading = _gather_actions(actions, rest, rules, step, fonts, usual)
         if heading is not None:
             lines.append(heading)
 
+    _keep_on_page(lines)
+    _no_overlaps(lines)
     canvas = Image.new("L", (PAGE_W, PAGE_H), 0)
     bold = Image.new("L", (PAGE_W, PAGE_H), 0)
     keep: list[Stroke] = []
@@ -469,6 +505,7 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
     ink = np.array(canvas) > 127
     width = pen_width(ink) if ink.any() else 4
     keep += _checkboxes(lines, canvas, usual, width)
+    _underlines(lines, canvas, width)
     keep = [s for s in keep if _on_page(s)]
     first = max((s.seq for s in keep), default=0) + 1
     made, _ = ink_to_strokes(np.array(canvas) > 127, first_seq=first, width=width)
@@ -476,6 +513,77 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
                               width=round(width * BOLD))
     final = made + heavy + keep
     return final, render(final)
+
+
+def _find_underlines(plan, drawings) -> None:
+    """Flat lines drawn just under a level line's words are its underline: they are taken out
+    of the drawings and redrawn straight under the new words (`_underlines`)."""
+    level = [p for p in plan if p["angle"] == 0.0]
+    for group in [*drawings, *(p["extra"] for p in plan)]:
+        for s in list(group):
+            x0, y0, x1, y1 = stroke_box(s)
+            w = x1 - x0
+            if w < 60 or (y1 - y0) > max(0.2 * w, 12):
+                continue
+            best = None
+            for p in level:
+                band = p["hi"] - p["lo"]
+                span = p["right"] - p["left"]
+                over = min(x1, p["right"]) - max(x0, p["left"])
+                mid = (y0 + y1) / 2
+                if over < 0.3 * span or (over < 0.5 * w and over < 0.6 * span):
+                    continue
+                if not (p["lo"] + 0.5 * band <= mid <= p["hi"] + 1.5 * band):
+                    continue
+                if best is None or abs(mid - p["hi"]) < abs(best[1] - best[0]["hi"]):
+                    best = (p, mid)
+            if best is not None:
+                p, mid = best
+                group.remove(s)
+                p["under"] = float(min(max(mid - p["hi"], 6.0), 30.0))
+
+
+def _underlines(lines: list[_Line], canvas: Image.Image, width: int) -> None:
+    draw = ImageDraw.Draw(canvas)
+    for ln in lines:
+        span = ln.text_span() if ln.under is not None else None
+        if span:
+            y = round(ln.base + ln.under)
+            draw.line((round(span[0]) - 6, y, round(span[1]) + 6, y), fill=255, width=width)
+
+
+def _no_overlaps(lines: list[_Line], tries: int = 4) -> None:
+    """Two redrawn lines whose words would overlap: the smaller (else the later) one is
+    redrawn smaller, a little at a time, until they clear."""
+    text = [ln for ln in lines if ln.item is not None and ln.remake is not None]
+
+    def hit(a, b):
+        ba, bb = a.ink_box(), b.ink_box()
+        if ba is None or bb is None:
+            return False
+        w = min(ba[2], bb[2]) - max(ba[0], bb[0])
+        h = min(ba[3], bb[3]) - max(ba[1], bb[1])
+        return w > 4 and h > 4
+
+    for i, a in enumerate(text):
+        for b in text[i + 1 :]:
+            for k in range(1, tries + 1):
+                if not hit(a, b):
+                    break
+                small = b if b.image.size[0] * b.image.size[1] <= a.image.size[0] * a.image.size[1] else a
+                small.shrink(0.88 ** k)
+
+
+def _keep_on_page(lines: list[_Line], pad: float = 12) -> None:
+    """A line that would run off the page moves back onto it."""
+    for ln in lines:
+        if ln.item is None:
+            continue
+        x0, y0, x1, y1 = ln.bbox()
+        dx = max(0.0, pad - x0) - max(0.0, x1 - (PAGE_W - pad))
+        dy = max(0.0, pad - y0) - max(0.0, y1 - (PAGE_H - pad))
+        if dx or dy:
+            ln.shift(dx, dy)
 
 
 def _short(mask: np.ndarray, angle: float) -> bool:

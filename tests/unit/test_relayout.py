@@ -273,3 +273,53 @@ def test_proofread_fixes_text_lines_when_offered():
     lab.proofread = lambda lines: [ln.replace("teh", "the") for ln in lines]
     items = R.read_layout(words, scan, "teh cat", lab)
     assert [i.text for i in items if i.kind == "text"] == ["the cat"]
+
+
+def _flat(x0, x1, y, seq):
+    pts = [(float(x), float(y)) for x in range(x0, x1, 6)]
+    ring = [(x0 - 2.0, y - 2.0), (x1 + 2.0, y - 2.0), (x1 + 2.0, y + 2.0), (x0 - 2.0, y + 2.0)]
+    return S.make_stroke(pts, ring, 4, seq)
+
+
+def test_an_underline_is_redrawn_under_the_new_words():
+    words = _word_strokes("Title", 300, 300, 120)
+    line = [_flat(290, 1000, 430, 300)]  # far wider than the redrawn word will be
+    strokes = words + line
+    scan = _scan(strokes)
+    groups = R.group(strokes)
+    under = next(k for k, g in enumerate(groups) if len(words) in g)
+    lab = FakeLabeller([
+        {"ids": [k for k in range(len(groups)) if k != under], "kind": "text", "text": "Title"},
+        {"ids": [under], "kind": "drawing"},
+    ])
+    items = R.read_layout(strokes, scan, "Title", lab)
+    new, page = R.relayout(strokes, items, FONT, scan, tidy=False)
+    assert line[0].raw not in {s.raw for s in new}  # the hand-drawn line is replaced
+    ink = np.array(page) < 128
+    cols = np.nonzero(ink.any(axis=0))[0]
+    assert cols.max() < 850  # the new underline is only as long as the new word
+
+
+def test_turned_writing_stays_on_the_page():
+    words = _word_strokes("down the side", 1800, 2200, 80, angle=90)
+    scan = _scan(words)
+    lab = FakeLabeller([{"ids": list(range(len(R.group(words)))), "kind": "text",
+                         "text": "down the side of the page and further", "angle": 90}])
+    items = R.read_layout(words, scan, "", lab)
+    new, _ = R.relayout(words, items, FONT, scan)
+    for s in new:
+        b = R.stroke_box(s)
+        assert b[0] >= 0 and b[2] <= S.PAGE_W and b[3] <= S.PAGE_H
+
+
+def test_capital_only_proofreading_is_ignored():
+    words = _word_strokes("biz plan", 300, 400, 80)
+    groups = R.group(words)
+
+    class Proof(FakeLabeller):
+        def proofread(self, lines):
+            return [ln.title() for ln in lines]
+
+    items = R.read_layout(words, _scan(words), "", Proof(
+        [{"ids": list(range(len(groups))), "kind": "text", "text": "biz plan"}]))
+    assert [it.text for it in items if it.kind == "text"] == ["biz plan"]
