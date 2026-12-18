@@ -7,7 +7,14 @@ from collections.abc import Callable
 from typing import Protocol
 
 from inkbridge.adapters.notion.preferences import prompt_section
-from inkbridge.models import PageRecord, Transcript, split_marks
+from inkbridge.models import (
+    CLEAN_MARK,
+    RESTRUCTURE_MARK,
+    UNDO_MARK,
+    PageRecord,
+    Transcript,
+    split_marks,
+)
 
 PROMPT = """Transcribe this handwritten notebook page to Markdown.
 
@@ -41,6 +48,11 @@ Rules:
 - Likewise a small letter "u" with a circle around it, in the bottom-right corner, asks the
   software to undo a clean-up. Don't transcribe it. When it is there, end your answer with one
   last line that reads exactly: [undo clean up]
+- A small letter "r" with a circle around it there asks for the page to be reorganised. Don't
+  transcribe it. When it is there, end your answer with one last line that reads exactly:
+  [restructure]
+- A word you can't read with confidence (it may be transcribed wrong): write your best reading
+  followed by " (?)", e.g. "Callum (?)". Use [illegible] only when you can't guess at all.
 Return only the Markdown."""
 
 
@@ -148,9 +160,10 @@ class ClaudeTranscriber:
         if response.stop_reason == "refusal":
             return None
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
-        markdown, clean, undo = split_marks(text.strip())
-        return Transcript(markdown=markdown, source="claude", model=response.model, clean_up=clean,
-                          undo_clean=undo)
+        markdown, marks = split_marks(text.strip())
+        return Transcript(markdown=markdown, source="claude", model=response.model,
+                          clean_up=CLEAN_MARK in marks, undo_clean=UNDO_MARK in marks,
+                          restructure=RESTRUCTURE_MARK in marks)
 
     def _preferences(self) -> str:
         return self.preferences() if self.preferences else ""

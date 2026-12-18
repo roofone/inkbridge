@@ -26,7 +26,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, render
-from inkbridge.rendering.handstrokes import ink_to_strokes, pen_width
+from inkbridge.rendering.handstrokes import draw_text, ink_to_strokes, pen_width, text_length
 
 TURNED = 6.0  # degrees; a line tilted less than this is written level
 SHORT = 3.0  # a line less than this many times as long as it is tall is written level
@@ -329,8 +329,8 @@ class _Fonts:
     def text(self, text: str, size: int) -> Image.Image:
         f = self.cache.get(size) or self.cache.setdefault(
             size, ImageFont.truetype(io.BytesIO(self.data), size))
-        im = Image.new("L", (round(f.getlength(text)) + 2 * size, 3 * size), 0)
-        ImageDraw.Draw(im).text((size, size), text, font=f, fill=255)
+        im = Image.new("L", (round(text_length(text, f)) + 2 * size, 3 * size), 0)
+        draw_text(ImageDraw.Draw(im), (size, size), text, f)
         return im
 
 

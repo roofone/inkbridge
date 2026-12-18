@@ -600,7 +600,10 @@ class SyncEngine:
 
     def _clean_request(self, run_id, key: str, content_hash: str, transcript) -> None:
         """The page carries the circled-c mark: queue it for the clean-up pass (ADR 0013)."""
-        if getattr(transcript, "clean_up", False) and self.state.request_cleanup(
+        if getattr(transcript, "restructure", False):
+            if self.state.request_cleanup(key, content_hash, "mark", style="restructure"):
+                self.state.log(run_id, key, "clean-requested", "circled r on the page")
+        elif getattr(transcript, "clean_up", False) and self.state.request_cleanup(
             key, content_hash, "mark"
         ):
             self.state.log(run_id, key, "clean-requested", "circled c on the page")

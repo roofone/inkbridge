@@ -31,12 +31,15 @@ SCHEMA = {
     # Clean-up (ADR 0013): the owner ticks the box (or draws a circled c on the page) to have
     # the page rewritten in their font; the page's original .note is kept in "Original".
     "Clean up": {"checkbox": {}},
+    # Tick to have the page reorganised as a note-taker would, in the owner's font.
+    "Restructure": {"checkbox": {}},
     # Tick to undo the page's clean-up: the page goes back to how it was written.
     "Undo clean-up": {"checkbox": {}},
     "Original": {"files": {}},
 }
 CLEAN_COLUMN = "Clean up"
 UNDO_COLUMN = "Undo clean-up"
+RESTRUCTURE_COLUMN = "Restructure"
 ORIGINAL_COLUMN = "Original"
 # Notion's single-part upload limit; a bigger notebook isn't archived, so isn't cleaned.
 MAX_UPLOAD = 20 * 1024 * 1024
@@ -503,6 +506,10 @@ class NotionPublisher:
         """Records whose "Clean up" box is ticked."""
         return self._ticked(CLEAN_COLUMN)
 
+    def restructure_requests(self) -> list[str]:
+        """Records whose "Restructure" box is ticked."""
+        return self._ticked(RESTRUCTURE_COLUMN)
+
     def undo_requests(self) -> list[str]:
         """Records whose "Undo clean-up" box is ticked."""
         return self._ticked(UNDO_COLUMN)
@@ -544,7 +551,7 @@ class NotionPublisher:
 
     def archive_original(
         self, notion_page_id: str, filename: str, archive: bytes, png: bytes | None,
-        untick: str = CLEAN_COLUMN,
+        untick: str | None = None,
     ) -> str:
         """Add the notebook as it was (a .zip holding the .note) and the page scan to the
         record's "Original" column, keeping earlier ones, and untick "Clean up". Returns the
@@ -568,14 +575,16 @@ class NotionPublisher:
             page_id=notion_page_id,
             properties={
                 ORIGINAL_COLUMN: {"files": kept + new},
-                untick: {"checkbox": False},
+                **({untick: {"checkbox": False}} if untick else {
+                    CLEAN_COLUMN: {"checkbox": False}, RESTRUCTURE_COLUMN: {"checkbox": False}}),
             },
         )
         return self.last_edited(notion_page_id)
 
     def untick_clean(self, notion_page_id: str) -> str:
         self.client.pages.update(
-            page_id=notion_page_id, properties={CLEAN_COLUMN: {"checkbox": False}}
+            page_id=notion_page_id,
+            properties={CLEAN_COLUMN: {"checkbox": False}, RESTRUCTURE_COLUMN: {"checkbox": False}},
         )
         return self.last_edited(notion_page_id)
 
