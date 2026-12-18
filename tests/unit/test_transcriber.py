@@ -61,11 +61,11 @@ def test_auto_without_key_never_calls_claude():
 
 
 def test_prompt_points_at_marked_headings():
-    from inkbridge.ai.transcriber import PROMPT, build_prompt
+    from inkbridge.ai.transcriber import base_prompt, build_prompt
     from inkbridge.models import Heading, PageRecord
 
     plain = PageRecord("F", "n", "n.note", "P", 0, (), (), None, "h")
-    assert build_prompt(plain) == PROMPT
+    assert build_prompt(plain) == base_prompt()
     marked = PageRecord(
         "F", "n", "n.note", "P", 0,
         (Heading(2, (10, 500, 300, 560)), Heading(1, (10, 100, 300, 160))), (), None, "h",
@@ -92,9 +92,9 @@ def test_preferences_go_into_the_prompt():
 
 
 def test_no_preferences_leaves_prompt_alone():
-    from inkbridge.ai.transcriber import PROMPT, build_prompt
+    from inkbridge.ai.transcriber import base_prompt, build_prompt
 
-    assert build_prompt(PAGE, "") == PROMPT
+    assert build_prompt(PAGE, "") == base_prompt()
 
 
 def test_prompt_covers_margin_symbols():

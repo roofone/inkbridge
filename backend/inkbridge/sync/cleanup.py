@@ -185,13 +185,14 @@ class CleanupPass:
                     raise LayoutError(f"couldn't reorganise the notes: {exc}") from exc
                 text, keywords = split_keywords(text)
             placed: list = []
+            stars: list = []
             strokes, image = text_to_strokes(text, font, size=round(76 * self.line_rules),
                                              rules=rules, step=step,
                                              left=None if margin is None else margin + 28,
-                                             placed=placed)
+                                             placed=placed, stars=stars)
             marks = PageMarks(titles=[(box, 1 if line.scale >= 1.3 else 2)
                                       for line, _, box in placed
-                                      if line.scale > 1 and line.hang == 0])
+                                      if line.scale > 1 and line.hang == 0], stars=stars)
             seen: set[str] = set()
             for word in [k for k, _ in own.keywords] + keywords:
                 if word.lower() not in seen:

@@ -35,6 +35,13 @@ class Line:
     indent: int = 0
     hang: float = 0.0  # extra indent of a wrapped line's later rows (past its "- ")
     bold: bool = False  # a line written all in bold ("**TL;DR ...**"): the heavier pen
+    date: str = ""  # a title's date, written at the right end of its row
+
+
+# A date at the end of a title, however it is set off: "Title | 12/17/26", "Title - 12/17/26",
+# "Title (12/17/26)".
+_TITLE_DATE = re.compile(
+    r"\s*(?:[|\u2014\u2013-]\s*)?\(?\s*(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\s*\)?\s*$")
 
 
 # --- marks the font may lack ------------------------------------------------------------
@@ -142,7 +149,7 @@ def lines_from_markdown(markdown: str) -> list[Line]:
     for raw in markdown.splitlines():
         s = raw.rstrip()
         if not s.strip():
-            if out and out[-1].text:
+            if out and out[-1].text and out[-1].scale != 1.15:  # none right under a "## "
                 out.append(Line(""))
             continue
         indent = (len(s) - len(s.lstrip())) // 2
@@ -161,7 +168,10 @@ def lines_from_markdown(markdown: str) -> list[Line]:
         s = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), s)
         s = re.sub(r"(?<!\w)[*_](\S.*?)[*_](?!\w)", r"\1", s)
         s = re.sub(r"\[sketch:[^\]]*\]", "", s).strip()
-        out.append(Line(s, scale, indent, bold=strong))
+        date = ""
+        if scale > 1 and (m := _TITLE_DATE.search(s)) and m.start() > 0:
+            s, date = s[: m.start()].rstrip(" |-\u2014\u2013"), m.group(1)
+        out.append(Line(s, scale, indent, bold=strong, date=date))
     while out and not out[-1].text:
         out.pop()
     return out
@@ -177,6 +187,8 @@ def _wrap(lines: list[Line], font_bytes: bytes, size: int,
             line.scale, ImageFont.truetype(io.BytesIO(font_bytes), round(size * line.scale))
         )
         room = width - line.indent * size
+        if line.date:  # the date keeps the right end of the title's first row
+            room -= text_length(line.date, f) + size
         words = line.text.split()
         if not words:
             out.append((line, "", f))
@@ -220,6 +232,8 @@ def layout(lines: list[Line], font_bytes: bytes, size: int = 76) -> Image.Image:
     for line, text, f in rows:
         if text:
             draw_text(d, (MARGIN_X + line.indent * size + line.hang, y), text, f)
+            if line.date and line.hang == 0:
+                draw_text(d, (PAGE_W - MARGIN_X - text_length(line.date, f), y), line.date, f)
             y += round(step * line.scale)
         else:
             y += round(step * 0.6)
@@ -349,7 +363,8 @@ def _outline(points, width: int):
 def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: float,
                  left: int | None = None, size: int = 76,
                  bold: Image.Image | None = None,
-                 placed: list | None = None) -> Image.Image | None:
+                 placed: list | None = None,
+                 stars: list | None = None) -> Image.Image | None:
     """The text written one line per ruled line, sitting on it, from the top rule down; a
     blank line, and the rule above each heading, is left empty when there is room. Headings
     go on `bold` when given (to be drawn with a heavier pen). None when it won't fit the
@@ -392,6 +407,15 @@ def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: f
         top = rule - lift - f.getmetrics()[0]
         x = x0 + line.indent * size + line.hang
         draw_text(heavy if line.scale > 1 or line.bold else d, (x, top), text, f)
+        if line.date and line.hang == 0:  # right-aligned on the title's row
+            draw_text(d, (PAGE_W - MARGIN_X - text_length(line.date, f), top), line.date, f)
+        if stars is not None and "\u2b50" in text:  # where each drawn star went
+            for k, ch in enumerate(text):
+                if ch == "\u2b50":
+                    sx = x + text_length(text[:k], f)
+                    base = rule - lift
+                    stars.append((round(sx + f.size * 0.06), round(base - f.size * 0.63),
+                                  round(sx + f.size * 0.66), round(base - f.size * 0.03)))
         if placed is not None:  # (line, its text on this row, box drawn)
             placed.append((line, text, (round(x), round(rule - lift - f.size * 0.8),
                                         round(x + text_length(text, f)), round(rule))))
@@ -400,14 +424,15 @@ def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: f
 
 def text_to_strokes(markdown: str, font_bytes: bytes, size: int = 76, rules: list[int] | None = None,
                     step: float = 0.0, left: int | None = None,
-                    placed: list | None = None) -> tuple[list[Stroke], Image.Image]:
+                    placed: list | None = None,
+                    stars: list | None = None) -> tuple[list[Stroke], Image.Image]:
     """Strokes writing the transcript in the font, and the page as they draw it (for the
     page bitmap). With the template's ruled lines (`rules`, spaced `step`), each line sits
     on one, starting at `left`. Raises TooLong if it won't fit one page."""
     lines = lines_from_markdown(markdown)
     bold = Image.new("L", (PAGE_W, PAGE_H), 0)
     img = layout_ruled(lines, font_bytes, rules or [], step, left, size, bold,
-                       placed) if rules else None
+                       placed, stars) if rules else None
     if img is None:
         return ink_to_strokes(np.array(layout(lines, font_bytes, size)) > 127)
     ink, heavy = np.array(img) > 127, np.array(bold) > 127

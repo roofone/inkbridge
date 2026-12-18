@@ -41,7 +41,8 @@ Rules:
   heavier as **text**.
 - A hand-drawn five-pointed star marks the passage beside it as important. Don't transcribe the
   star itself; start the first line of that passage with "⭐ ".
-- Check digits carefully, especially in dates and numbers.
+- Check digits carefully, especially in dates and numbers. A handwritten date is usually
+  recent: today is {today}, so a year that reads one off from this year is likely this year.
 - Write [illegible] for words you cannot read, and [sketch: short description] for drawings.
 - Ignore printed page furniture such as page numbers and ruled lines.
 - A small letter "c" with a circle drawn around it, in the bottom-right corner of the page, is
@@ -62,6 +63,13 @@ def _box(rect: tuple[int, int, int, int]) -> str:
     return f"left={rect[0]}, top={rect[1]}, right={rect[2]}, bottom={rect[3]}"
 
 
+def base_prompt() -> str:
+    """PROMPT with today's date in it (handwritten dates are read against it)."""
+    from datetime import UTC, datetime
+
+    return PROMPT.replace("{today}", datetime.now(UTC).date().isoformat())
+
+
 def build_prompt(page: PageRecord, preferences: str = "") -> str:
     """The base prompt, plus where the tablet says headings and stars are (if anywhere), plus
     the writer's own notes from their Writing preferences page in Notion.
@@ -69,7 +77,7 @@ def build_prompt(page: PageRecord, preferences: str = "") -> str:
     Supernote stores marked headings and stars as boxes only (no text), in the same pixel space
     as the rendered page image, so the model is told where to look.
     """
-    prompt = PROMPT
+    prompt = base_prompt()
     if page.headings:
         level = "of that level (level 1 = #, level 2 = ##)"
         if page.split:

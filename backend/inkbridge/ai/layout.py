@@ -62,8 +62,9 @@ master note-taker would, as a clean page in Markdown that is quick to scan.
 First decide what kind of page it is (a meeting or 1:1, a brainstorm, a lecture or reading
 notes, a to-do list, a plan, a journal entry) and choose the structure that suits it; a to-do
 list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
-- A "# " title: the writer's own opening line, not shortened (with the date, if the notes
-  have one).
+- A "# " title: the writer's own opening line, not shortened. When the notes have a date,
+  put it at the end of the title line after " | ", exactly as written ("# Title | 12/17/26");
+  it is drawn at the right of the title.
 - Right under the title, one bold line, "**TL;DR: ...**": the most important outcome and
   the next step, in one or two short sentences. Leave it out when the notes have neither.
 - Related points grouped under short "## " headings, even when they were written in different
