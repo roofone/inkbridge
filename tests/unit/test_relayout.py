@@ -399,3 +399,26 @@ def test_proofreading_never_drops_a_list_number():
     items = R.read_layout(words, _scan(words), "", Proof(
         [{"ids": list(range(len(groups))), "kind": "text", "text": "1. Clean"}]))
     assert [it.text for it in items if it.kind == "text"] == ["1. Clean"]
+
+
+def test_a_reading_that_left_words_out_stays_as_written():
+    def p(text, inked):
+        return {"it": R.Item("text", [], text), "inked": inked, "angle": 0.0}
+
+    good = [p("Undo on cleaned version", 21 * 30), p("This page should", 14 * 30),
+            p("returned as-is", 12 * 30)]
+    short = p("Clean", 8 * 30)  # "1. Clean" written, "Clean" read
+    assert R._short_readings([*good, short]) == [short]
+    assert R._short_readings(good) == []
+
+
+def test_the_transcript_gives_a_dropped_list_number_back():
+    texts = [R.Item("text", [], "Clean"), R.Item("text", [], "Undo on cleaned version"),
+             R.Item("text", [], "Other")]
+    R._numbers_back(texts, "# T\n1. Clean\n2. Undo on cleaned version\n")
+    assert [t.text for t in texts] == ["1. Clean", "2. Undo on cleaned version", "Other"]
+
+
+def test_every_other_rule():
+    assert R.every_other([100, 150, 200, 250], 50.0, 2) == ([100, 200], 100.0)
+    assert R.every_other([100, 150], 50.0, 1) == ([100, 150], 50.0)

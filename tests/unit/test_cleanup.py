@@ -13,7 +13,7 @@ from supernote.notebook import load
 from supernote.notebook.author import NotebookAuthor
 
 from inkbridge.adapters.supernote import strokes as S
-from inkbridge.adapters.supernote.rewrite import RewriteError, replace_ink
+from inkbridge.adapters.supernote.rewrite import RewriteError, replace_ink, restore_page
 from inkbridge.models import NotebookFile, Transcript, split_clean_mark, split_marks
 from inkbridge.rendering import handstrokes as hs
 from inkbridge.storage.state import StateStore
@@ -604,3 +604,86 @@ def test_an_undone_page_is_not_cleaned_again_by_its_old_mark(tmp_path):
     engine._clean_request(1, "f:p1", "h3", bare)  # the c is rubbed out ...
     engine._clean_request(1, "f:p1", "h4", marked)  # ... and drawn again
     assert state.db.execute("SELECT COUNT(*) FROM cleanups").fetchone()[0] == 1
+
+
+def _titled_notebook() -> bytes:
+    """Two pages; page 1 has a tablet title over its stroke and a keyword."""
+    a = NotebookAuthor(equipment="N5", seed=3)
+    for i in range(2):
+        st = [_line(200, 300 + 100 * i, 900, 1)]
+        a.add_page(background="white", main_image=S.render(st))
+        a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    a.add_title(0, rect=(190, 280, 720, 40), level=1, source_image=S.render([_line(200, 300, 900, 1)]))
+    a.add_keyword(0, "Budget", rect=(190, 280, 720, 40))
+    return a.to_bytes()
+
+
+def test_new_titles_and_keywords_go_on_the_rewritten_page():
+    from inkbridge.adapters.supernote.rewrite import PageMarks, page_marks
+
+    data = _titled_notebook()
+    nb = load(io.BytesIO(data))
+    pid = nb.pages[0].page_id
+    st = [_line(300, 600, 800, 1)]
+    marks = PageMarks(titles=[((290, 560, 810, 610), 2)], keywords=[("Budget", None), ("Q3", None)])
+    out = load(io.BytesIO(replace_ink(data, {pid: (st, S.render(st))}, marks={pid: marks})))
+    got = page_marks(out, 0)
+    assert [(b[1], lvl) for b, lvl in got.titles] == [(560, 2)]
+    assert sorted(k for k, _ in got.keywords) == ["Budget", "Q3"]
+    assert not page_marks(out, 1).titles
+
+    added = load(io.BytesIO(replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
+                                        marks={pid: marks})))
+    assert len(page_marks(added, 0).titles) == 1 and page_marks(added, 0).titles[0][0][1] == 280
+    assert page_marks(added, 1).titles[0][1] == 2  # the clean copy has the new title
+
+
+def test_undo_in_place_brings_the_titles_back():
+    from inkbridge.adapters.supernote.rewrite import PageMarks, page_marks
+
+    data = _titled_notebook()
+    pid = load(io.BytesIO(data)).pages[0].page_id
+    st = [_line(300, 600, 800, 1)]
+    clean = replace_ink(data, {pid: (st, S.render(st))}, marks={pid: PageMarks()})
+    assert not page_marks(load(io.BytesIO(clean)), 0).titles
+    back = load(io.BytesIO(restore_page(clean, pid, data)))
+    assert page_marks(back, 0).titles[0][0][1] == 280
+    assert [k for k, _ in page_marks(back, 0).keywords] == ["Budget"]
+
+
+def test_restructure_keywords_line_is_split_off():
+    from inkbridge.sync.cleanup import split_keywords
+
+    md, kw = split_keywords("# Plan\n- one\n\nKeywords: Budget, Q3 plan\n")
+    assert kw == ["Budget", "Q3 plan"] and "Keywords" not in md
+    assert split_keywords("# Plan\n- one") == ("# Plan\n- one", [])
+
+
+def test_cleaning_again_rewrites_the_clean_copy_and_keeps_the_first_original(publisher):
+    drive = DriveNotebooks(_notebook(2))
+    state, archived = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+    p.keep_original = True
+    assert p.run().cleaned == 1
+    _resync(publisher, drive, state)
+    pages = load(io.BytesIO(drive.data)).pages
+    assert len(pages) == 3
+    key = next(k for k, *_ in state.page_files() if k.endswith(pages[0].page_id))
+    state.request_cleanup(key, state.get(key).content_hash + "x", "notion")
+    state.db.execute("UPDATE cleanups SET content_hash=? WHERE sync_key=?",
+                     (state.get(key).content_hash, key))
+    state.db.commit()
+    out = p.run()
+    assert (out.cleaned, out.failed) == (1, 0), out.messages
+    again = load(io.BytesIO(drive.data)).pages
+    assert [x.page_id for x in again] == [x.page_id for x in pages]  # no second copy
+    assert len(archived) == 1  # the first original is the one kept
+
+
+def test_tiny_dots_become_strokes():
+    ink = np.zeros((S.PAGE_H, S.PAGE_W), dtype=bool)
+    ink[100:104, 100:104] = True  # a colon's dot, thinned to a pixel or two
+    ink[100:103, 300:400] = True  # a line
+    strokes, _ = hs.ink_to_strokes(ink)
+    assert len(strokes) == 2
+    assert any(abs(s.points[0][0] - 101.5) <= 2 for s in strokes)

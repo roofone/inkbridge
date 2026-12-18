@@ -448,3 +448,9 @@ def test_list_tasks_reads_rows_and_pages():
         "url": "https://www.notion.so/r3",
     }
     assert c.data_sources.log[-1][1]["start_cursor"] == "c"
+
+
+def test_unsure_words_are_listed_once():
+    from inkbridge.adapters.notion.publisher import unsure_words
+
+    assert unsure_words("Met Callum (?) about the lake (?)\nCallum (?) again") == ["Callum", "lake"]

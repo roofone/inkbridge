@@ -228,6 +228,7 @@ def build_cleanup(s: Settings, state):
         tidy=s.clean_layout == "tidy",
         notebooks=s.clean_notebooks,
         keep_original=s.clean_keep_original,
+        line_rules=s.clean_line_rules,
     )
 
 

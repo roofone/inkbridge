@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.17.0
+
+- Clean-up: a line whose reading left words out (its ink holds clearly more letters than the
+  text) stays in the writer's own hand instead of losing them, and a list number the
+  transcript has ("2. ...") is put back on its line.
+- New option `clean_line_rules` (1 or 2): with 2, tidy and restructured lines each take two
+  ruled lines, in bigger writing.
+- New "Check words" column on Synced pages: the words the transcriber marked "(?)".
+- Cleaning a page again keeps the first archived original (no new copy each time), and with
+  `clean_keep_original` rewrites the existing clean copy instead of adding another.
+- Tablet titles and keywords follow the page: on a tidied page they move onto the redrawn
+  line; an in-place undo brings the page's own back. A restructured page's headings become
+  tablet titles (in the table of contents) and Claude adds one to three keywords.
+- Restructure: picks a structure for the kind of page (meeting, brainstorm, lecture, to-do),
+  a bold TL;DR line under the title, actions as "Owner: verb + task (due)" with "?" for what
+  the notes don't say, repeated points written once, a closing summary line, starred lines
+  keep a drawn star.
+- Small dots (the top dot of ":" and ";", the dots of "!" and "?") are no longer lost when the
+  font's letters are turned into pen strokes.
+
 ## 0.16.2
 
 - Clean pages draw checkboxes as squares (ticked when done), "->" as the font's own arrow,
