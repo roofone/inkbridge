@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.4
+
+- Clean-up: a keyword the tablet stored without its text (no recognized word yet) is kept
+  when the notebook is rewritten. Before, it was dropped, and the safety check stopped the
+  clean-up with "keywords changed".
+
 ## 0.17.3
 
 - Clean-up: tablet headings added to a clean page now show their words in the tablet's
