@@ -260,7 +260,9 @@ def test_marked_page_is_queued_and_cleaned_in_place(publisher):
     assert name.startswith("My Notebook p1 ") and name.endswith(".zip") and png
     import zipfile
 
-    assert zipfile.ZipFile(io.BytesIO(zipped)).read("My Notebook.note") == drive.original
+    kept = load(io.BytesIO(zipfile.ZipFile(io.BytesIO(zipped)).read("My Notebook.note")))
+    assert [x.page_id for x in kept.pages] == [before.pages[0].page_id]  # just the page
+    assert kept.pages[0].totalpath == before.pages[0].totalpath
     after = load(io.BytesIO(drive.data))
     assert after.pages[1].totalpath == before.pages[1].totalpath
     assert len(S.read_strokes(after.pages[0].totalpath)) > 5
@@ -726,3 +728,17 @@ def test_restructured_stars_are_located():
     hs.text_to_strokes("# T\n- ⭐ big idea", FONT, rules=list(range(300, 2400, 100)), step=100.0,
                        left=200, stars=stars)
     assert len(stars) == 1 and 200 < stars[0][0] < 400
+
+
+def test_the_archive_keeps_only_the_page_and_its_title():
+    from inkbridge.adapters.supernote.rewrite import only_page, page_marks
+
+    data = _titled_notebook()
+    nb = load(io.BytesIO(data))
+    one = load(io.BytesIO(only_page(data, nb.pages[0].page_id)))
+    assert [p.page_id for p in one.pages] == [nb.pages[0].page_id]
+    assert len(page_marks(one, 0).titles) == 1
+    assert [k for k, _ in page_marks(one, 0).keywords] == ["Budget"]
+    two = load(io.BytesIO(only_page(data, nb.pages[1].page_id)))
+    assert [p.page_id for p in two.pages] == [nb.pages[1].page_id]
+    assert not page_marks(two, 0).titles and not page_marks(two, 0).keywords
