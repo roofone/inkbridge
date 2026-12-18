@@ -69,9 +69,9 @@ def test_moved_page_follows_to_the_new_notebook(publisher, transcriber, new_firs
     moved_id = _by_key(publisher)["FJ:P2"]
     books = {
         "Journal.note": ("FJ", [("P1", "a"), ("P3", "c")]),
-        "Relationship.note": ("FR", [("P2", "b")]),
+        "Other Notebook.note": ("FR", [("P2", "b")]),
     }
-    order = ["Relationship.note", "Journal.note"] if new_first else list(books)
+    order = ["Other Notebook.note", "Journal.note"] if new_first else list(books)
     src.notebooks = {k: books[k] for k in order} | {"Other.note": ("FO", [("P9", "z")])}
 
     summary = eng.run()
@@ -80,7 +80,7 @@ def test_moved_page_follows_to_the_new_notebook(publisher, transcriber, new_firs
     pages = _by_key(publisher)
     assert set(pages) == {"FJ:P1", "FJ:P3", "FR:P2", "FO:P9"}
     assert publisher.pages[moved_id]["sync_key"] == "FR:P2"  # same Notion record
-    rel = next(k for k, v in publisher.notebooks.items() if v["name"] == "Relationship")
+    rel = next(k for k, v in publisher.notebooks.items() if v["name"] == "Other Notebook")
     assert publisher.pages[moved_id]["notebook"] == rel
     assert eng.run().files_skipped == 3
 
@@ -106,7 +106,7 @@ def test_page_edited_in_notion_is_kept_but_untracked(publisher, transcriber):
     src, eng = _start(publisher, transcriber)
     publisher.user_edits(next(k for k, p in publisher.pages.items() if p["sync_key"] == "FJ:P2"))
     src.notebooks["Journal.note"] = ("FJ", [("P1", "a"), ("P3", "c")])
-    src.notebooks["Relationship.note"] = ("FR", [("P2", "b")])
+    src.notebooks["Other Notebook.note"] = ("FR", [("P2", "b")])
     summary = eng.run()
     # Not handed over (it holds the user's edits), so the new notebook gets a fresh record and
     # the edited one stays in Notion, no longer synced.
@@ -163,7 +163,7 @@ def test_page_numbers_follow_reordering(publisher, transcriber):
 def test_rekey_carries_transcript_and_tasks():
     state = StateStore(":memory:")
     old = PageRecord("FJ", "Journal", "Journal.note", "P2", 1, (), (), None, "b")
-    new = PageRecord("FR", "Relationship", "Relationship.note", "P2", 0, (), (), None, "b")
+    new = PageRecord("FR", "Other Notebook", "Other Notebook.note", "P2", 0, (), (), None, "b")
     state.upsert(old, "n1", "T1", "test")
     state.save_transcript(old.sync_key, "b", "# Hi", "test")
     state.save_task("FJ:P2#abc", old.sync_key, "task-1", False)
