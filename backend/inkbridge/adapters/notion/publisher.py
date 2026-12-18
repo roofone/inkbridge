@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -24,6 +25,8 @@ SCHEMA = {
     "Transcription": {"select": {}},
     "Synced at": {"date": {}},
     "Highlights": {"rich_text": {}},
+    # Words the transcriber wasn't sure of (written "word (?)"), to check against the page.
+    "Check words": {"rich_text": {}},
     # Meeting-note margin symbols (actions are checkboxes and go to the Tasks database).
     "Decisions": {"rich_text": {}},
     "Open questions": {"rich_text": {}},
@@ -43,6 +46,14 @@ RESTRUCTURE_COLUMN = "Restructure"
 ORIGINAL_COLUMN = "Original"
 # Notion's single-part upload limit; a bigger notebook isn't archived, so isn't cleaned.
 MAX_UPLOAD = 20 * 1024 * 1024
+_UNSURE = re.compile(r"([\w'’-]+(?:\s[\w'’-]+)?)\s\(\?\)")
+
+
+def unsure_words(markdown: str) -> list[str]:
+    """Each word the transcriber marked " (?)", once, in page order."""
+    return list(dict.fromkeys(m.group(1).split()[-1] for m in _UNSURE.finditer(markdown or "")))
+
+
 MARGIN_COLUMNS = {"decisions": "Decisions", "questions": "Open questions", "follow_ups": "Follow-ups"}
 
 # Relation from each synced page to its row in the Notebooks database, and the name of the
@@ -631,6 +642,7 @@ class NotionPublisher:
             **self._tag_properties(page, notebook),
             "Content hash": _text(page.content_hash),
             "Highlights": {"rich_text": _rich_runs("\n".join(transcript.highlights))},
+            "Check words": _text(", ".join(unsure_words(transcript.markdown))),
             **{
                 col: {"rich_text": _rich_runs("\n".join(margin[kind]))}
                 for kind, col in MARGIN_COLUMNS.items()

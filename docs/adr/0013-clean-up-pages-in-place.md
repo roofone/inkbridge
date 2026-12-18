@@ -128,3 +128,15 @@ line per ruled line (`handstrokes.layout_ruled`), from the margin line; a page w
 or text that won't fit them, is written top to bottom instead. Everything else (archive,
 quiet/md5 checks, `clean_keep_original`, `clean_notebooks`, undo) is the same. Unsure words
 carry " (?)" from the transcriber and are written onto the page as they are.
+
+
+**Titles, keywords and line spacing** (0.17.0). The tablet's titles (table of contents) and
+keywords on a cleaned page are kept: on a tidied page each moves onto the redrawn line its
+original ink was on (title bitmap cut from the new ink); a restructured page's `#`/`##`
+headings become titles (level 1/2) and Claude's "Keywords:" line becomes tablet keywords,
+alongside the page's own. Rewrite checks allow titles and keywords to change only on the
+rewritten or added page; links never. `clean_line_rules: 2` treats every other ruled line as
+the writing lines. A line whose ink has clearly more inked columns than its text needs (at the
+page's own letters-per-column rate) is kept as written: the reading left words out. A re-clean
+while the clean-up is live keeps the first archived original and, with `clean_keep_original`,
+rewrites the existing clean copy.

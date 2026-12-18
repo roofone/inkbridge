@@ -11,6 +11,7 @@ written.
 from __future__ import annotations
 
 import io
+from dataclasses import dataclass, field
 
 from PIL import Image
 from supernote.notebook import fileformat, load, schema
@@ -21,6 +22,30 @@ from .strokes import PAGE_H, PAGE_W, Stroke, write_strokes
 
 class RewriteError(RuntimeError):
     """The page can't be rewritten safely; the notebook is left alone."""
+
+
+Box = tuple[int, int, int, int]  # left, top, right, bottom
+
+
+@dataclass
+class PageMarks:
+    """The tablet's own headings (titles, in the table of contents) and keywords for a
+    rewritten page, placed on the new ink. They replace the page's old ones."""
+
+    titles: list[tuple[Box, int]] = field(default_factory=list)  # (box, level 1-3)
+    keywords: list[tuple[str, Box | None]] = field(default_factory=list)
+
+
+def page_marks(nb, index: int) -> PageMarks:
+    """The titles and keywords the tablet holds for a page."""
+    out = PageMarks()
+    for t in getattr(nb, "titles", None) or []:
+        if t.page_number == index:
+            out.titles.append((tuple(t.rect), max(1, min(3, t.level or 1))))
+    for k in getattr(nb, "keywords", None) or []:
+        if k.page_number == index and k.keyword:
+            out.keywords.append((k.keyword, tuple(k.rect)))
+    return out
 
 
 def check_page(nb, page_id: str) -> int:
@@ -43,11 +68,15 @@ def check_page(nb, page_id: str) -> int:
 
 
 def replace_ink(
-    data: bytes, pages: dict[str, tuple[list[Stroke], Image.Image]], keep_original: bool = False
+    data: bytes, pages: dict[str, tuple[list[Stroke], Image.Image]], keep_original: bool = False,
+    marks: dict[str, PageMarks] | None = None, in_place: set[str] | frozenset = frozenset(),
 ) -> bytes:
     """The notebook with each listed page's ink (strokes + main layer) replaced, or with
-    `keep_original` a new page holding it added right after each listed page.
-    `pages` maps PAGEID to (strokes, page image: black ink on white, 1920 x 2560)."""
+    `keep_original` a new page holding it added right after each listed page (pages in
+    `in_place`, such as an earlier clean copy, are replaced even then).
+    `pages` maps PAGEID to (strokes, page image: black ink on white, 1920 x 2560). `marks`
+    gives a page's new titles and keywords; without it, a page rewritten in place keeps its
+    own and an added page has none."""
     nb = load(io.BytesIO(data))
     if str(nb.metadata.header.apply_equipment or "") != "N5":
         raise RewriteError("only Manta notebooks are cleaned")
@@ -55,14 +84,17 @@ def replace_ink(
     author = NotebookAuthor.from_notebook(nb, upgrade_signature=False)
     work = author._notebook
     added: dict[int, str] = {}  # original index -> PAGEID of the page added after it
+    marked: list[tuple[str, PageMarks, Image.Image]] = []
     for i in sorted(targets, reverse=True):  # back to front, so earlier indexes stay put
         strokes, image = pages[targets[i]]
         if image.size != (PAGE_W, PAGE_H):
             raise RewriteError("page image has the wrong size")
         page = work.pages[i]
-        if keep_original:
+        if keep_original and targets[i] not in in_place:
             page = _copy_after(author, i)
             added[i] = page.page_id
+        if marks and targets[i] in marks:
+            marked.append((page.page_id, marks[targets[i]], image))
         page.layer(0).content = author._rle_encoder.encode(
             image.convert("L"), white_is_transparent=True
         )
@@ -71,9 +103,32 @@ def replace_ink(
         page.recogn_text = None
         page.recogn_file = None
         page.metadata.recogn_status = 0
+    for pid, m, image in marked:
+        _set_marks(author, next(n for n, p in enumerate(work.pages) if p.page_id == pid), m,
+                   image)
     out = author.to_bytes()
-    _verify(nb, load(io.BytesIO(out)), set(targets), added)
+    _verify(nb, load(io.BytesIO(out)), {i for i in targets if i not in added}, added)
     return out
+
+
+def _set_marks(author: NotebookAuthor, index: int, marks: PageMarks, image: Image.Image) -> None:
+    """The page's titles and keywords become `marks`; a title's bitmap is cut from `image`."""
+    work = author._notebook
+    work.titles[:] = [t for t in work.titles if t.page_number != index]
+    work.keywords[:] = [k for k in work.keywords if k.page_number != index]
+    ink = image.convert("L")
+    for (x0, y0, x1, y1), level in marks.titles:
+        author.add_title(index, rect=(int(x0), int(y0), int(x1 - x0), int(y1 - y0)), level=level,
+                         source_image=ink)
+    for word, box in marks.keywords:
+        word = " ".join(word.replace("<", "").replace(">", "").split())[:40]
+        if not word:
+            continue
+        rect = (88, 88, 240, 48) if box is None else (
+            int(box[0]), int(box[1]), int(box[2] - box[0]), int(box[3] - box[1]))
+        author.add_keyword(index, word, rect=rect)
+    work.titles.sort(key=lambda t: (t.page_number, t.rect[1]))
+    work.keywords.sort(key=lambda k: (k.page_number, k.rect[1]))
 
 
 def _copy_after(author: NotebookAuthor, index: int):
@@ -113,9 +168,14 @@ def _verify(before, after, changed: set[int], added: dict[int, str] | None = Non
         raise RewriteError("pages changed order")
     if before.metadata.header.file_id != after.metadata.header.file_id:
         raise RewriteError("notebook ID changed")
+    # titles and keywords may change only on rewritten and added pages; links never
+    free = {before.pages[i].page_id for i in changed} | set(added.values())
     for attr in ("titles", "keywords", "links"):
         old = [before.pages[x.page_number].page_id for x in getattr(before, attr, None) or []]
         new = [after.pages[x.page_number].page_id for x in getattr(after, attr, None) or []]
+        if attr != "links":
+            old = [p for p in old if p not in free]
+            new = [p for p in new if p not in free]
         if sorted(old) != sorted(new):
             raise RewriteError(f"{attr} changed")
     for i, a in enumerate(before.pages):
@@ -207,6 +267,16 @@ def restore_page(data: bytes, page_id: str, original: bytes) -> bytes:
     page.recogn_text = src.recogn_text
     page.recogn_file = src.recogn_file
     page.metadata.recogn_status = src.metadata.recogn_status
+    work = author._notebook
+    src_index = old.pages.index(src)
+    for attr in ("titles", "keywords"):  # the page's own headings and keywords come back too
+        items = getattr(work, attr)
+        items[:] = [x for x in items if x.page_number != index]
+        for x in getattr(old, attr, None) or []:
+            if x.page_number == src_index:
+                x.page_number = index
+                items.append(x)
+        items.sort(key=lambda x: (x.page_number, x.rect[1]))
     out = author.to_bytes()
     after = load(io.BytesIO(out))
     _verify(nb, after, {index})

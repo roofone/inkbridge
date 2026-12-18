@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.16.2"
+version: "0.17.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -53,6 +53,7 @@ options:
   clean_layout: tidy
   clean_notebooks: []
   clean_keep_original: false
+  clean_line_rules: 1
   annotations: true
   auto_apply: high
   preferences: true
@@ -100,6 +101,7 @@ schema:
     - str
   # Keep the original page and add the clean one right after it.
   clean_keep_original: bool
+  clean_line_rules: int(1,2)?
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
   # Apply a proposed edit at once when Claude's confidence is at least this (undo with
