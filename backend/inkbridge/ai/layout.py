@@ -21,9 +21,10 @@ Sort every numbered box into items. Reply with JSON only: a list of
   correctly. Start from the transcript, but it copies slips of the pen and misreads (a
   dropped or swapped letter that makes a different word or no word): write the word that
   fits the sentence instead. Never reword or rephrase. Keep a " (?)" the transcript puts after
-  a word it was unsure of. Leave out list marks (dashes, bullets,
-  circled numbers), arrows and checkboxes drawn before the words: when one shares a box with
-  the words, that box goes in "mixed" so the mark is kept as drawn.
+  a word it was unsure of. Leave out drawn list marks (dashes, bullets,
+  circled numbers), arrows and checkboxes before the words: when one shares a box with the
+  words, that box goes in "mixed" so the mark is kept as drawn. A number or letter written
+  before a point ("1.", "2)", "a.") is not a drawn mark: keep it at the start of "text".
 - "angle" (text only): how far the line is turned, in degrees clockwise: 0 for level
   writing, 90 for writing that runs down the page (letter tops facing right), -90 for writing
   that runs up the page (letter tops facing left). A line that only drifts up or down as it
@@ -61,8 +62,12 @@ master note-taker would, as a clean page in Markdown that is quick to scan:
 - A "# " title (with the date, if the notes have one) and, when clear, one line of context
   (who or what the page is about).
 - Related points grouped under short "## " headings, even when they were written in different
-  places on the page. Keep the writer's own structure where it has one (their headings, their
-  numbered points ① ② ③, what sits under what).
+  places on the page, but only real topics named from the notes' own words. Never a filler
+  heading ("Other", "Notes", "Numbered points", "Misc"); a short page may need none at all.
+- Keep the writer's own structure (their headings, their numbered points ① ② ③, what sits
+  under what): a line written with "↳" or indented under another is a sub-bullet of it.
+- Keep the writer's wording of the opening line for the title; don't shorten it. A side note
+  is its own point: never join it to a sentence it was written next to.
 - One point per bullet, short. Details of a point go on indented sub-bullets. Never join
   separate points on one line with semicolons or commas to save space. Arrows become "→ ".
 - At the end, only the sections that have content, in this order: "## Decisions",

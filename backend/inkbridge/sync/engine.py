@@ -599,7 +599,18 @@ class SyncEngine:
         return action
 
     def _clean_request(self, run_id, key: str, content_hash: str, transcript) -> None:
-        """The page carries the circled-c mark: queue it for the clean-up pass (ADR 0013)."""
+        """The page carries the circled-c mark: queue it for the clean-up pass (ADR 0013).
+        After an undo the same mark is ignored until it has been taken off the page."""
+        marked = getattr(transcript, "restructure", False) or getattr(transcript, "clean_up", False)
+        undone = getattr(self.state, "undone_mark", None)
+        if undone and undone(key):
+            if not marked:
+                self.state.mark_taken_off(key)
+            elif not getattr(transcript, "undo_clean", False):
+                self.state.log(run_id, key, "clean-skipped",
+                               "clean-up was undone: take the circled mark off, then draw it "
+                               "again (or tick Clean up) to clean this page again")
+            transcript = _NoMarks(transcript)
         if getattr(transcript, "restructure", False):
             if self.state.request_cleanup(key, content_hash, "mark", style="restructure"):
                 self.state.log(run_id, key, "clean-requested", "circled r on the page")
@@ -670,3 +681,13 @@ class SyncEngine:
             retried = True
 
         return self._retry(attempt, on_retry=mark)
+
+
+class _NoMarks:
+    """A transcript seen without its clean-up marks (they were already acted on)."""
+
+    restructure = False
+    clean_up = False
+
+    def __init__(self, transcript) -> None:
+        self.undo_clean = getattr(transcript, "undo_clean", False)

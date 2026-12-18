@@ -18,7 +18,9 @@ Anything Claude leaves out stays as drawn, so ink is never lost by a bad answer.
 from __future__ import annotations
 
 import io
+import itertools
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -35,6 +37,9 @@ SHORT = 3.0  # a line less than this many times as long as it is tall is written
 BOX = 0.55  # checkbox side, times the page's usual text size
 BOLD = 1.8  # heading pen width, times the text's
 SIZE_BAND = (0.6, 1.5)  # sizes within this share of the page's usual size use the usual size
+TIDY_BIG = 1.8  # tidy writes everything at the usual size unless this much bigger
+RULE_SIZE = 1.0  # tidy: font size at most this share of the rule pitch (fits one line)
+TIDY_ROOM = 1.5  # tidy lets a line grow to this share of its written width before shrinking it
 BIG = 1.3  # a line written clearly bigger is drawn at most this much bigger than usual
 MIN_SHRINK = 0.7  # a line shrinks to fit its original width, but not below this share
 
@@ -196,6 +201,9 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
     texts = [it for it in items if it.kind == "text"]
     if proofread and texts:  # spelling and slips of the pen, line by line
         for it, fixed in zip(texts, proofread([it.text for it in texts]), strict=False):
+            if isinstance(fixed, str) and (m := _LIST_MARK.match(it.text.strip())) \
+                    and not _LIST_MARK.match(fixed.strip()):
+                fixed = m.group(0) + fixed.strip()  # proofreading never drops "1." or "-"
             if isinstance(fixed, str) and fixed.strip() and fixed.lower() != it.text.lower():
                 it.text = fixed  # a change of capitals alone is the writer's choice
     placed = {i for it in items for i in it.strokes + it.box}
@@ -219,7 +227,8 @@ def _split_rows(ids, text, cboxes):
     big = [c for c in ids if cboxes[c][3] - cboxes[c][1] >= 0.35 * tall]
     for c in sorted(big, key=lambda c: (cboxes[c][1] + cboxes[c][3]) / 2):
         top, bottom = cboxes[c][1], cboxes[c][3]
-        if spans and top < spans[-1][1] and bottom > spans[-1][0]:
+        shared = min(bottom, spans[-1][1]) - max(top, spans[-1][0]) if spans else 0.0
+        if spans and shared >= 0.35 * min(bottom - top, tall):  # not just a descender
             rows[-1].append(c)
             spans[-1] = [min(spans[-1][0], top), max(spans[-1][1], bottom)]
         else:
@@ -238,6 +247,9 @@ def _split_rows(ids, text, cboxes):
         return [(ids, text)]  # one line written sloping down the page, word by word
     words = text.split()
     widths = [sum(cboxes[c][2] - cboxes[c][0] for c in r) for r in rows]
+    counts = [sum(1 for c in r if c in big) for r in rows]
+    if abs(sum(counts) - len(words)) <= max(2, len(words) // 4):
+        widths = counts  # about one group per word: share the words out by groups
     total = sum(widths) or 1
     out: list[tuple[list[int], str]] = []
     start = 0
@@ -338,9 +350,12 @@ class _Fonts:
         self.data = font_bytes
         self.cache: dict[int, ImageFont.FreeTypeFont] = {}
 
-    def text(self, text: str, size: int) -> Image.Image:
-        f = self.cache.get(size) or self.cache.setdefault(
+    def font(self, size: int) -> ImageFont.FreeTypeFont:
+        return self.cache.get(size) or self.cache.setdefault(
             size, ImageFont.truetype(io.BytesIO(self.data), size))
+
+    def text(self, text: str, size: int) -> Image.Image:
+        f = self.font(size)
         im = Image.new("L", (round(text_length(text, f)) + 2 * size, 3 * size), 0)
         draw_text(ImageDraw.Draw(im), (size, size), text, f)
         return im
@@ -461,30 +476,41 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
         ref = np.array(fonts.text(it.text, 100)) > 127
         _, _, rlo, rhi = _measure(ref, 0.0)
         plan.append({"it": it, "angle": angle, "left": left, "right": right, "lo": lo,
-                     "hi": hi, "size": 100 * (hi - lo) / max(1.0, rhi - rlo), "extra": extra,
+                     "hi": hi, "size": 100 * (hi - lo) / max(1.0, rhi - rlo), "band": rhi - rlo,
+                     "extra": extra,
                      "box": box})
     if not plan and not drawings:
         return [], Image.new("L", (PAGE_W, PAGE_H), 255)
 
-    usual = float(np.median([p["size"] for p in plan])) if plan else 0.0
+    usual = written = float(np.median([p["size"] for p in plan])) if plan else 0.0
+    if tidy and rules and plan:  # tidy: a line fits between two ruled lines
+        usual = min(usual, RULE_SIZE * step)
     _find_underlines(plan, drawings)
     if tidy:
         level = [p for p in plan if p["angle"] == 0.0]
+        _sentence_lefts(level)
         _even_lefts(level)
         _to_margin(level, margin_line(scan))
+        f = fonts.font(max(1, round(usual)))
+        _hang_lefts(level, lambda mark: text_length(mark, f))
     lines: list[_Line] = []
     for p in plan:
         # the page's usual size, unless written clearly bigger (smaller is usually a misread)
         size = min(p["size"], BIG * usual) if p["size"] > SIZE_BAND[1] * usual else usual
+        if tidy:  # one size for all but clearly bigger writing (a title)
+            size = BIG * usual if p["size"] > TIDY_BIG * written else usual
         centre, base = (p["lo"] + p["hi"]) / 2, p["hi"]
         if p["angle"] == 0.0 and rules:  # sit on a ruled line when close to one
             near = min(rules, key=lambda y: abs(y - p["hi"]))
-            if abs(near - p["hi"]) < 0.35 * step:
+            if abs(near - p["hi"]) < 0.35 * step or tidy:  # tidy: every level line
                 centre += (near - 8) - p["hi"]
                 base = near - 8
+                if tidy:  # the redrawn body sits on the rule, whatever its new size
+                    centre = base - p["band"] * size / 200
         def remake(scale, p=p, size=size, centre=centre):
             image, anchor, at, _ = _text_line(fonts, p["it"].text, size * scale, p["angle"],
-                                              p["left"], centre, p["right"] - p["left"],
+                                              p["left"], centre,
+                                              (p["right"] - p["left"]) * (TIDY_ROOM if tidy else 1.0),
                                               min(size, MIN_SHRINK * usual) * scale)
             return image, anchor, at
 
@@ -573,12 +599,20 @@ def _no_overlaps(lines: list[_Line], tries: int = 4) -> None:
     text = [ln for ln in lines if ln.item is not None and ln.remake is not None]
 
     def hit(a, b):
+        if a.angle == 0.0 == b.angle and abs(a.base - b.base) > 40:
+            return False  # level lines on different ruled lines: a descender may touch
         ba, bb = a.ink_box(), b.ink_box()
         if ba is None or bb is None:
             return False
         w = min(ba[2], bb[2]) - max(ba[0], bb[0])
         h = min(ba[3], bb[3]) - max(ba[1], bb[1])
-        return w > 4 and h > 4
+        if w <= 4 or h <= 4:
+            return False
+        # boxes meet (a descender reaching into the line below is normal): only ink that
+        # would touch counts
+        x0, y0 = max(ba[0], bb[0]) - 6, max(ba[1], bb[1]) - 6
+        x1, y1 = min(ba[2], bb[2]) + 6, min(ba[3], bb[3]) + 6
+        return bool((_ink_in(a, x0, y0, x1, y1) & _ink_in(b, x0, y0, x1, y1, grow=6)).any())
 
     for i, a in enumerate(text):
         for b in text[i + 1 :]:
@@ -587,6 +621,25 @@ def _no_overlaps(lines: list[_Line], tries: int = 4) -> None:
                     break
                 small = b if b.image.size[0] * b.image.size[1] <= a.image.size[0] * a.image.size[1] else a
                 small.shrink(0.88 ** k)
+
+
+def _ink_in(ln: _Line, x0, y0, x1, y1, grow: int = 0) -> np.ndarray:
+    """The line's ink inside a page rectangle, as a boolean array (optionally thickened)."""
+    x0, y0, x1, y1 = (round(v) for v in (x0, y0, x1, y1))
+    out = np.zeros((max(1, y1 - y0), max(1, x1 - x0)), bool)
+    img = np.array(ln.image) > 127
+    dx = round(ln.at[0] - ln.anchor[0])
+    dy = round(ln.at[1] - ln.anchor[1])
+    sy0, sx0 = max(0, y0 - dy), max(0, x0 - dx)
+    sy1, sx1 = min(img.shape[0], y1 - dy), min(img.shape[1], x1 - dx)
+    if sy1 > sy0 and sx1 > sx0:
+        out[sy0 + dy - y0 : sy1 + dy - y0, sx0 + dx - x0 : sx1 + dx - x0] = img[sy0:sy1, sx0:sx1]
+    if grow and out.any():
+        from PIL import ImageFilter
+
+        im = Image.fromarray(out.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(2 * grow + 1))
+        out = np.array(im) > 127
+    return out
 
 
 def _keep_on_page(lines: list[_Line], pad: float = 12) -> None:
@@ -648,6 +701,42 @@ def _to_margin(plan, margin: int | None, reach: float = 160, gap: float = 28) ->
         if margin < p["left"] <= margin + reach:
             p["right"] += margin + gap - p["left"]
             p["left"] = margin + gap
+
+
+def _sentence_lefts(plan) -> None:
+    """A sentence carried on down the page, each line starting further right (written word by
+    word as it drifted), starts every line at its first line's left edge. A line carries on
+    the one above when that one doesn't end a sentence and it starts in lower case."""
+    order = sorted(plan, key=lambda p: p["lo"])
+    was = {id(p): (p["left"], p["right"]) for p in order}  # where each line was written
+    for a, b in itertools.pairwise(order):
+        prev, text = a["it"].text.strip(), b["it"].text.strip()
+        if not prev or not text or prev[-1] in ".!?:;" or not text[0].islower():
+            continue
+        (al, ar), (bl, _) = was[id(a)], was[id(b)]
+        if b["extra"] or bl <= al or bl >= ar:
+            continue  # a list mark of its own, or not under the line above
+        if b["lo"] - a["hi"] > 2.5 * (a["hi"] - a["lo"]):
+            continue
+        b["right"] += a["left"] - b["left"]
+        b["left"] = a["left"]
+        b["under"] = a  # _hang_lefts keeps it there once lefts are evened
+
+
+_LIST_MARK = re.compile(r"^(\d{1,2}[.)]|[a-z][.)]|[-*•□◆?→↳]|\[[ x]\])\s+")
+
+
+def _hang_lefts(plan, width) -> None:
+    """A carried-on line starts where the line above does, or under its text when that line
+    starts with a list mark ("3. Orig page ...": the next line starts under "Orig")."""
+    for b in sorted(plan, key=lambda p: p["lo"]):
+        a = b.pop("under", None)
+        if a is None:
+            continue
+        m = _LIST_MARK.match(a["it"].text.strip())
+        x = a["left"] + (width(m.group(0)) if m else 0.0)
+        b["right"] += x - b["left"]
+        b["left"] = x
 
 
 def _even_lefts(plan) -> None:
