@@ -763,3 +763,22 @@ def test_the_archive_keeps_only_the_page_and_its_title():
     two = load(io.BytesIO(only_page(data, nb.pages[1].page_id)))
     assert [p.page_id for p in two.pages] == [nb.pages[1].page_id]
     assert not page_marks(two, 0).titles and not page_marks(two, 0).keywords
+
+
+def test_a_keyword_the_tablet_kept_without_text_survives_the_rewrite():
+    from inkbridge.adapters.supernote.rewrite import PageMarks
+
+    data = _notebook(2)
+    a = NotebookAuthor.from_notebook(load(io.BytesIO(data)), upgrade_signature=False)
+    a.add_keyword(1, "Abacus", rect=(900, 1100, 300, 80))
+    data = a.to_bytes()
+    site = load(io.BytesIO(data)).keywords[0].metadata.site_address
+    old = f"<KEYWORDSITE:{site}>".encode()
+    data = data.replace(old, b"<KEYWORDSITE:" + b"0" * len(str(site)) + b">")  # no text, as the tablet does
+    nb = load(io.BytesIO(data))
+    assert [(k.page_number, k.content) for k in nb.keywords] == [(1, None)]
+    pid = nb.pages[1].page_id
+    st = [_line(300, 600, 800, 1)]
+    out = load(io.BytesIO(replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
+                                      marks={pid: PageMarks(keywords=[("abacus", None)])})))
+    assert sorted((k.page_number, k.keyword) for k in out.keywords) == [(1, ""), (2, "abacus")]

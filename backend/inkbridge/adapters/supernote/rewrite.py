@@ -50,6 +50,16 @@ def page_marks(nb, index: int) -> PageMarks:
     return out
 
 
+def _to_bytes(author: NotebookAuthor) -> bytes:
+    """The notebook written out. A keyword the tablet stored without its text (no
+    KEYWORDSITE) loads with no content, and the library would leave it out on writing, so it
+    gets empty text instead and stays on its page."""
+    for k in getattr(author._notebook, "keywords", None) or []:
+        if k.content is None:
+            k.content = b""
+    return author.to_bytes()
+
+
 def check_page(nb, page_id: str) -> int:
     """Index of the page, if InkBridge can rewrite it. Raises RewriteError with the reason."""
     for i, page in enumerate(nb.pages):
@@ -108,7 +118,7 @@ def replace_ink(
     for pid, m, image in marked:
         _set_marks(author, next(n for n, p in enumerate(work.pages) if p.page_id == pid), m,
                    image)
-    out = author.to_bytes()
+    out = _to_bytes(author)
     _verify(nb, load(io.BytesIO(out)), {i for i in targets if i not in added}, added)
     return out
 
@@ -265,7 +275,7 @@ def remove_page(data: bytes, page_id: str) -> bytes:
     for n, p in enumerate(work.pages):
         p._page_index = n
     work.metadata.header.final_operation_page = max(1, index)
-    out = author.to_bytes()
+    out = _to_bytes(author)
     after = load(io.BytesIO(out))
     kept = [p for p in nb.pages if p.page_id != page_id]
     if [p.page_id for p in after.pages] != [p.page_id for p in kept]:
@@ -305,7 +315,7 @@ def only_page(data: bytes, page_id: str) -> bytes:
     work.metadata.pages[:] = [work.metadata.pages[index]]
     work.pages[0]._page_index = 0
     work.metadata.header.final_operation_page = 1
-    out = author.to_bytes()
+    out = _to_bytes(author)
     after = load(io.BytesIO(out))
     if [p.page_id for p in after.pages] != [page_id]:
         raise RewriteError("the archive copy lost the page")
@@ -350,7 +360,7 @@ def restore_page(data: bytes, page_id: str, original: bytes) -> bytes:
                 x.page_number = index
                 items.append(x)
         items.sort(key=lambda x: (x.page_number, x.rect[1]))
-    out = author.to_bytes()
+    out = _to_bytes(author)
     after = load(io.BytesIO(out))
     _verify(nb, after, {index})
     if not _same(src, after.pages[index]):
