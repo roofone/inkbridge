@@ -115,7 +115,9 @@ removed (`rewrite.remove_page`: titles/keywords/links on it go, later ones move 
 other page checked byte for byte); a replaced page gets its layers, strokes and recognition
 back from the archived notebook named in the record (`rewrite.restore_page`, template must
 match). Before writing, the notebook as it is now is archived on the marked page's record
-(`... undo.zip`), and the same quiet/md5 checks run as for clean-up.
+(`... undo.zip`), and the same quiet/md5 checks run as for clean-up. After an undo the page's
+old circled c (or r) asks for nothing, even when the page is edited, and a clean-up it
+queued is dropped: rub the mark out and draw it again, or tick "Clean up", to clean again.
 
 **Restructure** (0.16.0). A circled r bottom-right (the transcriber ends with
 `[restructure]`) or the record's "Restructure" box queues the page with style `restructure`

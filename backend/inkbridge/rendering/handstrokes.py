@@ -35,9 +35,11 @@ class Line:
     hang: float = 0.0  # extra indent of a wrapped line's later rows (past its "- ")
 
 
-# --- circled numbers --------------------------------------------------------------------
-# Handwriting fonts rarely have ① ② ③; draw the number with a circle round it instead.
-_CIRCLED = re.compile("([\u2460-\u2473])")
+# --- marks the font may lack ------------------------------------------------------------
+# Handwriting fonts rarely have ① ② ③, ↳ or a box; draw those by hand instead: a number in a
+# circle, a hooked arrow, a square (ticked for done). "->" is written as the font's own → when
+# it has one.
+_SPECIAL = re.compile("([\u2460-\u2473]|\\[ \\]|\\[x\\]|->|\u2192|\u21b3)")
 
 
 def _circled(ch: str) -> str | None:
@@ -55,39 +57,70 @@ def _has(font, ch: str) -> bool:
 
 
 def _parts(text: str, font):
-    for part in _CIRCLED.split(text):
-        if part:
-            num = _circled(part)
-            yield (num, True) if num and not _has(font, part) else (part, False)
+    """(text, kind) pieces: kind "" is plain text in the font; the others are drawn."""
+    for part in _SPECIAL.split(text):
+        if not part:
+            continue
+        if (num := _circled(part)) and not _has(font, part):
+            yield num, "circle"
+        elif part in ("[ ]", "[x]"):
+            yield part, "box"
+        elif part in ("->", "\u2192"):
+            yield ("\u2192", "") if _has(font, "\u2192") else ("->", "")
+        elif part == "\u21b3" and not _has(font, part):
+            yield part, "hook"
+        else:
+            yield part, ""
+
+
+def _width(s: str, kind: str, font) -> float:
+    size = font.size
+    if kind == "circle":
+        return size * (0.55 + 0.3 * len(s))
+    if kind in ("box", "hook"):
+        return size * 0.7
+    return font.getlength(s)
 
 
 def text_length(text: str, font) -> float:
     """Width of `text` as `draw_text` writes it."""
-    size = font.size
-    return sum(size * (0.55 + 0.3 * len(s)) if circ else font.getlength(s)
-               for s, circ in _parts(text, font))
+    return sum(_width(s, kind, font) for s, kind in _parts(text, font))
 
 
 def draw_text(draw, xy, text: str, font, fill=255) -> None:
-    """`draw.text`, but circled numbers the font lacks are drawn as a number in a circle."""
+    """`draw.text`, drawing by hand the marks the font lacks (see `_parts`)."""
     x, y = xy
     size = font.size
-    for s, circ in _parts(text, font):
-        if not circ:
+    pen = max(2, round(size / 22))
+    base = y + font.getmetrics()[0]  # the baseline
+    for s, kind in _parts(text, font):
+        if kind == "circle":
+            small = font.font_variant(size=max(8, round(size * 0.62)))
+            w = size * (0.45 + 0.3 * len(s))
+            top = y + size * 0.22
+            bottom = top + size * 0.78
+            draw.ellipse((x + size * 0.05, top, x + size * 0.05 + w, bottom), outline=fill,
+                         width=pen)
+            tw = small.getlength(s)
+            asc = small.getbbox(s)
+            draw.text((x + size * 0.05 + (w - tw) / 2,
+                       (top + bottom) / 2 - (asc[1] + asc[3]) / 2), s, font=small, fill=fill)
+        elif kind == "box":
+            side = size * 0.6
+            x0, y0 = x + size * 0.04, base - side
+            draw.rectangle((x0, y0, x0 + side, base), outline=fill, width=pen)
+            if s == "[x]":
+                draw.line((x0 + side * 0.2, y0 + side * 0.55, x0 + side * 0.45, base - side * 0.15,
+                           x0 + side * 0.95, y0 - side * 0.25), fill=fill, width=pen)
+        elif kind == "hook":
+            x0 = x + size * 0.1
+            draw.line((x0, base - size * 0.7, x0, base - size * 0.25, x0 + size * 0.5,
+                       base - size * 0.25), fill=fill, width=pen)
+            draw.line((x0 + size * 0.36, base - size * 0.38, x0 + size * 0.5, base - size * 0.25,
+                       x0 + size * 0.36, base - size * 0.12), fill=fill, width=pen)
+        else:
             draw.text((x, y), s, font=font, fill=fill)
-            x += font.getlength(s)
-            continue
-        small = font.font_variant(size=max(8, round(size * 0.62)))
-        w = size * (0.45 + 0.3 * len(s))
-        top = y + size * 0.22
-        bottom = top + size * 0.78
-        draw.ellipse((x + size * 0.05, top, x + size * 0.05 + w, bottom), outline=fill,
-                     width=max(2, round(size / 22)))
-        tw = small.getlength(s)
-        asc = small.getbbox(s)
-        draw.text((x + size * 0.05 + (w - tw) / 2, (top + bottom) / 2 - (asc[1] + asc[3]) / 2),
-                  s, font=small, fill=fill)
-        x += size * (0.55 + 0.3 * len(s))
+        x += _width(s, kind, font)
 
 
 def lines_from_markdown(markdown: str) -> list[Line]:
@@ -108,7 +141,7 @@ def lines_from_markdown(markdown: str) -> list[Line]:
             s = m.group(2)
         s = re.sub(r"^[-*•]\s+\[\s\]\s+", "[ ] ", s)
         s = re.sub(r"^[-*•]\s+\[[xX]\]\s+", "[x] ", s)
-        s = re.sub(r"^[-*•]\s+(?=[◆?→]\s)", "", s)  # margin symbols stand on their own
+        s = re.sub(r"^[-*•]\s+(?=[◆?→↳]\s)", "", s)  # margin symbols stand on their own
         s = re.sub(r"^[-*•]\s+", "- ", s)
         s = s.replace("⭐", "*").replace("◆", "<>").replace("→", "->")
         s = re.sub(r"</?u>", "", s)

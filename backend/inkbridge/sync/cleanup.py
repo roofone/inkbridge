@@ -412,6 +412,8 @@ class CleanupPass:
         for r, job in done:
             self.state.set_cleaned_status(job["out_key"], "undone")
             self.state.finish_undo(r["sync_key"], "done")
+            if hasattr(self.state, "drop_mark_request"):  # the old circled c asks no more
+                self.state.drop_mark_request(job["original_key"])
             what = "clean page removed" if job["mode"] == "added" else "page put back as written"
             self.state.event(r["sync_key"], "clean-undone", what)
             out.undone += 1

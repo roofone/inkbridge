@@ -564,3 +564,43 @@ def test_restructured_headings_are_bold_spaced_and_lists_hang():
     assert not (heavy | body)[300:400].any()  # a free rule above the "Topic" heading
     rows = [np.nonzero(body[r - 90 : r].any(axis=0))[0] for r in rules[3:5]]
     assert rows[1].min() > rows[0].min() + 10  # the wrapped row hangs past the bullet
+
+
+def test_boxes_and_hooks_the_font_lacks_are_drawn():
+    from PIL import Image as PILImage
+    from PIL import ImageDraw, ImageFont
+
+    from inkbridge.rendering.handstrokes import draw_text, text_length
+
+    f = ImageFont.truetype(io.BytesIO(FONT), 80)
+    for mark in ("[ ]", "[x]", "\u21b3"):
+        im = PILImage.new("L", (300, 160), 0)
+        draw_text(ImageDraw.Draw(im), (10, 10), mark, f)
+        ink = np.array(im) > 127
+        assert ink.any(), mark
+        if mark == "[ ]":  # a square, not two brackets: ink across its top edge
+            rows = ink.any(axis=1).nonzero()[0]
+            assert ink[rows.min()].sum() > 20
+    assert text_length("[ ] a", f) > text_length("a", f)
+
+
+def test_an_undone_page_is_not_cleaned_again_by_its_old_mark(tmp_path):
+    from types import SimpleNamespace
+
+    state = StateStore(tmp_path / "s.db")
+    state.record_cleaned("f:p2", "f:p1", "added", None)
+    state.request_cleanup("f:p1", "h1", "mark")  # queued (page edited) before the undo ran
+    state.set_cleaned_status("f:p2", "undone")
+    state.drop_mark_request("f:p1")
+    assert state.db.execute("SELECT COUNT(*) FROM cleanups").fetchone()[0] == 0
+
+    engine = SyncEngine.__new__(SyncEngine)
+    engine.state = state
+    state.log = lambda *a: None
+    marked = SimpleNamespace(clean_up=True, restructure=False, undo_clean=False)
+    engine._clean_request(1, "f:p1", "h2", marked)  # edited again, circled c still there
+    assert state.db.execute("SELECT COUNT(*) FROM cleanups").fetchone()[0] == 0
+    bare = SimpleNamespace(clean_up=False, restructure=False, undo_clean=False)
+    engine._clean_request(1, "f:p1", "h3", bare)  # the c is rubbed out ...
+    engine._clean_request(1, "f:p1", "h4", marked)  # ... and drawn again
+    assert state.db.execute("SELECT COUNT(*) FROM cleanups").fetchone()[0] == 1
