@@ -29,6 +29,7 @@ from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, render
 from inkbridge.rendering.handstrokes import draw_text, ink_to_strokes, pen_width, text_length
 
 TURNED = 6.0  # degrees; a line tilted less than this is written level
+DRIFT = 30.0  # degrees; tidy writes a line Claude reads as level, sloping less, level
 SHORT = 3.0  # a line less than this many times as long as it is tall is written level
 #             unless Claude says it is turned: one short word gives no reliable slope
 BOX = 0.55  # checkbox side, times the page's usual text size
@@ -214,7 +215,9 @@ def _split_rows(ids, text, cboxes):
     a line left without words joins the line above it."""
     rows: list[list[int]] = []
     spans: list[list[float]] = []
-    for c in sorted(ids, key=lambda c: (cboxes[c][1] + cboxes[c][3]) / 2):
+    tall = float(np.median([cboxes[c][3] - cboxes[c][1] for c in ids]))
+    big = [c for c in ids if cboxes[c][3] - cboxes[c][1] >= 0.35 * tall]
+    for c in sorted(big, key=lambda c: (cboxes[c][1] + cboxes[c][3]) / 2):
         top, bottom = cboxes[c][1], cboxes[c][3]
         if spans and top < spans[-1][1] and bottom > spans[-1][0]:
             rows[-1].append(c)
@@ -222,8 +225,17 @@ def _split_rows(ids, text, cboxes):
         else:
             rows.append([c])
             spans.append([top, bottom])
-    if len(rows) == 1:
+    for c in ids:  # dots, commas and accents join the line nearest them, never make one
+        if c not in big:
+            mid = (cboxes[c][1] + cboxes[c][3]) / 2
+            k = min(range(len(rows)), key=lambda k: max(spans[k][0] - mid, mid - spans[k][1], 0))
+            rows[k].append(c)
+    if len(rows) <= 1:
         return [(ids, text)]
+    lefts = [min(cboxes[c][0] for c in r) for r in rows]
+    rights = [max(cboxes[c][2] for c in r) for r in rows]
+    if all(lefts[k] >= rights[k - 1] - 0.5 * tall for k in range(1, len(rows))):
+        return [(ids, text)]  # one line written sloping down the page, word by word
     words = text.split()
     widths = [sum(cboxes[c][2] - cboxes[c][0] for c in r) for r in rows]
     total = sum(widths) or 1
@@ -440,7 +452,10 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
             continue
         mask = np.array(render([strokes[i] for i in letters])) < 128
         angle = _angle(mask, it.angle)
-        if abs(angle) < TURNED or (abs(it.angle) < TURNED and _short(mask, angle)):
+        # level when barely sloped; also when Claude reads it as level and it is one short
+        # word, or (tidy) a line that only drifts down the page as it was written
+        if abs(angle) < TURNED or (abs(it.angle) < TURNED and (
+                _short(mask, angle) or (tidy and abs(angle) < DRIFT))):
             angle = 0.0
         left, right, lo, hi = _measure(mask, angle)
         ref = np.array(fonts.text(it.text, 100)) > 127
