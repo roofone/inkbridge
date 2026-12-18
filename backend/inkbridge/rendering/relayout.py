@@ -39,6 +39,7 @@ BOLD = 1.8  # heading pen width, times the text's
 SIZE_BAND = (0.6, 1.5)  # sizes within this share of the page's usual size use the usual size
 TIDY_BIG = 1.8  # tidy writes everything at the usual size unless this much bigger
 RULE_SIZE = 1.0  # tidy: font size at most this share of the rule pitch (fits one line)
+WIDE_SIZE = 0.6  # two-rule lines: font size as a share of the (doubled) rule pitch
 TIDY_ROOM = 1.5  # tidy lets a line grow to this share of its written width before shrinking it
 BIG = 1.3  # a line written clearly bigger is drawn at most this much bigger than usual
 MIN_SHRINK = 0.7  # a line shrinks to fit its original width, but not below this share
@@ -206,11 +207,33 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
                 fixed = m.group(0) + fixed.strip()  # proofreading never drops "1." or "-"
             if isinstance(fixed, str) and fixed.strip() and fixed.lower() != it.text.lower():
                 it.text = fixed  # a change of capitals alone is the writer's choice
+    _numbers_back(texts, transcript)
     placed = {i for it in items for i in it.strokes + it.box}
     left = [i for i in range(len(strokes)) if i not in placed]
     if left:
         items.append(Item("drawing", left))  # unread ink stays as drawn
     return items
+
+
+def _numbers_back(texts: list[Item], transcript: str) -> None:
+    """A line the transcript numbers ("2. Undo on cleaned version") keeps its number when the
+    layout reading left it out."""
+    numbered = {}
+    for line in transcript.splitlines():
+        m = re.match(r"^\s*(?:[-*]\s+)?(\d{1,2}[.)])\s+(.+)$", line)
+        if m:
+            numbered.setdefault(_plain(m.group(2)), m.group(1))
+    for it in texts:
+        mine = _plain(it.text)
+        mark = numbered.get(mine) or next(  # the first line of a numbered point that wraps
+            (m for rest, m in numbered.items() if len(mine) >= 8 and rest.startswith(mine + " ")),
+            None)
+        if mark and not re.match(r"^\s*\d{1,2}[.),]", it.text):
+            it.text = f"{mark} {it.text.strip()}"
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s&]", "", text.lower()).split())
 
 
 def _in_corner(b) -> bool:
@@ -301,6 +324,31 @@ def writing_rules(rules: list[int]) -> tuple[list[int], float]:
     step = float(np.median(gaps))
     run = [i for i in range(1, len(rules)) if abs(gaps[i - 1] - step) <= 0.1 * step]
     return [rules[i] for i in run], step
+
+
+def every_other(rules: list[int], step: float, every: int = 1) -> tuple[list[int], float]:
+    """Every `every`-th writing rule, as if the page were ruled that much wider."""
+    if every <= 1 or not rules:
+        return rules, step
+    return rules[::every], step * every
+
+
+def _short_readings(plan) -> list[dict]:
+    """Lines whose ink holds clearly more letters than their text: Claude left words out
+    (a list number, a word it skipped). Measured in inked columns, so gaps between words
+    don't count."""
+    sized = [p["inked"] / n for p in plan
+             if (n := len(p["it"].text.replace(" ", ""))) >= 4 and p["angle"] == 0.0]
+    if len(sized) < 3:
+        return []
+    per = float(np.median(sized))
+    out = []
+    for p in plan:
+        n = len(p["it"].text.replace(" ", ""))
+        want = max(1, n) * per
+        if p["inked"] - want >= 2.0 * per and p["inked"] >= 1.35 * want:
+            out.append(p)
+    return out
 
 
 def _slope(mask: np.ndarray) -> float:
@@ -442,15 +490,18 @@ def _text_line(fonts, text, size, angle, left, centre, max_width=None, floor=Non
 
 
 def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
-             scan: Image.Image, tidy: bool = True) -> tuple[list[Stroke], Image.Image]:
+             scan: Image.Image, tidy: bool = True, line_rules: int = 1,
+             placed: list | None = None) -> tuple[list[Stroke], Image.Image]:
     """New strokes for the page and the page as they draw it.
 
     With `tidy`, the page is also tidied: level lines that start nearly together start
     together, two lines on one ruled line are spread out, big blank gaps are closed (blocks
     move up by whole ruled lines), and checkbox lines are gathered under an "Actions" heading
-    at the foot of the page."""
+    at the foot of the page. `line_rules` 2 writes each line over two ruled lines (bigger).
+    A line whose ink holds clearly more letters than its text (words were left out of the
+    reading) stays as written. `placed`, when given, gets (item, new box) for each line."""
     fonts = _Fonts(font_bytes)
-    rules, step = writing_rules(ruled_lines(scan))
+    rules, step = every_other(*writing_rules(ruled_lines(scan)), line_rules)
     drawings: list[list[Stroke]] = []
     plan = []
     for it in items:
@@ -476,15 +527,21 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
         ref = np.array(fonts.text(it.text, 100)) > 127
         _, _, rlo, rhi = _measure(ref, 0.0)
         plan.append({"it": it, "angle": angle, "left": left, "right": right, "lo": lo,
+                     "inked": int(mask.any(axis=0).sum()), "letters": letters,
                      "hi": hi, "size": 100 * (hi - lo) / max(1.0, rhi - rlo), "band": rhi - rlo,
                      "extra": extra,
                      "box": box})
+    for p in _short_readings(plan):  # keep it as written rather than lose words
+        plan.remove(p)
+        drawings.append([strokes[i] for i in p["letters"]] + p["extra"] + p["box"])
     if not plan and not drawings:
         return [], Image.new("L", (PAGE_W, PAGE_H), 255)
 
     usual = written = float(np.median([p["size"] for p in plan])) if plan else 0.0
     if tidy and rules and plan:  # tidy: a line fits between two ruled lines
         usual = min(usual, RULE_SIZE * step)
+        if line_rules > 1:  # written over two ruled lines: bigger, like most handwriting
+            usual = WIDE_SIZE * step
     _find_underlines(plan, drawings)
     if tidy:
         level = [p for p in plan if p["angle"] == 0.0]
@@ -534,6 +591,14 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
 
     _keep_on_page(lines)
     _no_overlaps(lines)
+    if placed is not None:
+        for ln in lines:
+            if ln.item is not None and ln.item.kind == "text" and ln.image.size != (1, 1):
+                x0 = ln.at[0] - ln.anchor[0]
+                y0 = ln.at[1] - ln.anchor[1]
+                b = ln.image.point(lambda v: 255 if v > 127 else 0).getbbox()
+                if b:
+                    placed.append((ln.item, (x0 + b[0], y0 + b[1], x0 + b[2], y0 + b[3])))
     canvas = Image.new("L", (PAGE_W, PAGE_H), 0)
     bold = Image.new("L", (PAGE_W, PAGE_H), 0)
     keep: list[Stroke] = []

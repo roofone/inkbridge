@@ -58,26 +58,39 @@ same count and order.
 
 
 RESTRUCTURE_PROMPT = """These are handwritten notes, already transcribed. Rewrite them as a
-master note-taker would, as a clean page in Markdown that is quick to scan:
-- A "# " title (with the date, if the notes have one) and, when clear, one line of context
-  (who or what the page is about).
+master note-taker would, as a clean page in Markdown that is quick to scan.
+First decide what kind of page it is (a meeting or 1:1, a brainstorm, a lecture or reading
+notes, a to-do list, a plan, a journal entry) and choose the structure that suits it; a to-do
+list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
+- A "# " title: the writer's own opening line, not shortened (with the date, if the notes
+  have one).
+- Right under the title, one bold line, "**TL;DR: ...**": the most important outcome and
+  the next step, in one or two short sentences. Leave it out when the notes have neither.
 - Related points grouped under short "## " headings, even when they were written in different
   places on the page, but only real topics named from the notes' own words. Never a filler
   heading ("Other", "Notes", "Numbered points", "Misc"); a short page may need none at all.
 - Keep the writer's own structure (their headings, their numbered points ① ② ③, what sits
   under what): a line written with "↳" or indented under another is a sub-bullet of it.
-- Keep the writer's wording of the opening line for the title; don't shorten it. A side note
-  is its own point: never join it to a sentence it was written next to.
-- One point per bullet, short. Details of a point go on indented sub-bullets. Never join
+  A line starting "⭐ " was starred by the writer: keep the ⭐.
+- A side note is its own point: never join it to a sentence it was written next to.
+- One idea per bullet, short. Details of a point go on indented sub-bullets. Never join
   separate points on one line with semicolons or commas to save space. Arrows become "→ ".
 - At the end, only the sections that have content, in this order: "## Decisions",
-  "## Actions" (as "- [ ] " checkboxes, ticked ones as "- [x] "), "## Open questions". Only
-  items the notes state as such. Move an item there; don't also repeat it above.
+  "## Actions", "## Open questions". Only items the notes state as such. Move an item there;
+  don't also repeat it above. Each action is "- [ ] Owner: verb + task (due date)", ticked
+  ones "- [x] ...": start the task with a verb; write "?" for an owner or a due date the
+  notes don't give, never guess one. Leave out a section that would be empty.
 - A blank line before each "## " heading.
-- Nothing dropped and nothing invented: every fact, name, number and question stays. Tighten
-  wording only where the meaning is unchanged. Keep every " (?)" and [illegible] as written.
+- Nothing dropped and nothing invented: every fact, name, number and question stays. Where
+  the same point is written twice, write it once. Tighten wording only where the meaning is
+  unchanged. Keep every " (?)" and [illegible] as written.
+- End with a one-line summary of the page, starting "Summary: ", when the page has more than
+  a few points.
+- Last, on its own line: "Keywords: " and one to three short keywords someone would search
+  for to find this page again (a project, a person, a topic named in the notes), comma
+  separated. Not counted as a line of the page.
 - It must fit one notebook page: {max_lines} lines at most, counting blank lines and a long
-  line as two. If it is too long, shorten the wording, never merge points.
+  line as two. If it is too long, shorten the wording, never drop points.
 Reply with the Markdown only.
 ---
 {notes}"""

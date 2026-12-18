@@ -10,6 +10,7 @@ has a single outline. Numpy and Pillow only.
 from __future__ import annotations
 
 import io
+import math
 import re
 from dataclasses import dataclass, replace
 
@@ -33,13 +34,14 @@ class Line:
     scale: float = 1.0  # headings are larger
     indent: int = 0
     hang: float = 0.0  # extra indent of a wrapped line's later rows (past its "- ")
+    bold: bool = False  # a line written all in bold ("**TL;DR ...**"): the heavier pen
 
 
 # --- marks the font may lack ------------------------------------------------------------
 # Handwriting fonts rarely have ① ② ③, ↳ or a box; draw those by hand instead: a number in a
-# circle, a hooked arrow, a square (ticked for done). "->" is written as the font's own → when
-# it has one.
-_SPECIAL = re.compile("([\u2460-\u2473]|\\[ \\]|\\[x\\]|->|\u2192|\u21b3)")
+# circle, a hooked arrow, a square (ticked for done), a five-pointed star. "->" is written as
+# the font's own → when it has one.
+_SPECIAL = re.compile("([\u2460-\u2473]|\\[ \\]|\\[x\\]|->|\u2192|\u21b3|\u2b50)")
 
 
 def _circled(ch: str) -> str | None:
@@ -69,6 +71,8 @@ def _parts(text: str, font):
             yield ("\u2192", "") if _has(font, "\u2192") else ("->", "")
         elif part == "\u21b3" and not _has(font, part):
             yield part, "hook"
+        elif part == "\u2b50":
+            yield part, "star"
         else:
             yield part, ""
 
@@ -79,6 +83,8 @@ def _width(s: str, kind: str, font) -> float:
         return size * (0.55 + 0.3 * len(s))
     if kind in ("box", "hook"):
         return size * 0.7
+    if kind == "star":
+        return size * 0.8
     return font.getlength(s)
 
 
@@ -118,6 +124,12 @@ def draw_text(draw, xy, text: str, font, fill=255) -> None:
                        base - size * 0.25), fill=fill, width=pen)
             draw.line((x0 + size * 0.36, base - size * 0.38, x0 + size * 0.5, base - size * 0.25,
                        x0 + size * 0.36, base - size * 0.12), fill=fill, width=pen)
+        elif kind == "star":
+            r, cx, cy = size * 0.3, x + size * 0.36, base - size * 0.33
+            pts = [(cx + (r if k % 2 == 0 else r * 0.42) * math.sin(math.pi * k / 5),
+                    cy - (r if k % 2 == 0 else r * 0.42) * math.cos(math.pi * k / 5))
+                   for k in range(10)]
+            draw.line([*pts, pts[0]], fill=fill, width=pen, joint="curve")
         else:
             draw.text((x, y), s, font=font, fill=fill)
         x += _width(s, kind, font)
@@ -143,12 +155,13 @@ def lines_from_markdown(markdown: str) -> list[Line]:
         s = re.sub(r"^[-*•]\s+\[[xX]\]\s+", "[x] ", s)
         s = re.sub(r"^[-*•]\s+(?=[◆?→↳]\s)", "", s)  # margin symbols stand on their own
         s = re.sub(r"^[-*•]\s+", "- ", s)
-        s = s.replace("⭐", "*").replace("◆", "<>").replace("→", "->")
+        s = s.replace("◆", "<>").replace("→", "->")
         s = re.sub(r"</?u>", "", s)
+        strong = bool(re.fullmatch(r"\*\*[^*].*\*\*|__[^_].*__", s))
         s = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), s)
         s = re.sub(r"(?<!\w)[*_](\S.*?)[*_](?!\w)", r"\1", s)
         s = re.sub(r"\[sketch:[^\]]*\]", "", s).strip()
-        out.append(Line(s, scale, indent))
+        out.append(Line(s, scale, indent, bold=strong))
     while out and not out[-1].text:
         out.pop()
     return out
@@ -335,7 +348,8 @@ def _outline(points, width: int):
 
 def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: float,
                  left: int | None = None, size: int = 76,
-                 bold: Image.Image | None = None) -> Image.Image | None:
+                 bold: Image.Image | None = None,
+                 placed: list | None = None) -> Image.Image | None:
     """The text written one line per ruled line, sitting on it, from the top rule down; a
     blank line, and the rule above each heading, is left empty when there is room. Headings
     go on `bold` when given (to be drawn with a heavier pen). None when it won't fit the
@@ -376,19 +390,24 @@ def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: f
             continue
         line, text, f = row
         top = rule - lift - f.getmetrics()[0]
-        draw_text(heavy if line.scale > 1 else d, (x0 + line.indent * size + line.hang, top),
-                  text, f)
+        x = x0 + line.indent * size + line.hang
+        draw_text(heavy if line.scale > 1 or line.bold else d, (x, top), text, f)
+        if placed is not None:  # (line, its text on this row, box drawn)
+            placed.append((line, text, (round(x), round(rule - lift - f.size * 0.8),
+                                        round(x + text_length(text, f)), round(rule))))
     return img
 
 
 def text_to_strokes(markdown: str, font_bytes: bytes, size: int = 76, rules: list[int] | None = None,
-                    step: float = 0.0, left: int | None = None) -> tuple[list[Stroke], Image.Image]:
+                    step: float = 0.0, left: int | None = None,
+                    placed: list | None = None) -> tuple[list[Stroke], Image.Image]:
     """Strokes writing the transcript in the font, and the page as they draw it (for the
     page bitmap). With the template's ruled lines (`rules`, spaced `step`), each line sits
     on one, starting at `left`. Raises TooLong if it won't fit one page."""
     lines = lines_from_markdown(markdown)
     bold = Image.new("L", (PAGE_W, PAGE_H), 0)
-    img = layout_ruled(lines, font_bytes, rules or [], step, left, size, bold) if rules else None
+    img = layout_ruled(lines, font_bytes, rules or [], step, left, size, bold,
+                       placed) if rules else None
     if img is None:
         return ink_to_strokes(np.array(layout(lines, font_bytes, size)) > 127)
     ink, heavy = np.array(img) > 127, np.array(bold) > 127

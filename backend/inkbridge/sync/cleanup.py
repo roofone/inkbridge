@@ -33,8 +33,10 @@ from PIL import Image
 from supernote.notebook import load
 
 from inkbridge.adapters.supernote.rewrite import (
+    PageMarks,
     RewriteError,
     check_page,
+    page_marks,
     remove_page,
     replace_ink,
     restore_page,
@@ -44,10 +46,12 @@ from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
 from inkbridge.rendering.relayout import (
     LayoutError,
+    every_other,
     margin_line,
     read_layout,
     relayout,
     ruled_lines,
+    stroke_box,
     writing_rules,
 )
 
@@ -82,6 +86,7 @@ class CleanupPass:
         tidy: bool = True,
         notebooks: tuple[str, ...] = (),
         keep_original: bool = False,
+        line_rules: int = 1,
     ) -> None:
         self.state = state
         self.publisher = publisher
@@ -94,6 +99,7 @@ class CleanupPass:
         self.tidy = tidy
         self.notebooks = {n.lower().removesuffix(".note") for n in notebooks}
         self.keep_original = keep_original
+        self.line_rules = line_rules  # ruled lines each written line takes (tidy, restructure)
 
     def run(self) -> CleanupSummary:
         out = CleanupSummary()
@@ -160,32 +166,52 @@ class CleanupPass:
         out.messages.append(f"{req['notebook_rel_path']} p{req['page_index'] + 1}: {why}")
 
     def _write(self, nb, index: int, text: str, font: bytes, style: str = "layout"):
-        """The page's new strokes: in place, keeping the layout, when Claude can read it;
-        else the transcript top to bottom. `restructure`: the notes reorganised by Claude,
-        written top to bottom."""
+        """The page's new strokes, the page as they draw it, and its titles and keywords
+        (PageMarks, or None to leave them be): in place, keeping the layout, when Claude can
+        read it; else the transcript top to bottom. `restructure`: the notes reorganised by
+        Claude, written top to bottom, its headings made the tablet's titles and the keywords
+        Claude picks added."""
+        own = page_marks(nb, index)
         if style == "restructure":
             scan = Image.open(io.BytesIO(render_page_png(nb, index)))
-            rules, step = writing_rules(ruled_lines(scan))
+            rules, step = every_other(*writing_rules(ruled_lines(scan)), self.line_rules)
             margin = margin_line(scan)
+            keywords: list[str] = []
             reorganise = getattr(self.labeller, "restructure", None)
             if reorganise is not None:
                 try:
                     text = reorganise(text, max_lines=len(rules) or 30)
                 except (ValueError, KeyError, TypeError) as exc:
                     raise LayoutError(f"couldn't reorganise the notes: {exc}") from exc
-            return text_to_strokes(text, font, rules=rules, step=step,
-                                   left=None if margin is None else margin + 28)
+                text, keywords = split_keywords(text)
+            placed: list = []
+            strokes, image = text_to_strokes(text, font, size=round(76 * self.line_rules),
+                                             rules=rules, step=step,
+                                             left=None if margin is None else margin + 28,
+                                             placed=placed)
+            marks = PageMarks(titles=[(box, 1 if line.scale >= 1.3 else 2)
+                                      for line, _, box in placed
+                                      if line.scale > 1 and line.hang == 0])
+            seen: set[str] = set()
+            for word in [k for k, _ in own.keywords] + keywords:
+                if word.lower() not in seen:
+                    seen.add(word.lower())
+                    marks.keywords.append((word, None))
+            return strokes, image, marks
         if self.labeller is None:
-            return text_to_strokes(text, font)
+            return (*text_to_strokes(text, font), None)
         ink = [s for s in read_strokes(nb.pages[index].totalpath) if s.drawn]
         if not ink:
-            return text_to_strokes(text, font)
+            return (*text_to_strokes(text, font), None)
         scan = Image.open(io.BytesIO(render_page_png(nb, index)))
         try:
             items = read_layout(ink, scan, text, self.labeller)
         except (ValueError, KeyError, TypeError) as exc:
             raise LayoutError(f"couldn't read the page's layout: {exc}") from exc
-        return relayout(ink, items, font, scan, tidy=self.tidy)
+        placed = []
+        strokes, image = relayout(ink, items, font, scan, tidy=self.tidy,
+                                  line_rules=self.line_rules if self.tidy else 1, placed=placed)
+        return strokes, image, _follow(own, ink, placed)
 
     def _clean_file(self, writer, font: bytes, reqs: list[dict], out: CleanupSummary) -> None:
         first = reqs[0]
@@ -212,6 +238,8 @@ class CleanupPass:
         nb = load(io.BytesIO(data))
 
         pages: dict[str, tuple] = {}
+        marks: dict[str, PageMarks] = {}
+        in_place: set[str] = set()
         todo: list[dict] = []
         for r in reqs:
             if r["content_hash"] != r["wanted_hash"]:
@@ -227,17 +255,31 @@ class CleanupPass:
                 continue
             try:
                 index = check_page(nb, r["page_id"])
-                strokes, image = self._write(nb, index, text, font, r.get("style") or "layout")
+                strokes, image, page_marks_ = self._write(nb, index, text, font,
+                                                          r.get("style") or "layout")
             except (RewriteError, TooLong, LayoutError) as exc:
                 self._fail(r, str(exc), out)
                 continue
-            pages[r["page_id"]] = (strokes, image)
+            # cleaned again while its clean copy is still there: that copy is rewritten
+            live = self.state.cleaned_for(r["sync_key"]) if hasattr(self.state, "cleaned_for") \
+                else None
+            r["live"] = live
+            target = r["page_id"]
+            if live and live["mode"] == "added" and live["original_key"] == r["sync_key"]:
+                copy = live["out_key"].split(":", 1)[1]
+                if any(p.page_id == copy for p in nb.pages):
+                    target = copy
+                    in_place.add(copy)
+            pages[target] = (strokes, image)
+            if page_marks_ is not None:
+                marks[target] = page_marks_
             todo.append(r)
         if not todo:
             return
 
         try:
-            new = replace_ink(data, pages, keep_original=self.keep_original)
+            new = replace_ink(data, pages, keep_original=self.keep_original, marks=marks,
+                              in_place=in_place)
         except RewriteError as exc:
             for r in todo:
                 self._fail(r, f"not rewritten: {exc}", out)
@@ -251,6 +293,9 @@ class CleanupPass:
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr(name, data)
         for r in todo:
+            if r["live"] and r["live"].get("archive"):  # the first original is already kept
+                archived[r["sync_key"]] = r["live"]["archive"]
+                continue
             index = check_page(nb, r["page_id"])
             scan = render_page_png(nb, index)
             before = self.state.get(r["sync_key"])
@@ -274,7 +319,10 @@ class CleanupPass:
         ids = [p.page_id for p in written.pages]
         for r in todo:
             out_key, mode = r["sync_key"], "replaced"
-            if self.keep_original:
+            if r["live"] and r["live"]["mode"] == "added" \
+                    and r["live"]["original_key"] == r["sync_key"]:
+                out_key, mode = r["live"]["out_key"], "added"
+            elif self.keep_original:
                 after = ids[ids.index(r["page_id"]) + 1]
                 out_key, mode = f"{r['notebook_file_id']}:{after}", "added"
             if hasattr(self.state, "record_cleaned"):
@@ -417,3 +465,44 @@ class CleanupPass:
             what = "clean page removed" if job["mode"] == "added" else "page put back as written"
             self.state.event(r["sync_key"], "clean-undone", what)
             out.undone += 1
+
+
+def split_keywords(markdown: str) -> tuple[str, list[str]]:
+    """A restructured page's closing "Keywords: a, b" line, taken off: (page, keywords)."""
+    lines = markdown.rstrip().splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if lines and lines[-1].strip().lower().startswith(("keywords:", "**keywords:**")):
+        words = lines.pop().split(":", 1)[1].replace("*", "")
+        return "\n".join(lines).rstrip() + "\n", [
+            w.strip() for w in words.split(",") if w.strip()][:5]
+    return markdown, []
+
+
+def _follow(own: PageMarks, ink, placed) -> PageMarks | None:
+    """The page's own titles and keywords moved onto the redrawn line they were on: the line
+    whose original ink overlaps the title's box most. None when the page has neither."""
+    if not own.titles and not own.keywords:
+        return None
+    boxes = [stroke_box(s) for s in ink]
+
+    def moved(box):
+        best, score = None, 0.0
+        for item, new in placed:
+            xs = [boxes[i] for i in item.strokes if i < len(boxes)]
+            if not xs:
+                continue
+            was = (min(b[0] for b in xs), min(b[1] for b in xs),
+                   max(b[2] for b in xs), max(b[3] for b in xs))
+            w = min(was[2], box[2]) - max(was[0], box[0])
+            h = min(was[3], box[3]) - max(was[1], box[1])
+            if w > 0 and h > 0 and w * h > score:
+                best, score = new, w * h
+        if best is None:
+            return box
+        pad = 8
+        return (round(best[0]) - pad, round(best[1]) - pad, round(best[2]) + pad,
+                round(best[3]) + pad)
+
+    return PageMarks(titles=[(moved(b), lvl) for b, lvl in own.titles],
+                     keywords=[(w, moved(b) if b else None) for w, b in own.keywords])
