@@ -448,12 +448,36 @@ def ink_to_strokes(
                                    first_seq + len(strokes)))
         draw.polygon(ring, fill=0)
 
+    covered: set[tuple[int, int]] = set()
     for path in trace(skeleton):
+        covered.update((int(x), int(y)) for x, y in path)
         pts = path[::2]
         if pts[-1] != path[-1]:
             pts.append(path[-1])
         emit(pts)
+    for x, y in _dots(skeleton, covered):  # a dot (of an i, a colon) thins to a pixel or two
+        x, y = round(x), round(y)
+        emit([(x - 1, y), (x + 1, y)])
     return strokes, page
+
+
+def _dots(skeleton: np.ndarray, covered: set[tuple[int, int]]) -> list[tuple[float, float]]:
+    """Centres of the skeleton's tiny pieces that no traced path covers."""
+    ys, xs = np.nonzero(skeleton)
+    left = [(int(x), int(y)) for x, y in zip(xs, ys, strict=True) if (x, y) not in covered]
+    groups: list[list[tuple[int, int]]] = []
+    for x, y in left:
+        for g in groups:
+            if any(abs(x - a) <= 3 and abs(y - b) <= 3 for a, b in g):
+                g.append((x, y))
+                break
+        else:
+            groups.append([(x, y)])
+    def near_path(x, y):
+        return any((x + dx, y + dy) in covered for dx in range(-2, 3) for dy in range(-2, 3))
+
+    return [(sum(a for a, _ in g) / len(g), sum(b for _, b in g) / len(g)) for g in groups
+            if not any(near_path(x, y) for x, y in g)]  # not a gap at a joint of a line
 
 
 def pen_width(ink: np.ndarray, skeleton: np.ndarray | None = None) -> int:

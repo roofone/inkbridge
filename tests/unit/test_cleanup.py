@@ -678,3 +678,12 @@ def test_cleaning_again_rewrites_the_clean_copy_and_keeps_the_first_original(pub
     again = load(io.BytesIO(drive.data)).pages
     assert [x.page_id for x in again] == [x.page_id for x in pages]  # no second copy
     assert len(archived) == 1  # the first original is the one kept
+
+
+def test_tiny_dots_become_strokes():
+    ink = np.zeros((S.PAGE_H, S.PAGE_W), dtype=bool)
+    ink[100:104, 100:104] = True  # a colon's dot, thinned to a pixel or two
+    ink[100:103, 300:400] = True  # a line
+    strokes, _ = hs.ink_to_strokes(ink)
+    assert len(strokes) == 2
+    assert any(abs(s.points[0][0] - 101.5) <= 2 for s in strokes)

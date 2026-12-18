@@ -17,6 +17,8 @@
   a bold TL;DR line under the title, actions as "Owner: verb + task (due)" with "?" for what
   the notes don't say, repeated points written once, a closing summary line, starred lines
   keep a drawn star.
+- Small dots (the top dot of ":" and ";", the dots of "!" and "?") are no longer lost when the
+  font's letters are turned into pen strokes.
 
 ## 0.16.2
 
