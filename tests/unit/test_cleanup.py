@@ -547,3 +547,20 @@ def test_restructured_lines_sit_on_the_ruled_lines():
     # the text's bottom sits just above a rule, and nothing is written above the first rule
     assert rows.min() > 300 - 100 and any(0 < r - rows.max() < 40 for r in rules)
     assert layout_ruled(lines_from_markdown("\n".join(["- x"] * 30)), FONT, rules, 100.0) is None
+
+
+def test_restructured_headings_are_bold_spaced_and_lists_hang():
+    from PIL import Image as PILImage
+
+    from inkbridge.rendering.handstrokes import layout_ruled, lines_from_markdown
+
+    rules = [300 + 100 * i for i in range(20)]
+    bold = PILImage.new("L", (S.PAGE_W, S.PAGE_H), 0)
+    md = "# Title\n## Topic\n- " + " ".join(["word"] * 40)
+    img = layout_ruled(lines_from_markdown(md), FONT, rules, 100.0, bold=bold)
+    heavy = np.array(bold) > 127
+    body = np.array(img) > 127
+    assert heavy[:300].any() and not body[:300].any()  # the title is on the bold layer
+    assert not (heavy | body)[300:400].any()  # a free rule above the "Topic" heading
+    rows = [np.nonzero(body[r - 90 : r].any(axis=0))[0] for r in rules[3:5]]
+    assert rows[1].min() > rows[0].min() + 10  # the wrapped row hangs past the bullet

@@ -26,7 +26,8 @@ Sort every numbered box into items. Reply with JSON only: a list of
   the words, that box goes in "mixed" so the mark is kept as drawn.
 - "angle" (text only): how far the line is turned, in degrees clockwise: 0 for level
   writing, 90 for writing that runs down the page (letter tops facing right), -90 for writing
-  that runs up the page (letter tops facing left). Turned writing is also one item per line:
+  that runs up the page (letter tops facing left). A line that only drifts up or down as it
+  was written is 0; give an angle only for writing deliberately turned. Turned writing is also one item per line:
   each column of sideways writing is its own item.
 - "drawing": arrows, lines, brackets, boxes, checkboxes, underlines, sketches. No "text".
 - "mark": only the circled c in the bottom-right corner (the clean-up mark). No "text".
@@ -56,17 +57,22 @@ same count and order.
 
 
 RESTRUCTURE_PROMPT = """These are handwritten notes, already transcribed. Rewrite them as a
-master note-taker would, as a clean page in Markdown:
+master note-taker would, as a clean page in Markdown that is quick to scan:
 - A "# " title (with the date, if the notes have one) and, when clear, one line of context
   (who or what the page is about).
 - Related points grouped under short "## " headings, even when they were written in different
-  places on the page; bullets and indented sub-bullets; arrows become "→ " lines.
+  places on the page. Keep the writer's own structure where it has one (their headings, their
+  numbered points ① ② ③, what sits under what).
+- One point per bullet, short. Details of a point go on indented sub-bullets. Never join
+  separate points on one line with semicolons or commas to save space. Arrows become "→ ".
 - At the end, only the sections that have content, in this order: "## Decisions",
-  "## Actions" (as "- [ ] " checkboxes, ticked ones as "- [x] "), "## Open questions".
+  "## Actions" (as "- [ ] " checkboxes, ticked ones as "- [x] "), "## Open questions". Only
+  items the notes state as such. Move an item there; don't also repeat it above.
+- A blank line before each "## " heading.
 - Nothing dropped and nothing invented: every fact, name, number and question stays. Tighten
   wording only where the meaning is unchanged. Keep every " (?)" and [illegible] as written.
-- Short enough for one notebook page: {max_lines} lines at most, counting blank lines.
-  Combine short related points onto one line rather than drop anything.
+- It must fit one notebook page: {max_lines} lines at most, counting blank lines and a long
+  line as two. If it is too long, shorten the wording, never merge points.
 Reply with the Markdown only.
 ---
 {notes}"""

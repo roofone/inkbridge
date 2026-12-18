@@ -11,14 +11,15 @@ from __future__ import annotations
 
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, make_stroke
+from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, make_stroke, render
 
 MARGIN_X, MARGIN_TOP, MARGIN_BOTTOM = 150, 200, 160
+HEADING_PEN = 1.8  # restructured headings: pen width, times the text's
 MIN_SIZE = 44  # smallest text before a page is called too long to clean
 
 
@@ -31,6 +32,7 @@ class Line:
     text: str
     scale: float = 1.0  # headings are larger
     indent: int = 0
+    hang: float = 0.0  # extra indent of a wrapped line's later rows (past its "- ")
 
 
 # --- circled numbers --------------------------------------------------------------------
@@ -133,16 +135,26 @@ def _wrap(lines: list[Line], font_bytes: bytes, size: int,
         if not words:
             out.append((line, "", f))
             continue
+        hang = _hang(line, f)
+        rows: list[str] = []
         cur = ""
         for w in words:
             nxt = f"{cur} {w}" if cur else w
-            if cur and text_length(nxt, f) > room:
-                out.append((line, cur, f))
+            if cur and text_length(nxt, f) > room - (hang if rows else 0):
+                rows.append(cur)
                 cur = w
             else:
                 cur = nxt
-        out.append((line, cur, f))
+        rows.append(cur)
+        for k, text in enumerate(rows):
+            out.append((line if k == 0 else replace(line, hang=hang), text, f))
     return out
+
+
+def _hang(line: Line, f) -> float:
+    """How far a wrapped list item's later rows are indented: past its bullet or box."""
+    m = re.match(r"^(- |\[ \] |\[x\] |-> |<> |\? |\* )", line.text)
+    return text_length(m.group(1), f) if m else 0.0
 
 
 def layout(lines: list[Line], font_bytes: bytes, size: int = 76) -> Image.Image:
@@ -161,7 +173,7 @@ def layout(lines: list[Line], font_bytes: bytes, size: int = 76) -> Image.Image:
     y = MARGIN_TOP
     for line, text, f in rows:
         if text:
-            draw_text(d, (MARGIN_X + line.indent * size, y), text, f)
+            draw_text(d, (MARGIN_X + line.indent * size + line.hang, y), text, f)
             y += round(step * line.scale)
         else:
             y += round(step * 0.6)
@@ -289,10 +301,12 @@ def _outline(points, width: int):
 
 
 def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: float,
-                 left: int | None = None, size: int = 76) -> Image.Image | None:
+                 left: int | None = None, size: int = 76,
+                 bold: Image.Image | None = None) -> Image.Image | None:
     """The text written one line per ruled line, sitting on it, from the top rule down; a
-    blank line skips a rule. None when it won't fit the page's rules even without the blank
-    rules and at the smallest size."""
+    blank line, and the rule above each heading, is left empty when there is room. Headings
+    go on `bold` when given (to be drawn with a heavier pen). None when it won't fit the
+    page's rules even without the empty rules and at the smallest size."""
     if not rules or step <= 0:
         return None
     x0 = left if left is not None else MARGIN_X
@@ -304,6 +318,9 @@ def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: f
             plan = []
             for row in rows:
                 if row[1]:
+                    heading = row[0].scale > 1 and row[0].hang == 0
+                    if gaps and heading and plan and plan[-1] is not None:
+                        plan.append(None)
                     plan.append(row)
                 elif gaps and plan and plan[-1] is not None:
                     plan.append(None)
@@ -319,13 +336,15 @@ def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: f
         break
     img = Image.new("L", (PAGE_W, PAGE_H), 0)
     d = ImageDraw.Draw(img)
+    heavy = ImageDraw.Draw(bold) if bold is not None else d
     lift = max(4, round(step * 0.08))
     for rule, row in zip(rules, plan):
         if row is None:
             continue
         line, text, f = row
         top = rule - lift - f.getmetrics()[0]
-        draw_text(d, (x0 + line.indent * size, top), text, f)
+        draw_text(heavy if line.scale > 1 else d, (x0 + line.indent * size + line.hang, top),
+                  text, f)
     return img
 
 
@@ -335,10 +354,18 @@ def text_to_strokes(markdown: str, font_bytes: bytes, size: int = 76, rules: lis
     page bitmap). With the template's ruled lines (`rules`, spaced `step`), each line sits
     on one, starting at `left`. Raises TooLong if it won't fit one page."""
     lines = lines_from_markdown(markdown)
-    img = layout_ruled(lines, font_bytes, rules or [], step, left, size) if rules else None
+    bold = Image.new("L", (PAGE_W, PAGE_H), 0)
+    img = layout_ruled(lines, font_bytes, rules or [], step, left, size, bold) if rules else None
     if img is None:
-        img = layout(lines, font_bytes, size)
-    return ink_to_strokes(np.array(img) > 127)
+        return ink_to_strokes(np.array(layout(lines, font_bytes, size)) > 127)
+    ink, heavy = np.array(img) > 127, np.array(bold) > 127
+    if not heavy.any():
+        return ink_to_strokes(ink)
+    width = pen_width(ink | heavy)
+    made, _ = ink_to_strokes(ink, width=width)
+    more, _ = ink_to_strokes(heavy, first_seq=len(made) + 1, width=round(width * HEADING_PEN))
+    final = made + more
+    return final, render(final)
 
 
 def ink_to_strokes(
