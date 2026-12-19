@@ -100,6 +100,7 @@ class CleanupPass:
         notebooks: tuple[str, ...] = (),
         keep_original: bool = False,
         line_rules: int = 1,
+        transcriber=None,
     ) -> None:
         self.state = state
         self.publisher = publisher
@@ -113,6 +114,7 @@ class CleanupPass:
         self.notebooks = {n.lower().removesuffix(".note") for n in notebooks}
         self.keep_original = keep_original
         self.line_rules = line_rules  # ruled lines each written line takes (tidy, restructure)
+        self.transcriber = transcriber  # reads a page again when a done clean-up is redone
 
     def run(self) -> CleanupSummary:
         out = CleanupSummary()
@@ -156,6 +158,18 @@ class CleanupPass:
         self._fail(req, "clean-up is limited to other notebooks (clean_notebooks)", out)
         return False
 
+    def _transcribe(self, data: bytes, req: dict) -> str | None:
+        """The page read again from the notebook as it is now (a redone clean-up)."""
+        from inkbridge.adapters.supernote.parser import parse_notebook
+
+        parsed = parse_notebook(data, req["notebook_rel_path"])
+        page = next(p for p in parsed.pages if p.page_id == req["page_id"])
+        t = self.transcriber.transcribe(page, render_page_png(parsed.notebook, page.page_index))
+        if t is None:
+            return None
+        self.state.save_page_text(req["sync_key"], req["content_hash"], t.markdown)
+        return t.markdown
+
     def _notion_requests(self, out: CleanupSummary) -> None:
         for method, style in (("restructure_requests", "restructure"),
                               ("clean_requests", "layout")):
@@ -167,7 +181,10 @@ class CleanupPass:
                 page = self.state.get(key) if key else None
                 if not page:
                     continue  # a section of a split notebook, or not InkBridge's record
-                if self.state.request_cleanup(key, page.content_hash, "notion", style=style):
+                # Boxes are unticked once a clean-up is done, so a ticked box on a done page
+                # asks for it again (read afresh, in case the transcriber has improved).
+                if self.state.request_cleanup(key, page.content_hash, "notion", style=style,
+                                              redo=True):
                     out.requested += 1
                     box = "Restructure" if style == "restructure" else "Clean up"
                     self.state.event(key, "clean-requested", f"{box} ticked in Notion")
@@ -358,6 +375,12 @@ class CleanupPass:
                 self._fail(r, "the page changed after it was marked; mark it again", out)
                 continue
             text = self.state.page_text(r["sync_key"], r["content_hash"])
+            if r.get("retranscribe") and self.transcriber is not None:
+                try:
+                    text = self._transcribe(data, r)
+                except Exception as exc:  # noqa: BLE001 - reported on the request
+                    self._fail(r, f"couldn't read the page again: {exc}", out)
+                    continue
             if not text or not text.strip():
                 self._fail(r, "no transcript to write", out)
                 continue
@@ -404,6 +427,12 @@ class CleanupPass:
         for r in todo:
             if r["live"] and r["live"].get("archive"):  # the first original is already kept
                 archived[r["sync_key"]] = r["live"]["archive"]
+                if r["via"] == "notion":  # untick here too, or the box would ask again
+                    before = self.state.get(r["sync_key"])
+                    current = self.publisher.last_edited(r["notion_page_id"])
+                    edited = self.publisher.untick_clean(r["notion_page_id"])
+                    if before and before.notion_last_edited == current:
+                        self.state.set_last_edited(r["sync_key"], edited)
                 continue
             index = check_page(nb, r["page_id"])
             scan = render_page_png(nb, index)

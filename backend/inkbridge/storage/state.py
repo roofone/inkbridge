@@ -169,7 +169,8 @@ CREATE TABLE IF NOT EXISTS meta (
 # Columns added after the first release, applied to existing state DBs on open.
 MIGRATIONS = {
     # Clean-up style (ADR 0013): layout (keep the page's layout) | restructure (reorganise).
-    "cleanups": {"style": "TEXT NOT NULL DEFAULT 'layout'"},
+    "cleanups": {"style": "TEXT NOT NULL DEFAULT 'layout'",
+                 "retranscribe": "INTEGER NOT NULL DEFAULT 0"},
     "pages": {"meta_hash": "TEXT"},
     "files": {"meta_version": "INTEGER NOT NULL DEFAULT 0"},
     # Todoist (see sync/todoist.py). created_at is NULL for rows saved before it existed.
@@ -719,22 +720,26 @@ class StateStore:
 
     # --- clean-up requests (ADR 0013) -------------------------------------------------
     def request_cleanup(self, sync_key: str, content_hash: str, via: str,
-                        style: str = "layout") -> bool:
+                        style: str = "layout", redo: bool = False) -> bool:
         """Ask for this page version to be rewritten in the font. False when it already was
-        asked for (or done) for this exact version."""
+        asked for (or done) for this exact version, unless `redo` asks again for a done one:
+        then the page is transcribed afresh before it is rewritten."""
         row = self.db.execute(
             "SELECT content_hash, status FROM cleanups WHERE sync_key = ?", (sync_key,)
         ).fetchone()
-        if row and row["content_hash"] == content_hash and row["status"] != "failed":
+        again = bool(row) and row["content_hash"] == content_hash and row["status"] == "done"
+        if row and row["content_hash"] == content_hash and row["status"] != "failed" \
+                and not (redo and again):
             return False
         self.db.execute(
             """INSERT INTO cleanups (sync_key, content_hash, via, status, detail, requested_at,
-                                     updated_at, style)
-               VALUES (?,?,?,'pending',NULL,?,?,?)
+                                     updated_at, style, retranscribe)
+               VALUES (?,?,?,'pending',NULL,?,?,?,?)
                ON CONFLICT(sync_key) DO UPDATE SET content_hash=excluded.content_hash,
                  via=excluded.via, status='pending', detail=NULL, style=excluded.style,
-                 requested_at=excluded.requested_at, updated_at=excluded.updated_at""",
-            (sync_key, content_hash, via, _now(), _now(), style),
+                 requested_at=excluded.requested_at, updated_at=excluded.updated_at,
+                 retranscribe=excluded.retranscribe""",
+            (sync_key, content_hash, via, _now(), _now(), style, int(redo and again)),
         )
         self.db.commit()
         return True
@@ -757,7 +762,7 @@ class StateStore:
         Drive file and the fingerprint InkBridge last synced it at."""
         rows = self.db.execute(
             """SELECT c.sync_key, c.content_hash AS wanted_hash, c.via, c.requested_at, c.style,
-                      p.content_hash, p.notion_page_id, p.notion_last_edited, p.page_id,
+                      c.retranscribe, p.content_hash, p.notion_page_id, p.notion_last_edited, p.page_id,
                       p.notebook_file_id, p.notebook_rel_path, p.page_index,
                       f.source_id, f.fingerprint, f.complete
                FROM cleanups c
