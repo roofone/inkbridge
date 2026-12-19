@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0
+
+- New development option `dev_replay` (off by default): `POST /replay` re-runs a record's
+  clean-up or restructure on its archived original, in memory, and returns the clean page's
+  picture, transcript, tablet titles, keywords and stars. Nothing is written to the notebook,
+  the record or the sync state.
+
 ## 0.17.12
 
 - Restructure keeps sketches: arrows, shapes and circled, linked words stay drawn (their

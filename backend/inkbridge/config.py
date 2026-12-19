@@ -111,6 +111,7 @@ class Settings:
     clean_notebooks: tuple[str, ...] = ()
     # Add the clean page right after the original instead of replacing it.
     clean_keep_original: bool = False
+    dev_replay: bool = False  # development: POST /replay re-runs a clean-up in memory
     clean_line_rules: int = 1  # tidy/restructure: ruled lines each written line takes (1 or 2)
     google_oauth_client: str | None = None
     google_oauth_client_json: str | None = None
@@ -195,6 +196,7 @@ class Settings:
             clean_layout=os.getenv("INKBRIDGE_CLEAN_LAYOUT") or "tidy",
             clean_notebooks=_list(os.getenv("INKBRIDGE_CLEAN_NOTEBOOKS")),
             clean_keep_original=_bool(os.getenv("INKBRIDGE_CLEAN_KEEP_ORIGINAL"), False),
+            dev_replay=_bool(os.getenv("INKBRIDGE_DEV_REPLAY"), False),
             clean_line_rules=min(2, max(1, int(os.getenv("INKBRIDGE_CLEAN_LINE_RULES") or "1"))),
             google_oauth_client=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT") or None,
             google_oauth_client_json=os.getenv("INKBRIDGE_GOOGLE_OAUTH_CLIENT_JSON") or None,

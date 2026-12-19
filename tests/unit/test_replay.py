@@ -1,0 +1,55 @@
+import io
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from inkbridge.api.app import app
+from inkbridge.models import Transcript
+from inkbridge.sync.cleanup import CleanupPass
+from inkbridge.sync.replay import ReplayError, first_archive, replay_note, unzip_note
+from tests.unit.test_cleanup import FONT, _notebook
+
+
+class Writes:
+    def transcribe(self, page, png):
+        return Transcript("# My page\n\nclean me\n[restructure]", "test")
+
+
+def _cleanup():
+    return CleanupPass(None, None, lambda: None, lambda: False, lambda: FONT)
+
+
+def test_replay_runs_the_clean_up_in_memory():
+    data = _notebook(1)
+    before = bytes(data)
+    out = replay_note(data, "My Notebook.note", Writes(), _cleanup())
+    assert data == before  # nothing is changed
+    assert out["style"] == "restructure"  # the page's own mark
+    assert out["transcript"] == "# My page\n\nclean me"
+    assert out["png_base64"]
+    assert replay_note(data, "My Notebook.note", Writes(), _cleanup(), "layout")["style"] \
+        == "layout"
+
+
+def test_replay_uses_the_first_archive_not_an_undo():
+    page = {"properties": {"Original": {"files": [
+        {"name": "p3 undo.zip"}, {"name": "p3 20261219.png"}, {"name": "p3 20261219.zip"},
+        {"name": "p3 20261220.zip"}]}}}
+    assert first_archive(page) == "p3 20261219.zip"
+    assert first_archive({"properties": {}}) is None
+
+
+def test_unzip_needs_one_notebook():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("My Notebook.note", b"x")
+    assert unzip_note(buf.getvalue()) == ("My Notebook.note", b"x")
+    with pytest.raises(ReplayError):
+        unzip_note(io.BytesIO(b"PK\x05\x06" + b"\0" * 18).getvalue())
+
+
+def test_replay_endpoint_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("INKBRIDGE_DEV_REPLAY", raising=False)
+    r = TestClient(app).post("/replay", json={"record": "abc"})
+    assert r.status_code == 404
