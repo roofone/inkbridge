@@ -20,9 +20,11 @@ The next sync sees the new page and updates its record as usual.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import io
 import logging
+import re
 import time
 import zipfile
 from collections.abc import Callable
@@ -175,6 +177,7 @@ class CleanupPass:
         Claude, written top to bottom, its headings made the tablet's titles and the keywords
         Claude picks added."""
         own = page_marks(nb, index)
+        original = text
         if style == "restructure":
             scan = Image.open(io.BytesIO(render_page_png(nb, index)))
             rules, step = every_other(*writing_rules(ruled_lines(scan)), self.line_rules)
@@ -193,9 +196,12 @@ class CleanupPass:
                                              rules=rules, step=step,
                                              left=None if margin is None else margin + 28,
                                              placed=placed, stars=stars)
-            marks = PageMarks(titles=[(box, 1 if line.scale >= 1.3 else 2)
-                                      for line, _, box in placed
-                                      if line.scale > 1 and line.hang == 0], stars=stars)
+            heads = [(line.text, box) for line, _, box in placed
+                     if line.scale > 1 and line.hang == 0]
+            marks = PageMarks(stars=stars)
+            for n, box in _tablet_headings(original, own, scan.height, heads):
+                marks.titles.append((box, own.titles[n][1]))
+                marks.styles.append(own.styles[n] if n < len(own.styles) else None)
             seen: set[str] = set()
             for word in [k for k, _ in own.keywords] + keywords:
                 if word.lower() not in seen:
@@ -479,6 +485,58 @@ def split_keywords(markdown: str) -> tuple[str, list[str]]:
     return markdown, []
 
 
+_HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
+
+
+def _words(text: str) -> str:
+    """A heading's words for comparing: lower case, no dates, marks or punctuation."""
+    text = re.sub(r"\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?", " ", text.lower())
+    return " ".join(re.sub(r"[^\w\s]", " ", text).split())
+
+
+def _tablet_headings(transcript: str, own: PageMarks, page_h: int,
+                     heads: list[tuple[str, tuple]]) -> list[tuple[int, tuple]]:
+    """Which of the restructured page's headings (text, box) stand for the headings the
+    writer marked on the tablet: (index in `own.titles`, new box) for each one found. Only
+    those become tablet titles, so section labels the restructure adds ("Decisions",
+    "Actions") or a title line the writer didn't mark stay plain writing.
+
+    Each tablet heading is first matched to a heading in the transcript (same Markdown level
+    as the tablet's, nearest in its place down the page), then to the restructured heading
+    that reads most like it (the restructure may have fixed its spelling)."""
+    lines = [s for s in transcript.splitlines() if s.strip()]
+    found = [(n, len(m.group(1)), _words(m.group(2))) for n, s in enumerate(lines)
+             if (m := _HEADING.match(s.strip()))]
+    found = [f for f in found if f[2]]
+    chosen: list[tuple[int, str]] = []
+    used: set[int] = set()
+    order = sorted(range(len(own.titles)), key=lambda i: own.titles[i][0][1])
+    for i in order:
+        box, level = own.titles[i]
+        free = [f for f in found if f[0] not in used]
+        same = [f for f in free if f[1] == level] or free
+        if not same:
+            continue
+        where = box[1] / max(1, page_h)
+        best = min(same, key=lambda f: abs(f[0] / max(1, len(lines)) - where))
+        used.add(best[0])
+        chosen.append((i, best[2]))
+    out: list[tuple[int, tuple]] = []
+    taken: set[int] = set()
+    for i, words in chosen:
+        score, pick = 0.0, None
+        for k, (text, _) in enumerate(heads):
+            if k in taken:
+                continue
+            r = difflib.SequenceMatcher(None, words, _words(text)).ratio()
+            if r > score:
+                score, pick = r, k
+        if pick is not None and score >= 0.6:
+            taken.add(pick)
+            out.append((i, heads[pick][1]))
+    return out
+
+
 def _follow(own: PageMarks, ink, placed) -> PageMarks | None:
     """The page's own titles and keywords moved onto the redrawn line they were on: the line
     whose original ink overlaps the title's box most. None when the page has neither."""
@@ -504,7 +562,7 @@ def _follow(own: PageMarks, ink, placed) -> PageMarks | None:
         return (round(best[0]) - pad, round(best[1]) - pad, round(best[2]) + pad,
                 round(best[3]) + pad)
 
-    return PageMarks(titles=[(moved(b), lvl) for b, lvl in own.titles],
+    return PageMarks(titles=[(moved(b), lvl) for b, lvl in own.titles], styles=own.styles,
                      keywords=[(w, moved(b) if b else None) for w, b in own.keywords])
 
 
