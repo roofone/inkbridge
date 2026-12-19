@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.10
+
+- Restructure: only the headings the writer marked on the tablet come back as tablet
+  headings (matched by their text, spelling fixes allowed). Section labels the restructure
+  adds ("Decisions", "Actions") and unmarked title lines stay plain writing.
+- Redrawn tablet headings are highlighted in the page the way the tablet does it (the box
+  shaded and the writing in contrast, from the heading's own style).
+
 ## 0.17.9
 
 - Restructure: a writer's "(sp)" after a word means "check the spelling": the word is
