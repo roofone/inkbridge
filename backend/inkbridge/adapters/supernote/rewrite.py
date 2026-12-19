@@ -11,6 +11,7 @@ written.
 from __future__ import annotations
 
 import io
+import logging
 from dataclasses import dataclass, field
 
 from PIL import Image
@@ -18,6 +19,8 @@ from supernote.notebook import fileformat, load, schema
 from supernote.notebook.author import NotebookAuthor
 
 from .strokes import PAGE_H, PAGE_W, SCALE, SPACE_W, Stroke, write_strokes
+
+log = logging.getLogger(__name__)
 
 
 class RewriteError(RuntimeError):
@@ -206,6 +209,13 @@ def _copy_after(author: NotebookAuthor, index: int):
     return page
 
 
+def _wire(metadata) -> dict:
+    try:
+        return {k: v for k, v in metadata.to_params().items() if k not in ("KEYWORD",)}
+    except Exception as exc:  # noqa: BLE001 - only for the failure log
+        return {"error": str(exc)}
+
+
 def _label(item) -> str:
     text = getattr(item, "keyword", None)
     return repr(text) if text is not None else "?"
@@ -250,6 +260,11 @@ def _verify(before, after, changed: set[int], added: dict[int, str] | None = Non
             old = [p for p in old if p[0] not in free]
             new = [p for p in new if p[0] not in free]
         if sorted(p for p, _ in old) != sorted(p for p, _ in new):
+            for name, n in (("before", before), ("after", after)):
+                for x in getattr(n, attr, None) or []:
+                    log.warning("%s %s: page %d of %d %s content=%s", attr, name,
+                                x.page_number + 1, len(n.pages), _wire(x.metadata),
+                                None if getattr(x, "content", None) is None else len(x.content))
             raise RewriteError(f"{attr} changed: " + _difference(before, old, new))
     for i, a in enumerate(before.pages):
         b = after.pages[where[i]]
