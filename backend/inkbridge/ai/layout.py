@@ -102,9 +102,13 @@ list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
   the page.
 - It must fit one notebook page: {max_lines} lines at most, counting blank lines and a long
   line as two. If it is too long, shorten the wording, never drop points.
-Reply with the Markdown only.
+{sketches}Reply with the Markdown only.
 ---
 {notes}"""
+
+SKETCH_NOTE = """- These words belong to sketches that stay drawn on the page, under the notes: leave them
+  out, and leave out every "[sketch: ...]" line: {words}
+"""
 
 
 def _json(text: str, open_: str, close: str):
@@ -142,13 +146,16 @@ class ClaudeLayout:
         out = _json(self._ask(image_png, DRAWN_PROMPT), "[", "]")
         return [n for n in out if isinstance(n, int)]
 
-    def restructure(self, markdown: str, max_lines: int = 30) -> str:
+    def restructure(self, markdown: str, max_lines: int = 30,
+                    sketched: list[str] | None = None) -> str:
         """The notes reorganised as a note-taker would (Markdown), in at most `max_lines`
         lines (the page's ruled lines)."""
         response = self.client.messages.create(
             model=self.model,
             max_tokens=4000,
-            messages=[{"role": "user", "content": RESTRUCTURE_PROMPT.format(notes=markdown, max_lines=max_lines)}],
+            messages=[{"role": "user", "content": RESTRUCTURE_PROMPT.format(
+                notes=markdown, max_lines=max_lines,
+                sketches=SKETCH_NOTE.format(words=", ".join(sketched)) if sketched else "")}],
         )
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
         text = text.strip().removeprefix("```markdown").removeprefix("```").removesuffix("```")

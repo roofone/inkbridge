@@ -869,3 +869,64 @@ def test_a_keyword_is_not_added_again_as_its_singular():
 
     assert _stem("arrows") == _stem("Arrow") and _stem("boxes") == _stem("box")
     assert _stem("policies") == _stem("policy") and _stem("class") != _stem("clas")
+
+
+def _tall(x, y0, y1, seq):
+    pts = [(float(x), float(y)) for y in range(y0, y1, 4)]
+    ring = [(x - 2.0, y0 - 2.0), (x + 2.0, y0 - 2.0), (x + 2.0, y1 + 2.0), (x - 2.0, y1 + 2.0)]
+    return S.make_stroke(pts, ring, 4, seq)
+
+
+class SketchLabeller(RestructureLabeller):
+    """A page with one written line and a tall drawing with a word beside it."""
+
+    def label(self, png, transcript):
+        self.seen += 1
+        return [{"ids": [0], "kind": "text", "text": "the plan"},
+                {"ids": [1], "kind": "drawing"},
+                {"ids": [2], "kind": "text", "text": "Top"}]
+
+    def restructure(self, markdown, max_lines=30, sketched=None):
+        self.sketched = sketched
+        return super().restructure(markdown, max_lines)
+
+
+def test_a_restructure_keeps_sketches_drawn_under_the_notes(monkeypatch):
+    from inkbridge.adapters.supernote.strokes import read_strokes
+    from inkbridge.sync import cleanup
+    from inkbridge.sync.cleanup import _add_sketches, _word_box
+
+    monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
+
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _tall(900, 1200, 1700, 2), _line(1000, 1300, 1200, 3)]
+    a.add_page(background="ruled", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    nb = load(io.BytesIO(a.to_bytes()))
+    lab = SketchLabeller(reply="# The plan\n- one point")
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller, p.line_rules, p.tidy = lab, 1, True
+    strokes, image, _ = p._write(nb, 0, "the plan\n[sketch: a line]\nTop", FONT,
+                                     style="restructure")
+    assert lab.sketched == ["Top"]  # the restructure leaves the sketch's words out
+    assert lab.max_lines < 20  # and has fewer lines, the sketch takes the rest
+    tall = [s for s in strokes if s.bbox[3] - s.bbox[1] > 400]
+    assert len(tall) == 1 and tall[0].bbox[1] < 1200  # moved up under the notes
+    assert len({s.seq for s in strokes}) == len(strokes)
+    assert read_strokes(S.write_strokes(strokes))
+    placed = [(None, "This is a keyword: arrows", (100, 500, 1100, 560))]
+    box = _word_box(placed, "Arrows")
+    assert 800 < box[0] < 900 and box[2] > 1050
+    assert _word_box(placed, "budget") is None
+    assert _add_sketches(strokes, image, [], placed, [600, 700], 100.0) == (strokes, image)
+
+
+def test_only_the_boxed_words_are_the_heading_in_the_prompt():
+    from inkbridge.ai.transcriber import build_prompt
+    from inkbridge.models import Heading
+
+    page = type("Page", (), {})()
+    page.headings, page.stars = [Heading(level=2, rect=(10, 10, 90, 40))], []
+    page.split, page.notebook = False, "My Notebook"
+    prompt = build_prompt(page)
+    assert "Only the words inside the box are the heading" in prompt
