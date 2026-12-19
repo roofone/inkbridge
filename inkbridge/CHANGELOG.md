@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.0
+
+- New option `send_to_notebooks` (off by default): a page sent to the Supernote goes inside a
+  matching notebook, as new pages at its end with the printed page as their background,
+  instead of a PDF. Choose the notebook in the new "Supernote notebook" column, or let Claude
+  pick one that clearly fits; otherwise it is still a PDF. Marks on filed pages become
+  proposed edits. Needs Drive connected with full access. See ADR 0014.
+
 ## 0.18.2
 
 - Fix: a page holding a stroke record of a kind InkBridge can't read made a restructure

@@ -9,6 +9,10 @@ Rules (see ADR 0007):
   the new version goes in a new file ("Title (v2).pdf") and the annotated one stays as is.
 - If the PDF disappears from Drive (deleted on the tablet), it isn't sent again until the
   page is unticked/unlinked and chosen again.
+
+With a `filer` (option `send_to_notebooks`, ADR 0014) a page goes into a matching notebook
+instead, as new pages at its end (sync/filing.py); a changed page is filed again as a new
+version after the old one, which stays. With no matching notebook it is sent as a PDF.
 """
 
 from __future__ import annotations
@@ -33,6 +37,8 @@ class SendSummary:
     versioned: int = 0  # new file because the old one has annotations
     unchanged: int = 0
     removed: int = 0  # deleted on the tablet; left alone
+    filed: int = 0  # added to the end of a notebook (ADR 0014)
+    waiting: int = 0  # to be filed once its notebook is quiet
     errors: int = 0
     messages: list[str] = field(default_factory=list)
 
@@ -74,6 +80,8 @@ class Outbox:
         limit: int = 20,
         notes_page: bool = True,
         render=None,
+        filer=None,
+        render_page=None,
     ) -> None:
         """`writer` is a DriveWriter. `sa_names(folder_id)` lists the folder as the service
         account sees it (None when it can't); without it, updates always get a new file."""
@@ -90,7 +98,12 @@ class Outbox:
         if render is None:
             from inkbridge.rendering.pdf import render
         self._render = render
+        self.filer = filer
+        if render_page is None:
+            from inkbridge.sync.annotations import render_pdf_page as render_page
+        self._render_page = render_page
         self._schema_done = False
+        self._schema_names: list[str] | None = None
 
     # --- folder -------------------------------------------------------------------
     def folder(self) -> str:
@@ -118,10 +131,13 @@ class Outbox:
         """Chosen pages by ID, and whether every source answered (else nothing is released)."""
         found: dict = {}
         complete = True
+        names = self.filer.names() if self.filer else None
+        redo = not self._schema_done or names != self._schema_names
         for ref in self.data_sources:
             try:
-                if not self._schema_done:
-                    added = self.reader.ensure_send_schema(ref)
+                if redo:
+                    added = (self.reader.ensure_send_schema(ref, notebooks=names)
+                             if names is not None else self.reader.ensure_send_schema(ref))
                     if added:
                         log.info("added %s to %s", ", ".join(added), ref)
                 for c in self.reader.ticked(ref):
@@ -131,6 +147,8 @@ class Outbox:
                 summary.errors += 1
                 summary.messages.append(f"Notion database {ref}: {exc}")
         self._schema_done = complete
+        if complete:
+            self._schema_names = names
         if self.inbox_page:
             try:
                 skipped: list[str] = []
@@ -157,8 +175,7 @@ class Outbox:
         if not chosen:
             self._finish(summary)
             return summary
-        folder = self.folder()
-        ctx = {"folder": folder, "sa": ..., "ours": None}
+        ctx = {"folder": None if self.filer else self.folder(), "sa": ..., "ours": None}
         work = 0
         for c in chosen.values():
             if work >= self.limit:
@@ -186,14 +203,19 @@ class Outbox:
             send_last_errors="\n".join(summary.messages[:10]) or None,
         )
 
+    def _folder(self, ctx) -> str:
+        if ctx["folder"] is None:
+            ctx["folder"] = self.folder()
+        return ctx["folder"]
+
     def _sa(self, ctx) -> set[str] | None:
         if ctx["sa"] is ...:
-            ctx["sa"] = self.sa_names(ctx["folder"]) if self.sa_names else None
+            ctx["sa"] = self.sa_names(self._folder(ctx)) if self.sa_names else None
         return ctx["sa"]
 
     def _ours(self, ctx) -> set[str]:
         if ctx["ours"] is None:
-            ctx["ours"] = self.writer.names_in(ctx["folder"])
+            ctx["ours"] = self.writer.names_in(self._folder(ctx))
         return ctx["ours"]
 
     def _one(self, c, ctx, summary: SendSummary) -> int:
@@ -202,26 +224,36 @@ class Outbox:
         if row and row.status == "removed":
             summary.unchanged += 1
             return 0
+        was_filed = bool(row and row.drive_file_id and row.drive_file_id.startswith("filed:"))
         on_drive = None
-        if row and row.drive_file_id:
+        if row and row.drive_file_id and not was_filed:
             on_drive = self.writer.get(row.drive_file_id)
-        if row and row.status == "active" and on_drive is None:
+        if row and row.status == "active" and on_drive is None and not was_filed:
             log.info("%s was deleted from Drive/tablet; not resending", row.file_name)
             self.state.save_sent(replace(row, status="removed", last_error=None))
             summary.removed += 1
             return 0
         if (
-            row and on_drive and row.status == "active"
+            row and (on_drive or was_filed) and row.status == "active"
             and row.notion_last_edited == c.last_edited and not row.last_error
         ):
             summary.unchanged += 1
             return 0
 
         doc = self.reader.fetch(c.page_id)
+        notebook = None
+        if self.filer is not None:
+            previous = row.target if row else None
+            notebook = self.filer.choose(doc, getattr(c, "notebook", None), previous,
+                                         summary.messages)
+        dest = notebook["rel_path"] if notebook else ""
+        notes_page = self.notes_page and not notebook  # a notebook has room to write already
         from inkbridge.rendering.pdf import content_hash, page_html
 
-        new_hash = content_hash(page_html(doc, self.notes_page)[0])
-        if row and on_drive and new_hash == row.content_hash:
+        new_hash = content_hash(page_html(doc, notes_page)[0])
+        same_place = row is not None and (row.target or "") == dest and (
+            was_filed if dest else on_drive is not None)
+        if same_place and new_hash == row.content_hash:
             self.state.save_sent(
                 replace(row, status="active", title=doc.title,
                         notion_last_edited=doc.last_edited, last_error=None)
@@ -229,11 +261,29 @@ class Outbox:
             summary.unchanged += 1
             return 0
 
-        pdf = self._render(doc, self.notes_page)
+        pdf = self._render(doc, notes_page)
         version = (row.version if row else 0) + 1
+        if notebook:
+            from inkbridge.sync.filing import FilingError, Wait
+
+            try:
+                return self._file(c, doc, row, notebook, pdf, version, summary)
+            except Wait as exc:
+                summary.waiting += 1
+                summary.messages.append(f"{doc.title}: waits to go into "
+                                        f"{notebook['rel_path']}: {exc}")
+                self._hold(c, doc, row, dest, f"waiting: {exc}")
+                return 1
+            except FilingError as exc:
+                summary.messages.append(f"{doc.title}: can't go into {notebook['rel_path']} "
+                                        f"({exc}); sent as a PDF")
+                dest = ""
+                if self.notes_page:
+                    pdf = self._render(doc, True)
         props = {"inkbridge_page": doc.page_id, "inkbridge_version": str(version),
                  "inkbridge_edited": doc.last_edited}
-        stem = file_stem(row.file_name[:-4] if row and row.file_name else doc.title)
+        stem = file_stem(row.file_name[:-4] if row and row.file_name and not was_filed
+                         else doc.title)
         if row and on_drive:
             names = self._sa(ctx)
             if names is not None and not has_annotations(row.file_name, names):
@@ -243,11 +293,11 @@ class Outbox:
             else:
                 base = re.sub(r" \(v\d+\)$", "", stem)
                 file_name = unique_name(f"{base} (v{version})", self._ours(ctx))
-                file_id = self.writer.upload(ctx["folder"], file_name, pdf.pdf, props)["id"]
+                file_id = self.writer.upload(self._folder(ctx), file_name, pdf.pdf, props)["id"]
                 summary.versioned += 1
         else:
             file_name = unique_name(file_stem(doc.title), self._ours(ctx))
-            file_id = self.writer.upload(ctx["folder"], file_name, pdf.pdf, props)["id"]
+            file_id = self.writer.upload(self._folder(ctx), file_name, pdf.pdf, props)["id"]
             summary.sent += 1
         self._ours(ctx).add(file_name)
 
@@ -255,20 +305,58 @@ class Outbox:
             file_id, doc.page_id, file_name, version, pdf.content_hash, doc.last_edited,
             pdf.pages, pdf.page_map, pdf.snapshot,
         )
+        self._done(c, doc, file_id, file_name, version, pdf.content_hash, dest)
+        log.info("sent %s as %s (v%d, %d pages)", doc.title, file_name, version, pdf.pages)
+        return 1
+
+    def _file(self, c, doc, row, notebook: dict, pdf, version: int,
+              summary: SendSummary) -> int:
+        """Add the printed pages at the end of the notebook (ADR 0014)."""
+        from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W
+
+        images = [self._render_page(pdf.pdf, n, (PAGE_W, PAGE_H))
+                  for n in range(1, pdf.pages + 1)]
+        filed = self.filer.file(notebook, images)
+        self.state.record_file(
+            filed.key, doc.page_id, filed.file_name, version, pdf.content_hash,
+            doc.last_edited, pdf.pages, pdf.page_map, pdf.snapshot,
+        )
+        self.state.record_filed(filed.key, filed.source_id, filed.file_id, filed.page_ids)
+        self._done(c, doc, filed.key, filed.file_name, version, pdf.content_hash,
+                   filed.rel_path)
+        summary.filed += 1
+        log.info("filed %s into %s (v%d, %d pages)", doc.title, filed.rel_path, version,
+                 pdf.pages)
+        return 1
+
+    def _hold(self, c, doc, row, dest: str, why: str) -> None:
+        """Remember where the page is going while it waits, so the choice isn't made again."""
+        if row:
+            self.state.save_sent(replace(row, target=dest, last_error=why[:500]))
+            return
+        self.state.save_sent(
+            SentPage(
+                notion_page_id=doc.page_id, title=doc.title, via=c.via, status="waiting",
+                drive_file_id=None, file_name=None, version=0, content_hash=None,
+                notion_last_edited=doc.last_edited, sent_at=None, last_error=why[:500],
+                target=dest,
+            )
+        )
+
+    def _done(self, c, doc, file_id: str, file_name: str, version: int, chash: str,
+              dest: str) -> None:
         edited = doc.last_edited
         sent_at = _now()
         if c.has_sent_prop:
             try:
                 edited = self.reader.mark_sent(doc.page_id, sent_at)
-            except Exception as exc:  # noqa: BLE001 - the PDF is out; the date is cosmetic
+            except Exception as exc:  # noqa: BLE001 - the page is out; the date is cosmetic
                 log.warning("couldn't set Sent to Supernote on %s: %s", doc.title, exc)
         self.state.save_sent(
             SentPage(
                 notion_page_id=doc.page_id, title=doc.title, via=c.via, status="active",
                 drive_file_id=file_id, file_name=file_name, version=version,
-                content_hash=pdf.content_hash, notion_last_edited=edited, sent_at=sent_at,
-                last_error=None,
+                content_hash=chash, notion_last_edited=edited, sent_at=sent_at,
+                last_error=None, target=dest,
             )
         )
-        log.info("sent %s as %s (v%d, %d pages)", doc.title, file_name, version, pdf.pages)
-        return 1

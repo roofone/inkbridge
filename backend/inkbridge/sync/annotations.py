@@ -14,7 +14,12 @@ Each poll:
    left it. Apply on an applied row with corrected text swaps in the correction. See
    adapters/notion/review.py.
 
-The `.mark` and the PDF are only downloaded, never written (ADR 0007, CLAUDE.md rules).
+Pages filed into a notebook (ADR 0014) work the same way: when that notebook's checksum
+changes, InkBridge reads the ink on its filed pages, with each page's background (the printed
+page) in place of the PDF.
+
+The `.mark`, the PDF and the notebook are only downloaded, never written (ADR 0007, CLAUDE.md
+rules).
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ from pathlib import PurePosixPath
 import numpy as np
 
 from inkbridge.adapters.notion import review as rv
+from inkbridge.adapters.supernote.mark import MarkPage
 from inkbridge.sync import ink
 
 log = logging.getLogger(__name__)
@@ -83,6 +89,19 @@ class DriveFolder:
             if not token:
                 return out
 
+    def meta(self, file_id: str) -> dict | None:
+        """md5 and modified time of a file, or None when the service account can't see it."""
+        resp = self.session.get(
+            f"{API}/files/{file_id}",
+            params={"fields": "id,md5Checksum,modifiedTime,trashed", "supportsAllDrives": "true"},
+            timeout=60,
+        )
+        if resp.status_code == 404:
+            return None
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Drive {resp.status_code}: {resp.text[:300]}")
+        return resp.json()
+
     def download(self, file_id: str) -> bytes:
         resp = self.session.get(
             f"{API}/files/{file_id}", params={"alt": "media", "supportsAllDrives": "true"},
@@ -105,13 +124,20 @@ def render_pdf_page(pdf: bytes, page: int, size: tuple[int, int]):
     return img.convert("RGB").resize(size)
 
 
+def _blank(size: tuple[int, int]):
+    from PIL import Image
+
+    return Image.new("RGB", size, "white")
+
+
 def _scale_regions(regs: list[ink.Region], f: float) -> list[ink.Region]:
     return [ink.Region(r.block_id, r.type, r.text, int(r.top * f), int(r.bottom * f)) for r in regs]
 
 
 class Annotations:
     def __init__(self, folder: DriveFolder, board, reader, state, pages_data_source_id=None,
-                 render_page=render_pdf_page, read_mark=None, auto_apply: str = "off") -> None:
+                 render_page=render_pdf_page, read_mark=None, auto_apply: str = "off",
+                 read_filed=None) -> None:
         self.folder = folder
         self.board = board
         self.reader = reader
@@ -122,6 +148,9 @@ class Annotations:
         if read_mark is None:
             from inkbridge.adapters.supernote.mark import read_mark
         self._read_mark = read_mark
+        if read_filed is None:
+            from inkbridge.adapters.supernote.mark import read_filed
+        self._read_filed = read_filed
         self._board_ready = False
 
     def _board(self) -> None:
@@ -157,6 +186,7 @@ class Annotations:
                     log.exception("annotations on %s failed", row["file_name"])
                     s.errors += 1
                     s.messages.append(f"{row['file_name']}: {exc}")
+        self._filed(s, dry_run)
         if not dry_run and self.state.get_meta().get("review_data_source_id"):
             try:
                 self._board()
@@ -167,12 +197,58 @@ class Annotations:
                 s.messages.append(f"Proposed edits: {exc}")
         return s
 
+    # --- pages filed into notebooks (ADR 0014) ------------------------------------------
+    def _filed(self, s: AnnotationSummary, dry_run: bool) -> None:
+        filed = getattr(self.state, "filed_notebooks", None)
+        for source_id, keys in (filed() if filed else {}).items():
+            key = f"notebook:{source_id}"
+            try:
+                meta = self.folder.meta(source_id)
+                if meta is None or meta.get("trashed"):
+                    continue
+                fp = meta.get("md5Checksum") or meta.get("modifiedTime") or ""
+                if fp == self.state.mark_fingerprint(key):
+                    continue
+                if not dry_run:
+                    self._board()
+                rows = [(r, self.state.filed_pages(k)) for k in keys
+                        if (r := self.state.sent_file(k))]
+                wanted = {pid for _, pages in rows for _, pid in pages}
+                found = self._read_filed(self.folder.download(source_id), wanted)
+                for row, pages in rows:
+                    marks = [MarkPage(n, found[pid][0]) for n, pid in pages if pid in found]
+                    backs = {n: found[pid][1] for n, pid in pages if pid in found}
+
+                    def page_image(n, size, backs=backs):
+                        img = backs.get(n)
+                        return img.resize(size) if img is not None else _blank(size)
+
+                    self._pages(row, marks, page_image, s, dry_run)
+                if not dry_run:
+                    self.state.save_mark(key, source_id, fp)
+                s.files += 1
+            except Exception as exc:
+                log.exception("annotations on filed pages in %s failed", source_id)
+                s.errors += 1
+                s.messages.append(f"filed pages in a notebook: {exc}")
+
     # --- reading new ink --------------------------------------------------------------
     def _one(self, row: dict, mark: dict, s: AnnotationSummary, dry_run: bool) -> None:
         pages = self._read_mark(self.folder.download(mark["id"]))
+        pdf: list[bytes] = []
+
+        def page_image(n, size):
+            if not pdf:
+                pdf.append(self.folder.download(row["drive_file_id"]))
+            return self._render_page(pdf[0], n, size)
+
+        self._pages(row, pages, page_image, s, dry_run)
+
+    def _pages(self, row: dict, pages, page_image, s: AnnotationSummary, dry_run: bool) -> None:
+        """Turn the new ink on each page into proposals. `page_image(n, (w, h))` is printed
+        page n as the tablet shows it under the ink."""
         page_map = {int(k): v for k, v in json.loads(row["page_map"]).items()}
         snapshot = {b[0]: (b[1], b[2]) for b in json.loads(row["snapshot"])}
-        pdf = None
         for mp in pages:
             prev_png = self.state.mark_ink(row["drive_file_id"], mp.pdf_page)
             prev = ink.png_mask(prev_png) if prev_png else None
@@ -180,10 +256,8 @@ class Annotations:
             if fresh.sum() < ink.MIN_NEW_PIXELS:
                 continue
             s.pages += 1
-            if pdf is None:
-                pdf = self.folder.download(row["drive_file_id"])
             w, h = mp.size
-            page_img = self._render_page(pdf, mp.pdf_page, (w, h))
+            page_img = page_image(mp.pdf_page, (w, h))
             regs = ink.regions(page_map.get(mp.pdf_page, []), snapshot, w, h)
             proposals = self._interpret(page_img, mp.ink, fresh, regs)
             log.info("%s p.%d: %d proposal(s)", row["file_name"], mp.pdf_page, len(proposals))

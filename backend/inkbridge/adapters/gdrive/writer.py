@@ -258,6 +258,29 @@ class DriveWriter:
             )
         )
 
+    def keep_revision(self, file_id: str, md5: str) -> str:
+        """Pin the file's current revision (Drive then never deletes it) and return its ID.
+        Refuses unless that revision has `md5`: it must be the copy InkBridge is about to
+        replace. Filing (ADR 0014) keeps each notebook this way before changing it."""
+        data = self._ok(
+            self._call(
+                "GET", f"{API}/files/{file_id}/revisions",
+                params={"fields": "revisions(id,md5Checksum,keepForever)", "pageSize": 1000},
+            )
+        )
+        revisions = data.get("revisions") or []
+        if not revisions or revisions[-1].get("md5Checksum") != md5:
+            raise DriveWriteError("the notebook's latest Drive revision isn't the one read")
+        rev = revisions[-1]
+        if not rev.get("keepForever"):
+            self._ok(
+                self._call(
+                    "PATCH", f"{API}/files/{file_id}/revisions/{rev['id']}",
+                    params={"fields": "id,keepForever"}, json={"keepForever": True},
+                )
+            )
+        return rev["id"]
+
     def create_folder(self, name: str) -> dict:
         return self._ok(
             self._call(

@@ -197,6 +197,26 @@ def build_outbox(s: Settings, state):
         limit=s.send_limit,
         notes_page=s.send_notes_page,
         render=_render_with(handwriting_font_loader(s)),
+        filer=build_filer(s, state) if s.send_to_notebooks else None,
+    )
+
+
+def build_filer(s: Settings, state):
+    """Files sent pages into matching notebooks (ADR 0014)."""
+    from inkbridge.adapters.gdrive.writer import TokenStore, has_full_access
+    from inkbridge.sync.filing import NotebookFiler
+
+    matcher = None
+    if s.anthropic_api_key:
+        from inkbridge.ai.matcher import ClaudeNotebookMatcher
+
+        matcher = ClaudeNotebookMatcher(api_key=s.anthropic_api_key, model=s.claude_model)
+    return NotebookFiler(
+        state=state,
+        writer_factory=lambda: build_drive_writer(s),
+        has_full_access=lambda: has_full_access(TokenStore(s.oauth_token_path).load()),
+        matcher=matcher,
+        quiet_seconds=s.clean_quiet_minutes * 60,
     )
 
 
