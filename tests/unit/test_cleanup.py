@@ -237,6 +237,13 @@ def _setup(publisher, drive):
     publisher.clean_requests = list
     publisher.undo_requests = list
     publisher.untick_undo = lambda nid: publisher.pages[nid]["last_edited"]
+    publisher.unticked = []
+
+    def untick_clean(nid):
+        publisher.unticked.append(nid)
+        return publisher.pages[nid]["last_edited"]
+
+    publisher.untick_clean = untick_clean
     return state, archived
 
 
@@ -680,6 +687,7 @@ def test_cleaning_again_rewrites_the_clean_copy_and_keeps_the_first_original(pub
     again = load(io.BytesIO(drive.data)).pages
     assert [x.page_id for x in again] == [x.page_id for x in pages]  # no second copy
     assert len(archived) == 1  # the first original is the one kept
+    assert publisher.unticked == [state.get(key).notion_page_id]  # or the box asks again
 
 
 def test_tiny_dots_become_strokes():
@@ -980,3 +988,29 @@ def test_the_writers_star_is_not_kept_as_a_sketch():
     (box,) = _star_pixels(page)
     assert abs(box[0] - 750) < 2 and abs(box[3] - 1060) < 2
     assert _overlap((748, 896, 924, 1064), box) > 0.9
+
+
+def test_a_ticked_box_on_a_done_page_redoes_it_read_afresh(publisher):
+    drive = DriveNotebooks(_notebook(1))
+    state, _ = _setup(publisher, drive)
+    (req,) = state.pending_cleanups()
+    key, h = req["sync_key"], req["content_hash"]
+    assert not state.request_cleanup(key, h, "notion", redo=True)  # pending: nothing to redo
+    state.finish_cleanup(key, "done")
+    assert not state.request_cleanup(key, h, "mark")  # the same circled c doesn't redo it
+
+    class Fresh:
+        calls = 0
+
+        def transcribe(self, page, png):
+            Fresh.calls += 1
+            return Transcript("# Page 1\n\nread again", "test")
+
+    publisher.clean_requests = lambda: [state.get(key).notion_page_id]
+    p = _pass(state, publisher, drive)
+    p.transcriber = Fresh()
+    out = p.run()
+    assert (out.requested, out.cleaned, out.failed) == (1, 1, 0), out.messages
+    assert Fresh.calls == 1
+    assert state.page_text(key, h) == "# Page 1\n\nread again"
+    assert state.pending_cleanups() == []

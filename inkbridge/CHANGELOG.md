@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.1
+
+- Ticking "Clean up" or "Restructure" again on a page that was already cleaned redoes it: the
+  page is read afresh first (so transcriber improvements apply), and its existing clean copy
+  is rewritten in place. The box is now also unticked when only the first original is kept.
+
 ## 0.19.0
 
 - New option `send_to_notebooks` (off by default): a page sent to the Supernote goes inside a

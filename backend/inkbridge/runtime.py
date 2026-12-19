@@ -249,6 +249,18 @@ def build_cleanup(s: Settings, state):
         notebooks=s.clean_notebooks,
         keep_original=s.clean_keep_original,
         line_rules=s.clean_line_rules,
+        transcriber=_cleanup_transcriber(s, state),
+    )
+
+
+def _cleanup_transcriber(s: Settings, state):
+    """Reads a page again when its clean-up is redone; None without a Claude key."""
+    if not s.anthropic_api_key:
+        return None
+    from inkbridge.ai.transcriber import build_transcriber
+
+    return build_transcriber(
+        s.transcriber, s.anthropic_api_key, s.claude_model, build_preferences(s, state)
     )
 
 
