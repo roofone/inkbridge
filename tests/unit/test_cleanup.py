@@ -956,3 +956,27 @@ def test_a_stroke_record_of_another_kind_is_skipped_by_restructure_and_stops_a_c
     assert strokes  # restructured all the same
     with pytest.raises(LayoutError):
         p._write(nb, 0, "the plan", FONT, style="layout")
+
+
+def test_a_wrapped_title_has_its_date_once():
+    lines = hs.lines_from_markdown("# " + "A very long opening line " * 4 + "| 12/18/26")
+    rows = hs._wrap(lines, FONT, 70, 1500)
+    assert len(rows) > 1
+    assert rows[0][0].date == "12/18/26" and not rows[0][0].cont
+    assert all(r[0].date == "" and r[0].cont for r in rows[1:])
+
+
+def test_the_writers_star_is_not_kept_as_a_sketch():
+    from inkbridge.adapters.supernote.strokes import SCALE, SPACE_W
+    from inkbridge.sync.cleanup import _overlap, _star_pixels
+
+    def pen(x, y):
+        return f"{round(y * SCALE)},{round(SPACE_W - x * SCALE)}"
+
+    entry = ",".join([pen(750, 900), pen(920, 1060), pen(800, 980), pen(900, 920),
+                      pen(760, 1050)]) + ",1"
+    page = type("P", (), {})()
+    page.metadata = type("M", (), {"five_star": [entry]})()
+    (box,) = _star_pixels(page)
+    assert abs(box[0] - 750) < 2 and abs(box[3] - 1060) < 2
+    assert _overlap((748, 896, 924, 1064), box) > 0.9
