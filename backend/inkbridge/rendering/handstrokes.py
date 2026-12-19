@@ -34,6 +34,7 @@ class Line:
     scale: float = 1.0  # headings are larger
     indent: int = 0
     hang: float = 0.0  # extra indent of a wrapped line's later rows (past its "- ")
+    cont: bool = False  # a wrapped line's later row
     bold: bool = False  # a line written all in bold ("**TL;DR ...**"): the heavier pen
     date: str = ""  # a title's date, written at the right end of its row
 
@@ -210,7 +211,8 @@ def _wrap(lines: list[Line], font_bytes: bytes, size: int,
                 cur = nxt
         rows.append(cur)
         for k, text in enumerate(rows):
-            out.append((line if k == 0 else replace(line, hang=hang), text, f))
+            out.append((line if k == 0 else replace(line, hang=hang, date="", cont=True),
+                        text, f))
     return out
 
 
@@ -237,7 +239,7 @@ def layout(lines: list[Line], font_bytes: bytes, size: int = 76) -> Image.Image:
     for line, text, f in rows:
         if text:
             draw_text(d, (MARGIN_X + line.indent * size + line.hang, y), text, f)
-            if line.date and line.hang == 0:
+            if line.date and not line.cont:
                 draw_text(d, (PAGE_W - MARGIN_X - text_length(line.date, f), y), line.date, f)
             y += round(step * line.scale)
         else:
@@ -385,7 +387,7 @@ def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: f
             plan = []
             for row in rows:
                 if row[1]:
-                    heading = row[0].scale > 1 and row[0].hang == 0
+                    heading = row[0].scale > 1 and not row[0].cont
                     if gaps and heading and plan and plan[-1] is not None:
                         plan.append(None)
                     plan.append(row)
@@ -412,7 +414,7 @@ def layout_ruled(lines: list[Line], font_bytes: bytes, rules: list[int], step: f
         top = rule - lift - f.getmetrics()[0]
         x = x0 + line.indent * size + line.hang
         draw_text(heavy if line.scale > 1 or line.bold else d, (x, top), text, f)
-        if line.date and line.hang == 0:  # right-aligned on the title's row
+        if line.date and not line.cont:  # right-aligned on the title's first row
             draw_text(d, (PAGE_W - MARGIN_X - text_length(line.date, f), top), line.date, f)
         if stars is not None and "\u2b50" in text:  # where each drawn star went
             for k, ch in enumerate(text):
