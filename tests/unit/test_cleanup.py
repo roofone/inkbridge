@@ -930,3 +930,29 @@ def test_only_the_boxed_words_are_the_heading_in_the_prompt():
     page.split, page.notebook = False, "My Notebook"
     prompt = build_prompt(page)
     assert "Only the words inside the box are the heading" in prompt
+
+
+def _unreadable():
+    import struct
+
+    raw = bytearray(_line(100, 100, 300, 9).raw)
+    struct.pack_into("<I", raw, 0xD4, 780)  # a record laid out some other way
+    return S.Stroke(bytes(raw))
+
+
+def test_a_stroke_record_of_another_kind_is_skipped_by_restructure_and_stops_a_clean_up():
+    from inkbridge.rendering.relayout import LayoutError
+
+    odd = _unreadable()
+    assert not odd.readable and not odd.drawn
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _tall(900, 1200, 1700, 2)]
+    a.add_page(background="white", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes([*st, odd])
+    nb = load(io.BytesIO(a.to_bytes()))
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller, p.line_rules, p.tidy = SketchLabeller(reply="# The plan"), 1, True
+    strokes, _, _ = p._write(nb, 0, "the plan", FONT, style="restructure")
+    assert strokes  # restructured all the same
+    with pytest.raises(LayoutError):
+        p._write(nb, 0, "the plan", FONT, style="layout")

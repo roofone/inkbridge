@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.2
+
+- Fix: a page holding a stroke record of a kind InkBridge can't read made a restructure
+  fail (0.17.12 reads the ink to keep sketches). Restructure now skips that record; a layout
+  clean-up stops with a clear message instead of an error, so no ink is lost.
+
 ## 0.18.1
 
 - Replay: `post_to` puts the result (picture, transcript, details) on a scratch Notion page
