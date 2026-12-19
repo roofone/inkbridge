@@ -87,7 +87,12 @@ list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
   "heading"), without changing the meaning.
 - Nothing dropped and nothing invented: every fact, name, number and question stays. Where
   the same point is written twice, write it once. Tighten wording only where the meaning is
-  unchanged. Keep every " (?)" and [illegible] as written.
+  unchanged. Keep every " (?)" and [illegible] the notes already have, but never add a new
+  "(?)" (a "?" owner or due date is enough).
+- A "(sp)" or "(sp?)" the writer put after a word asks for its spelling to be checked: write
+  the word correctly and drop the "(sp)".
+- An item written with "→" is a follow-up, not a decision: keep it as "→ " text where it
+  belongs; "## Decisions" only holds what the notes state as decided.
 - End with a one-line summary of the page, starting "Summary: ", when the page has more than
   a few points.
 - Last, on its own line: "Keywords: " and at most two keywords someone would search for to
