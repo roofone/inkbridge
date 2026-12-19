@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.11
+
+- Restructure: a keyword Claude suggests isn't added when the page already has it in another
+  form ("arrow" beside the tablet's "arrows").
+
 ## 0.17.10
 
 - Restructure: only the headings the writer marked on the tablet come back as tablet

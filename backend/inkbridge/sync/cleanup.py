@@ -204,8 +204,8 @@ class CleanupPass:
                 marks.styles.append(own.styles[n] if n < len(own.styles) else None)
             seen: set[str] = set()
             for word in [k for k, _ in own.keywords] + keywords:
-                if word.lower() not in seen:
-                    seen.add(word.lower())
+                if _stem(word) not in seen:  # "arrow" isn't added beside "arrows"
+                    seen.add(_stem(word))
                     marks.keywords.append((word, None))
             return strokes, image, marks
         if self.labeller is None:
@@ -483,6 +483,15 @@ def split_keywords(markdown: str) -> tuple[str, list[str]]:
         return "\n".join(lines).rstrip() + "\n", [
             w.strip() for w in words.split(",") if w.strip()][:2]
     return markdown, []
+
+
+def _stem(word: str) -> str:
+    """A keyword for spotting repeats: lower case, a plural's "s" or "es" dropped."""
+    w = " ".join(word.lower().split())
+    for end in ("ies", "es", "s"):
+        if len(w) > len(end) + 2 and w.endswith(end) and not w.endswith("ss"):
+            return w[: -len(end)] + ("y" if end == "ies" else "")
+    return w
 
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
