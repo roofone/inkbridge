@@ -92,7 +92,9 @@ def build_prompt(page: PageRecord, preferences: str = "") -> str:
         prompt += (
             "\n\nThe writer marked these areas as headings on the tablet (pixel boxes on this"
             " image, top to bottom). Make the text inside each one a Markdown heading " + level
-            + where + ":\n"
+            + where + ". Only the words inside the box are the heading: when the box holds"
+            " part of a line, the words before it go on their own line above the heading and"
+            " the words after it on their own line below:\n"
             + "\n".join(lines)
         )
     if page.split:

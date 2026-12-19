@@ -76,6 +76,7 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   `cleaned` + `undos` state tables.
   Restructure: circled r (`[restructure]`) or the "Restructure" box queues style
   `restructure`: `ClaudeLayout.restructure` reorganises the transcript, written one line per ruled line (`layout_ruled`).
+  Sketches (big drawings with the words around them) stay drawn, moved under the notes (`CleanupPass._sketches`).
   Trigger: circled c bottom-right (transcriber ends with `[clean up]`) or the record's
   "Clean up" box; original zipped into the "Original" column first. Needs full `drive` OAuth (asked for on /drive only while `clean_up` is on)
 - `config.py` settings from env, overridden by HA options in `/data/options.json`
