@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.6
+
+- Clean-up: when the titles/keywords safety check fails, the app log lists each title or
+  keyword before and after the rewrite (page, box, stored fields; not the words), to find
+  why one went missing.
+
 ## 0.17.5
 
 - Clean-up: when the safety check refuses a rewrite because titles or keywords would change,
