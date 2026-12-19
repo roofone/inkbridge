@@ -44,7 +44,7 @@ from inkbridge.adapters.supernote.rewrite import (
     replace_ink,
     restore_page,
 )
-from inkbridge.adapters.supernote.strokes import PAGE_H, Stroke, read_strokes
+from inkbridge.adapters.supernote.strokes import PAGE_H, Stroke, StrokeFormatError, read_strokes
 from inkbridge.adapters.supernote.strokes import render as render_strokes
 from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
@@ -218,7 +218,11 @@ class CleanupPass:
             return strokes, image, marks
         if self.labeller is None:
             return (*text_to_strokes(text, font), None)
-        ink = [s for s in read_strokes(nb.pages[index].totalpath) if s.drawn]
+        every = read_strokes(nb.pages[index].totalpath, strict=False)
+        if not all(s.readable for s in every):
+            # its ink would be lost from the page: leave the page as it is
+            raise LayoutError("part of the page's ink is in a form InkBridge can't read yet")
+        ink = [s for s in every if s.drawn]
         if not ink:
             return (*text_to_strokes(text, font), None)
         scan = Image.open(io.BytesIO(render_page_png(nb, index)))
@@ -240,7 +244,11 @@ class CleanupPass:
         Claude can't read the layout, or they'd leave too little room for the notes."""
         if self.labeller is None or not step:
             return [], []
-        ink = [s for s in read_strokes(nb.pages[index].totalpath) if s.drawn]
+        try:
+            ink = [s for s in read_strokes(nb.pages[index].totalpath, strict=False) if s.drawn]
+        except StrokeFormatError as exc:
+            log.warning("restructure keeps no sketches: %s", exc)
+            return [], []
         if not ink:
             return [], []
         boxes = [stroke_box(s) for s in ink]

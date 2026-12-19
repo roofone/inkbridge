@@ -160,12 +160,27 @@ class Stroke:
         return out
 
     @property
+    def readable(self) -> bool:
+        """Whether the record has the layout this module knows (the tablet writes a rare
+        other kind now and then)."""
+        try:
+            self._offsets()
+            return True
+        except (StrokeFormatError, struct.error):
+            return False
+
+    @property
     def drawn(self) -> bool:
-        """Ink that shows on the page: not erased, deleted or moved, and not a tool trace."""
+        """Ink that shows on the page: not erased, deleted or moved, and not a tool trace.
+        False for a record this module can't read (see `readable`)."""
+        if not self.readable:
+            return False
         return self.status == 0 and self.colour != 255 and bool(self.rings)
 
 
-def read_strokes(totalpath: bytes | None) -> list[Stroke]:
+def read_strokes(totalpath: bytes | None, strict: bool = True) -> list[Stroke]:
+    """The page's stroke records. `strict`: every record must have the layout this module
+    knows; otherwise records of another kind come back too, with `readable` False."""
     if not totalpath:
         return []
     if len(totalpath) < 4:
@@ -180,8 +195,10 @@ def read_strokes(totalpath: bytes | None) -> list[Stroke]:
         o += 4 + size
     if o != len(totalpath):
         raise StrokeFormatError("stroke block has trailing bytes")
-    for s in out:
-        s._offsets()
+    if strict:
+        for s in out:
+            if not s.readable:
+                raise StrokeFormatError("a stroke record has a layout InkBridge doesn't know")
     return out
 
 
