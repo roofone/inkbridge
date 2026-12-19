@@ -119,6 +119,12 @@ class Stroke:
             q += 4 + 8 * m
         return Stroke(bytes(r))
 
+    def with_seq(self, seq: int) -> Stroke:
+        """The same stroke under another sequence number."""
+        r = bytearray(self.raw)
+        struct.pack_into("<I", r, self._offsets()[0] + 16, seq)
+        return Stroke(bytes(r))
+
     @property
     def seq(self) -> int:
         """The stroke's sequence number on the page."""

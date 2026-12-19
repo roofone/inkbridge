@@ -44,12 +44,15 @@ from inkbridge.adapters.supernote.rewrite import (
     replace_ink,
     restore_page,
 )
-from inkbridge.adapters.supernote.strokes import read_strokes
+from inkbridge.adapters.supernote.strokes import PAGE_H, Stroke, read_strokes
+from inkbridge.adapters.supernote.strokes import render as render_strokes
 from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
 from inkbridge.rendering.relayout import (
     LayoutError,
+    box_of,
     every_other,
+    group,
     margin_line,
     read_layout,
     relayout,
@@ -183,10 +186,13 @@ class CleanupPass:
             rules, step = every_other(*writing_rules(ruled_lines(scan)), self.line_rules)
             margin = margin_line(scan)
             keywords: list[str] = []
+            sketches, sketched = self._sketches(nb, index, scan, text, font, step, len(rules))
+            room = len(rules) - sum(_rows(b, step) for b, _ in sketches)
             reorganise = getattr(self.labeller, "restructure", None)
             if reorganise is not None:
+                extra = {"sketched": sketched} if sketched else {}
                 try:
-                    text = reorganise(text, max_lines=len(rules) or 30)
+                    text = reorganise(text, max_lines=room or 30, **extra)
                 except (ValueError, KeyError, TypeError) as exc:
                     raise LayoutError(f"couldn't reorganise the notes: {exc}") from exc
                 text, keywords = split_keywords(text)
@@ -196,6 +202,8 @@ class CleanupPass:
                                              rules=rules, step=step,
                                              left=None if margin is None else margin + 28,
                                              placed=placed, stars=stars)
+            if sketches:
+                strokes, image = _add_sketches(strokes, image, sketches, placed, rules, step)
             heads = [(line.text, box) for line, _, box in placed
                      if line.scale > 1 and line.hang == 0]
             marks = PageMarks(stars=stars)
@@ -206,7 +214,7 @@ class CleanupPass:
             for word in [k for k, _ in own.keywords] + keywords:
                 if _stem(word) not in seen:  # "arrow" isn't added beside "arrows"
                     seen.add(_stem(word))
-                    marks.keywords.append((word, None))
+                    marks.keywords.append((word, _word_box(placed, word)))
             return strokes, image, marks
         if self.labeller is None:
             return (*text_to_strokes(text, font), None)
@@ -222,6 +230,82 @@ class CleanupPass:
         strokes, image = relayout(ink, items, font, scan, tidy=self.tidy,
                                   line_rules=self.line_rules if self.tidy else 1, placed=placed)
         return strokes, image, _follow(own, ink, placed)
+
+    def _sketches(self, nb, index: int, scan, text: str, font: bytes, step: float,
+                  rules: int) -> tuple[list[tuple[tuple, list[Stroke]]], list[str]]:
+        """For a restructure: the page's sketches (arrows, shapes, circled and linked words),
+        each redrawn where it is ((box, strokes), its words in the font), and the words that
+        belong to them, which the restructured text leaves out. Small marks beside a line
+        (a star, an underline, a tick) aren't sketches: the text has them already. None when
+        Claude can't read the layout, or they'd leave too little room for the notes."""
+        if self.labeller is None or not step:
+            return [], []
+        ink = [s for s in read_strokes(nb.pages[index].totalpath) if s.drawn]
+        if not ink:
+            return [], []
+        boxes = [stroke_box(s) for s in ink]
+        clusters = [box_of(boxes, c) for c in group(ink, rules=ruled_lines(scan))]
+        if not any(c[3] - c[1] > 1.5 * step for c in clusters):
+            return [], []  # nothing drawn that big: no need to ask Claude
+        try:
+            items = read_layout(ink, scan, text, self.labeller)
+        except (LayoutError, ValueError, KeyError, TypeError) as exc:
+            log.warning("restructure keeps no sketches: %s", exc)
+            return [], []
+
+        def box(idx):
+            return box_of(boxes, idx) if idx else None
+
+        def big(b):
+            h = b[3] - b[1]
+            return h > 1.5 * step
+
+        def near(a, b):  # beside it on the page (arrows reach across), barely above or below
+            return (a[0] - 1.8 * step < b[2] and b[0] - 1.8 * step < a[2]
+                    and a[1] - 0.5 * step < b[3] and b[1] - 0.5 * step < a[3])
+
+        # A sketch starts from a big drawing, or a word circled by a big shape; it takes in the
+        # small strokes and the words around it (the links between circles, an arrow's labels).
+        whole = [box(it.strokes + it.drawn + it.box) for it in items]
+        seeds = {n for n, it in enumerate(items) if it.kind != "mark" and (
+            (it.kind == "drawing" and it.strokes and big(whole[n]))
+            or (it.kind == "text" and it.drawn and big(box(it.drawn))))}
+        if not seeds:
+            return [], []
+        groups = [{n} for n in sorted(seeds)]
+        changed = True
+        while changed:
+            changed = False
+            for g in groups:
+                # measured from its drawn parts: words join a sketch but don't stretch it, so
+                # it can't creep up the page from line to line
+                gb = box_of(whole, sorted(n for n in g if items[n].kind == "drawing"
+                                          or n in seeds))
+                for n, it in enumerate(items):
+                    if n in g or it.kind == "mark" or whole[n] is None or not near(gb, whole[n]):
+                        continue
+                    other = next((h for h in groups if n in h), None)
+                    if other is not None:
+                        g |= other
+                        groups.remove(other)
+                    else:
+                        g.add(n)
+                    changed = True
+                    break
+                if changed:
+                    break
+        out, words = [], []
+        for g in sorted(groups, key=lambda g: box_of(whole, sorted(g))[1]):
+            members = [items[n] for n in sorted(g)]
+            words += [it.text.strip() for it in members if it.kind == "text"]
+            strokes, _ = relayout(ink, members, font, scan, tidy=False)
+            if strokes:
+                sb = [stroke_box(s) for s in strokes]
+                out.append((box_of(sb, range(len(sb))), strokes))
+        if rules - sum(_rows(b, step) for b, _ in out) < 5:
+            log.warning("restructure keeps no sketches: they'd leave too little room")
+            return [], []
+        return out, [w for w in words if w]
 
     def _clean_file(self, writer, font: bytes, reqs: list[dict], out: CleanupSummary) -> None:
         first = reqs[0]
@@ -483,6 +567,46 @@ def split_keywords(markdown: str) -> tuple[str, list[str]]:
         return "\n".join(lines).rstrip() + "\n", [
             w.strip() for w in words.split(",") if w.strip()][:2]
     return markdown, []
+
+
+def _rows(box, step: float) -> int:
+    """Ruled lines a sketch takes, with a blank one above it."""
+    return int(-(-(box[3] - box[1]) // step)) + 1
+
+
+def _add_sketches(strokes, image, sketches, placed, rules, step):
+    """The restructured page with each sketch below the notes, one under another, from the
+    next ruled line down; it keeps its size and its place across the page."""
+    bottom = max((b[3] for _, _, b in placed), default=rules[0] if rules else 0)
+    out = list(strokes)
+    seq = max((s.seq for s in out), default=0)
+    for box, drawn in sketches:
+        top = next((r for r in rules if r > bottom + 0.5 * step), bottom + step) + 0.25 * step
+        dy = top - box[1]
+        if box[3] + dy > PAGE_H - 40:
+            log.warning("a sketch didn't fit under the restructured notes")
+            continue
+        for s in drawn:
+            seq += 1
+            out.append(s.moved(0, dy).with_seq(seq))
+        bottom = box[3] + dy
+    if len(out) == len(strokes):
+        return strokes, image
+    return out, render_strokes(out)
+
+
+def _word_box(placed, word: str):
+    """Where a keyword is written on the restructured page (its row, from where the word
+    starts), or None when it isn't written there."""
+    want = word.lower().strip()
+    for _, text, box in placed:
+        at = text.lower().find(want)
+        if want and at >= 0 and text:
+            x0, y0, x1, y1 = box
+            per = (x1 - x0) / max(1, len(text))
+            return (round(x0 + per * at) - 6, y0 - 6,
+                    round(x0 + per * (at + len(want))) + 6, y1 + 6)
+    return None
 
 
 def _stem(word: str) -> str:

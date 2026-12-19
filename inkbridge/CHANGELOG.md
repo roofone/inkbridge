@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.12
+
+- Restructure keeps sketches: arrows, shapes and circled, linked words stay drawn (their
+  words in the font), moved under the restructured notes, instead of becoming text.
+- A marked heading is only the words inside its box; the rest of that line stays ordinary
+  text, so only those words are highlighted.
+- A tablet keyword on a restructured page points at its word on the page, not the corner.
+
 ## 0.17.11
 
 - Restructure: a keyword Claude suggests isn't added when the page already has it in another
