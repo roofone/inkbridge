@@ -53,3 +53,31 @@ def test_replay_endpoint_is_off_by_default(monkeypatch):
     monkeypatch.delenv("INKBRIDGE_DEV_REPLAY", raising=False)
     r = TestClient(app).post("/replay", json={"record": "abc"})
     assert r.status_code == 404
+
+
+def test_a_posted_replay_puts_its_picture_on_the_scratch_page():
+    from inkbridge.sync.replay import post_result
+
+    class Blocks:
+        def __init__(self):
+            self.children = self
+            self.sent = None
+
+        def append(self, block_id, children):
+            self.sent = (block_id, children)
+            return {"results": [{"id": "h"}, {"id": "img"}] + [{"id": "c"}] * 9}
+
+    class Pub:
+        def __init__(self):
+            self.client = type("C", (), {})()
+            self.client.blocks = Blocks()
+
+        def _upload_png(self, png, name):
+            return "up1"
+
+    pub = Pub()
+    out = post_result(pub, "scratch", {"source": "My Notebook.note", "style": "layout",
+                                       "transcript": "x" * 2500, "png_base64": "aGk="})
+    assert "png_base64" not in out and out["image_block"] == "img"
+    block_id, children = pub.client.blocks.sent
+    assert block_id == "scratch" and children[1]["image"]["file_upload"]["id"] == "up1"
