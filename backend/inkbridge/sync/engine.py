@@ -262,7 +262,11 @@ class SyncEngine:
             file_errors: list[str] = []
             truncated = False
             split = False
-            wanted = [p for p in parsed.pages if self.selection.wants_page(p.keywords)]
+            # Pages InkBridge filed into the notebook (ADR 0014) are Notion pages, not notes:
+            # marks on them become proposed edits (sync/annotations.py).
+            filed = self.state.filed_page_ids(parsed.file_id)
+            wanted = [p for p in parsed.pages
+                      if p.page_id not in filed and self.selection.wants_page(p.keywords)]
             notebook = None
             if wanted:
                 try:

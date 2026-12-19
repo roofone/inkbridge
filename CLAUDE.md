@@ -16,6 +16,9 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
   only after archiving the original in Notion and passing its freshness and rewrite checks. Phase 3 writes to Drive only through OAuth
   `drive.file` (InkBridge's own folder and PDFs), and never replaces a PDF that has a `.mark`
   annotation file (ADR 0007).
+  Filing into notebooks (ADR 0014, option `send_to_notebooks`) only appends pages at the end
+  of a notebook, through `adapters/supernote/append.py` (verifies every existing page is
+  unchanged) and `sync/filing.py` (quiet file, md5 recheck, Drive revision pinned first).
 - **Annotations are logged and reversible.** Every pen mark becomes a row in the "Proposed
   edits" database. A page changes only when Claude's confidence meets `auto_apply` (never for
   margin notes or `[illegible]` text) or the owner sets the row to Apply, and only if the block
@@ -59,6 +62,11 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   `adapters/notion/review.py` ("Proposed edits" DB and its To review/Done tabs, apply and
   undo with conflict checks),
   `sync/annotations.py` (the pass, run by the watcher after sending)
+- Filing (ADR 0014, option `send_to_notebooks`): `sync/filing.py` (which notebook: the page's
+  "Supernote notebook" choice, the last one, `ai/matcher.py`, else PDF; safe append) and
+  `adapters/supernote/append.py` (new last pages with the printed page as a `user_inkbridge_*`
+  background). `filed_pages` state table; the engine skips filed pages; `sync/annotations.py`
+  reads their ink (`mark.read_filed`) when the notebook's md5 changes
 - Todoist (opt-in, ADR 0009): `adapters/todoist.py` (REST v1 client), `sync/todoist.py` (Tasks
   rows → Todoist tasks, completion both ways; runs after annotations when `todoist_token` is set)
 - `fonts/handwriting.py` handwriting font: tablet writing sheets (one box per character) and

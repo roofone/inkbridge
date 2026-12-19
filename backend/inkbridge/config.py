@@ -94,6 +94,9 @@ class Settings:
     send_folder_name: str = "InkBridge"
     send_limit: int = 20
     send_notes_page: bool = True
+    # File each sent page into a matching notebook (new pages at its end) instead of a PDF
+    # (ADR 0014). Needs full Drive access; waits for clean_quiet_minutes of quiet.
+    send_to_notebooks: bool = False
     # Set sent PDFs' text in the owner's handwriting font (from `inkbridge font-build`).
     handwriting: bool = False
     # Where that font is: a Drive link or file ID the service account can read, or a path.
@@ -189,6 +192,7 @@ class Settings:
             send_folder_name=os.getenv("INKBRIDGE_SEND_FOLDER_NAME") or "InkBridge",
             send_limit=int(os.getenv("INKBRIDGE_SEND_LIMIT") or "20"),
             send_notes_page=_bool(os.getenv("INKBRIDGE_SEND_NOTES_PAGE"), True),
+            send_to_notebooks=_bool(os.getenv("INKBRIDGE_SEND_TO_NOTEBOOKS"), False),
             handwriting=_bool(os.getenv("INKBRIDGE_HANDWRITING"), False),
             handwriting_font=os.getenv("INKBRIDGE_HANDWRITING_FONT") or None,
             clean_up=_bool(os.getenv("INKBRIDGE_CLEAN_UP"), False),

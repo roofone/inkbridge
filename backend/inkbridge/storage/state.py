@@ -151,6 +151,15 @@ CREATE TABLE IF NOT EXISTS page_texts (
     content_hash TEXT NOT NULL,
     markdown     TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS filed_pages (
+    file_key           TEXT NOT NULL,          -- the sent_files row: "filed:<Drive id>:<PAGEID>"
+    pdf_page           INTEGER NOT NULL,       -- printed page it shows (1-based)
+    notebook_source_id TEXT NOT NULL,          -- the notebook's Drive file ID
+    notebook_file_id   TEXT NOT NULL,          -- its FILE_ID (what pages.notebook_file_id holds)
+    page_id            TEXT NOT NULL,          -- the PAGEID InkBridge added (ADR 0014)
+    filed_at           TEXT NOT NULL,
+    PRIMARY KEY (file_key, pdf_page)
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -169,6 +178,8 @@ MIGRATIONS = {
         "todoist_id": "TEXT",
         "todoist_status": "TEXT",  # open | done (last state both sides agreed) | skipped | gone
     },
+    # Filing into notebooks (ADR 0014): the notebook's rel_path, "" or NULL for the PDF folder.
+    "sent_pages": {"target": "TEXT"},
     # Auto-apply and undo (ADR 0012).
     "proposals": {
         "undo": "TEXT",          # JSON: how to put the block back (ReviewBoard.undo)
@@ -223,6 +234,7 @@ class SentPage:
     notion_last_edited: str | None
     sent_at: str | None
     last_error: str | None
+    target: str | None = None  # notebook rel_path it was filed into; None = the PDF folder
 
 
 class StateStore:
@@ -542,7 +554,7 @@ class StateStore:
     # --- Notion -> Supernote (Phase 3) ---------------------------------------------
     _SENT_COLS = (
         "notion_page_id, title, via, status, drive_file_id, file_name, version, content_hash,"
-        " notion_last_edited, sent_at, last_error"
+        " notion_last_edited, sent_at, last_error, target"
     )
 
     def get_sent(self, notion_page_id: str) -> SentPage | None:
@@ -590,6 +602,46 @@ class StateStore:
 
     def sent_files(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM sent_files ORDER BY sent_at")]
+
+    # --- filing into notebooks (ADR 0014) ------------------------------------------
+    def notebook_files(self) -> list[dict]:
+        """Notebooks InkBridge has read: Drive file ID and path."""
+        rows = self.db.execute(
+            "SELECT source_id, rel_path FROM files WHERE rel_path LIKE '%.note' ORDER BY rel_path"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def record_filed(self, file_key: str, source_id: str, file_id: str,
+                     page_ids: list[str]) -> None:
+        now = _now()
+        self.db.executemany(
+            "INSERT OR REPLACE INTO filed_pages VALUES (?,?,?,?,?,?)",
+            [(file_key, n, source_id, file_id, pid, now) for n, pid in enumerate(page_ids, 1)],
+        )
+        self.db.commit()
+
+    def filed_page_ids(self, file_id: str) -> set[str]:
+        """PAGEIDs InkBridge filed into this notebook (by FILE_ID): not synced as notes."""
+        rows = self.db.execute(
+            "SELECT page_id FROM filed_pages WHERE notebook_file_id = ?", (file_id,)
+        ).fetchall()
+        return {r["page_id"] for r in rows}
+
+    def filed_pages(self, file_key: str) -> list[tuple[int, str]]:
+        rows = self.db.execute(
+            "SELECT pdf_page, page_id FROM filed_pages WHERE file_key = ? ORDER BY pdf_page",
+            (file_key,),
+        ).fetchall()
+        return [(r["pdf_page"], r["page_id"]) for r in rows]
+
+    def filed_notebooks(self) -> dict[str, list[str]]:
+        """Drive file ID of each notebook holding filed pages -> its sent_files keys."""
+        out: dict[str, list[str]] = {}
+        for r in self.db.execute(
+            "SELECT DISTINCT notebook_source_id, file_key FROM filed_pages ORDER BY filed_at"
+        ):
+            out.setdefault(r["notebook_source_id"], []).append(r["file_key"])
+        return out
 
     # --- annotations (Phase 4) -----------------------------------------------------
     def mark_fingerprint(self, drive_file_id: str) -> str | None:

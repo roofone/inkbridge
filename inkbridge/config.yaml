@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.18.3"
+version: "0.19.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -46,6 +46,7 @@ options:
   send_databases: []
   send_inbox_page: ""
   send_notes_page: true
+  send_to_notebooks: false
   handwriting: false
   handwriting_font: ""
   clean_up: false
@@ -86,6 +87,10 @@ schema:
     - str
   send_inbox_page: str?
   send_notes_page: bool
+  # File each sent page into a matching notebook (new pages at its end) instead of a PDF.
+  # Pick one per page in the "Supernote notebook" column, or let Claude match it. Needs Drive
+  # connected again with full access (open /drive).
+  send_to_notebooks: bool?
   # Set sent PDFs in your handwriting font (made with `inkbridge font-build`). The font:
   # a Google Drive link or file ID that InkBridge's service account can read.
   handwriting: bool
