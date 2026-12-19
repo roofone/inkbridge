@@ -862,3 +862,10 @@ def test_only_the_marked_headings_become_tablet_titles_after_a_restructure():
     assert _tablet_headings(transcript, own, 2560, heads[2:]) == []
     # A page with no marked heading gets none.
     assert _tablet_headings(transcript, PageMarks(), 2560, heads) == []
+
+
+def test_a_keyword_is_not_added_again_as_its_singular():
+    from inkbridge.sync.cleanup import _stem
+
+    assert _stem("arrows") == _stem("Arrow") and _stem("boxes") == _stem("box")
+    assert _stem("policies") == _stem("policy") and _stem("class") != _stem("clas")
