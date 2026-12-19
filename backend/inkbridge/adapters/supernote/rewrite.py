@@ -216,6 +216,13 @@ def _wire(metadata) -> dict:
         return {"error": str(exc)}
 
 
+def _page_id(nb, item) -> str:
+    """The PAGEID an item sits on, or "?" for one on no page (a keyword whose page the file
+    lost: the library reads page 0 as -1, which would otherwise mean the last page)."""
+    n = item.page_number
+    return nb.pages[n].page_id if 0 <= n < len(nb.pages) else "?"
+
+
 def _label(item) -> str:
     text = getattr(item, "keyword", None)
     return repr(text) if text is not None else "?"
@@ -252,10 +259,8 @@ def _verify(before, after, changed: set[int], added: dict[int, str] | None = Non
     # titles and keywords may change only on rewritten and added pages; links never
     free = {before.pages[i].page_id for i in changed} | set(added.values())
     for attr in ("titles", "keywords", "links"):
-        old = [(before.pages[x.page_number].page_id, _label(x))
-               for x in getattr(before, attr, None) or []]
-        new = [(after.pages[x.page_number].page_id, _label(x))
-               for x in getattr(after, attr, None) or []]
+        old = [(_page_id(before, x), _label(x)) for x in getattr(before, attr, None) or []]
+        new = [(_page_id(after, x), _label(x)) for x in getattr(after, attr, None) or []]
         if attr != "links":
             old = [p for p in old if p[0] not in free]
             new = [p for p in new if p[0] not in free]
