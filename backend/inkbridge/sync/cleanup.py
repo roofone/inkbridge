@@ -44,7 +44,14 @@ from inkbridge.adapters.supernote.rewrite import (
     replace_ink,
     restore_page,
 )
-from inkbridge.adapters.supernote.strokes import PAGE_H, Stroke, StrokeFormatError, read_strokes
+from inkbridge.adapters.supernote.strokes import (
+    PAGE_H,
+    SCALE,
+    SPACE_W,
+    Stroke,
+    StrokeFormatError,
+    read_strokes,
+)
 from inkbridge.adapters.supernote.strokes import render as render_strokes
 from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
@@ -205,7 +212,7 @@ class CleanupPass:
             if sketches:
                 strokes, image = _add_sketches(strokes, image, sketches, placed, rules, step)
             heads = [(line.text, box) for line, _, box in placed
-                     if line.scale > 1 and line.hang == 0]
+                     if line.scale > 1 and not line.cont]
             marks = PageMarks(stars=stars)
             for n, box in _tablet_headings(original, own, scan.height, heads):
                 marks.titles.append((box, own.titles[n][1]))
@@ -253,7 +260,7 @@ class CleanupPass:
             return [], []
         boxes = [stroke_box(s) for s in ink]
         clusters = [box_of(boxes, c) for c in group(ink, rules=ruled_lines(scan))]
-        if not any(c[3] - c[1] > 1.5 * step for c in clusters):
+        if not any(c[3] - c[1] > 2 * step for c in clusters):
             return [], []  # nothing drawn that big: no need to ask Claude
         try:
             items = read_layout(ink, scan, text, self.labeller)
@@ -264,9 +271,12 @@ class CleanupPass:
         def box(idx):
             return box_of(boxes, idx) if idx else None
 
-        def big(b):
-            h = b[3] - b[1]
-            return h > 1.5 * step
+        stars = _star_pixels(nb.pages[index])
+
+        def big(b):  # two ruled lines tall, and not the writer's star (the text has it)
+            if any(_overlap(b, s) > 0.5 for s in stars):
+                return False
+            return b[3] - b[1] > 2 * step
 
         def near(a, b):  # beside it on the page (arrows reach across), barely above or below
             return (a[0] - 1.8 * step < b[2] and b[0] - 1.8 * step < a[2]
@@ -575,6 +585,29 @@ def split_keywords(markdown: str) -> tuple[str, list[str]]:
         return "\n".join(lines).rstrip() + "\n", [
             w.strip() for w in words.split(",") if w.strip()][:2]
     return markdown, []
+
+
+def _star_pixels(page) -> list[tuple]:
+    """The page's tablet stars (FIVESTAR, kept in pen space like TOTALPATH) as pixel boxes."""
+    out = []
+    for entry in getattr(page.metadata, "five_star", None) or []:
+        try:
+            n = [int(float(v)) for v in str(entry).split(",")[:10]]
+        except ValueError:
+            continue
+        if len(n) == 10:
+            xs = [(SPACE_W - b) / SCALE for b in n[1::2]]
+            ys = [a / SCALE for a in n[0::2]]
+            out.append((min(xs), min(ys), max(xs), max(ys)))
+    return out
+
+
+def _overlap(a, b) -> float:
+    """How much of box `a` lies inside box `b` (0 to 1)."""
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    area = max(1.0, (a[2] - a[0]) * (a[3] - a[1]))
+    return max(0.0, w) * max(0.0, h) / area
 
 
 def _rows(box, step: float) -> int:
