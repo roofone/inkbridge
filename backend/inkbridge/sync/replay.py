@@ -92,6 +92,31 @@ def replay_note(data: bytes, name: str, transcriber, cleanup, style: str | None 
     }
 
 
+def post_result(publisher, page_id: str, out: dict) -> dict:
+    """The replay added to a scratch Notion page (one the developer keeps for this, never a
+    synced record): a heading, the clean page's picture and the details. The picture leaves
+    the reply, which stays small."""
+    import base64 as b64
+    import json
+
+    png = b64.standard_b64decode(out.pop("png_base64"))
+    upload = publisher._upload_png(png, f"replay {out['source']}.png")
+    details = json.dumps({k: v for k, v in out.items() if k != "transcript"}, indent=1)
+    text = [out["transcript"], out.get("restructured") or "", details]
+    blocks = [{"object": "block", "type": "heading_3", "heading_3": {"rich_text": [
+        {"type": "text", "text": {"content": f"Replay: {out['source']} ({out['style']})"}}]}},
+              {"object": "block", "type": "image",
+               "image": {"type": "file_upload", "file_upload": {"id": upload}}}]
+    for chunk in text:
+        for n in range(0, len(chunk), 1900):
+            blocks.append({"object": "block", "type": "code", "code": {
+                "language": "markdown",
+                "rich_text": [{"type": "text", "text": {"content": chunk[n:n + 1900]}}]}})
+    added = publisher.client.blocks.children.append(block_id=page_id, children=blocks)
+    out["image_block"] = added["results"][1]["id"]
+    return out
+
+
 def replay_record(publisher, record_id: str, transcriber, cleanup,
                   style: str | None = None) -> dict:
     page = publisher.client.pages.retrieve(page_id=record_id)
