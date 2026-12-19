@@ -232,6 +232,25 @@ def build_cleanup(s: Settings, state):
     )
 
 
+def run_replay(s: Settings, state, record_id: str, style: str | None = None) -> dict:
+    """Development replay of one record's clean-up, in memory (sync/replay.py)."""
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.ai.transcriber import build_transcriber
+    from inkbridge.sync.cleanup import CleanupPass
+    from inkbridge.sync.replay import replay_record
+
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    transcriber = build_transcriber(
+        s.transcriber, s.anthropic_api_key, s.claude_model, build_preferences(s, state)
+    )
+    cleanup = CleanupPass(
+        state=None, publisher=None, writer_factory=lambda: None,
+        has_full_access=lambda: False, font=handwriting_font_loader(s, needed=True),
+        labeller=_layout_reader(s), tidy=s.clean_layout == "tidy", line_rules=s.clean_line_rules,
+    )
+    return replay_record(publisher, record_id, transcriber, cleanup, style)
+
+
 def _layout_reader(s: Settings):
     """Claude reading a page's layout, when clean-up should keep it."""
     if s.clean_layout == "reflow" or not s.anthropic_api_key:

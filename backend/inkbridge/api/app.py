@@ -234,6 +234,30 @@ def annotations() -> dict:
     return asdict(build_annotations(s, _state()).run())
 
 
+@app.post("/replay")
+async def replay(request: Request) -> dict:
+    """Development only (option dev_replay): run a record's clean-up again on its archived
+    original, in memory, and return the result. Writes nothing. Body: {"record": "<Notion
+    page id>", "style": "restructure" | "layout" (optional; the page's own mark otherwise)}."""
+    from inkbridge.runtime import run_replay
+    from inkbridge.sync.replay import ReplayError
+
+    s = Settings.from_env()
+    if not s.dev_replay:
+        raise HTTPException(404, "replay is off (app option dev_replay)")
+    body = await request.json()
+    record = str(body.get("record") or "").strip()
+    style = body.get("style")
+    if not record or style not in (None, "restructure", "layout"):
+        raise HTTPException(400, 'give {"record": "<Notion page id>"} and optionally a style')
+    import asyncio
+
+    try:
+        return await asyncio.to_thread(run_replay, s, _state(), record, style)
+    except ReplayError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.post("/todoist")
 def todoist() -> dict:
     """Run one Todoist pass now instead of waiting for the next poll."""
