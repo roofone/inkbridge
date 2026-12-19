@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.9
+
+- Restructure: a writer's "(sp)" after a word means "check the spelling": the word is
+  corrected and the "(sp)" dropped. No new "(?)" marks on reworded actions. A "→" line stays
+  a follow-up instead of becoming a decision.
+
 ## 0.17.8
 
 - Clean-up: a keyword whose page the file no longer records (page 0 and no page in its index
