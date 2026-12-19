@@ -10,14 +10,14 @@ written.
 
 from __future__ import annotations
 
-import io
 import logging
 from dataclasses import dataclass, field
 
 from PIL import Image
-from supernote.notebook import fileformat, load, schema
+from supernote.notebook import fileformat, schema
 from supernote.notebook.author import NotebookAuthor
 
+from .loading import load_notebook
 from .strokes import PAGE_H, PAGE_W, SCALE, SPACE_W, Stroke, write_strokes
 
 log = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ def replace_ink(
     `pages` maps PAGEID to (strokes, page image: black ink on white, 1920 x 2560). `marks`
     gives a page's new titles and keywords; without it, a page rewritten in place keeps its
     own and an added page has none."""
-    nb = load(io.BytesIO(data))
+    nb = load_notebook(data)
     if str(nb.metadata.header.apply_equipment or "") != "N5":
         raise RewriteError("only Manta notebooks are cleaned")
     targets = {check_page(nb, pid): pid for pid in pages}
@@ -122,7 +122,7 @@ def replace_ink(
         _set_marks(author, next(n for n, p in enumerate(work.pages) if p.page_id == pid), m,
                    image)
     out = _to_bytes(author)
-    _verify(nb, load(io.BytesIO(out)), {i for i in targets if i not in added}, added)
+    _verify(nb, load_notebook(out), {i for i in targets if i not in added}, added)
     return out
 
 
@@ -291,7 +291,7 @@ def remove_page(data: bytes, page_id: str) -> bytes:
     """The notebook without the page (a clean page InkBridge added). Titles, keywords and
     links on that page go with it; those on later pages move up one page with their pages.
     Every other page is checked to be byte-for-byte the same."""
-    nb = load(io.BytesIO(data))
+    nb = load_notebook(data)
     index = next((i for i, p in enumerate(nb.pages) if p.page_id == page_id), None)
     if index is None:
         raise RewriteError("page not in the notebook any more")
@@ -313,7 +313,7 @@ def remove_page(data: bytes, page_id: str) -> bytes:
         p._page_index = n
     work.metadata.header.final_operation_page = max(1, index)
     out = _to_bytes(author)
-    after = load(io.BytesIO(out))
+    after = load_notebook(out)
     kept = [p for p in nb.pages if p.page_id != page_id]
     if [p.page_id for p in after.pages] != [p.page_id for p in kept]:
         raise RewriteError("pages changed order")
@@ -335,7 +335,7 @@ def only_page(data: bytes, page_id: str) -> bytes:
     """A copy of the notebook holding just this page, with its own titles and keywords (links
     are left out). It is what the clean-up archives: enough for undo, and small enough for
     Notion's upload limit (5 MiB on the free plan) however big the notebook grows."""
-    nb = load(io.BytesIO(data))
+    nb = load_notebook(data)
     index = next((i for i, p in enumerate(nb.pages) if p.page_id == page_id), None)
     if index is None:
         raise RewriteError("page not in the notebook any more")
@@ -353,7 +353,7 @@ def only_page(data: bytes, page_id: str) -> bytes:
     work.pages[0]._page_index = 0
     work.metadata.header.final_operation_page = 1
     out = _to_bytes(author)
-    after = load(io.BytesIO(out))
+    after = load_notebook(out)
     if [p.page_id for p in after.pages] != [page_id]:
         raise RewriteError("the archive copy lost the page")
     if nb.metadata.header.file_id != after.metadata.header.file_id:
@@ -367,8 +367,8 @@ def restore_page(data: bytes, page_id: str, original: bytes) -> bytes:
     """The notebook with one page's ink (strokes, layers, recognition) put back as it is in
     `original` (the archived notebook from before clean-up). Every other page is checked to
     be byte-for-byte the same."""
-    nb = load(io.BytesIO(data))
-    old = load(io.BytesIO(original))
+    nb = load_notebook(data)
+    old = load_notebook(original)
     index = next((i for i, p in enumerate(nb.pages) if p.page_id == page_id), None)
     src = next((p for p in old.pages if p.page_id == page_id), None)
     if index is None:
@@ -398,7 +398,7 @@ def restore_page(data: bytes, page_id: str, original: bytes) -> bytes:
                 items.append(x)
         items.sort(key=lambda x: (x.page_number, x.rect[1]))
     out = _to_bytes(author)
-    after = load(io.BytesIO(out))
+    after = load_notebook(out)
     _verify(nb, after, {index})
     if not _same(src, after.pages[index]):
         raise RewriteError("the page didn't come back as it was")

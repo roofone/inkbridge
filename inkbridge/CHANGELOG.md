@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.7
+
+- Keywords the tablet saves with page 0 (it keeps the real page only in the file's index)
+  are now read on their page. Before, they showed in no Notion record, and a clean-up
+  refused to run ("keywords changed") because they would have moved to the last page.
+
 ## 0.17.6
 
 - Clean-up: when the titles/keywords safety check fails, the app log lists each title or
