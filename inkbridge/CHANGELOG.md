@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.8
+
+- Clean-up: a keyword whose page the file no longer records (page 0 and no page in its index
+  key) is treated as on no page and left as it is, instead of counting as the last page,
+  which made every clean-up that adds a page fail with "keywords changed".
+
 ## 0.17.7
 
 - Keywords the tablet saves with page 0 (it keeps the real page only in the file's index)
