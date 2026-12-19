@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from PIL import Image
 from supernote.notebook import fileformat, schema
 from supernote.notebook.author import NotebookAuthor
+from supernote.notebook.decoder import RattaRleDecoder
 
 from .loading import load_notebook
 from .strokes import PAGE_H, PAGE_W, SCALE, SPACE_W, Stroke, write_strokes
@@ -36,6 +37,9 @@ class PageMarks:
     rewritten page, placed on the new ink. They replace the page's old ones."""
 
     titles: list[tuple[Box, int]] = field(default_factory=list)  # (box, level 1-3)
+    # Each title's TITLESTYLE (its look on the tablet), in step with `titles`; None or
+    # missing means the usual look for its level.
+    styles: list[str | None] = field(default_factory=list)
     keywords: list[tuple[str, Box | None]] = field(default_factory=list)
     # Where the page's tablet stars (FIVESTAR) now are, in page order; None leaves them be.
     stars: list[Box] | None = None
@@ -47,6 +51,7 @@ def page_marks(nb, index: int) -> PageMarks:
     for t in getattr(nb, "titles", None) or []:
         if t.page_number == index:
             out.titles.append((tuple(t.rect), max(1, min(3, t.metadata.heading_level))))
+            out.styles.append(t.metadata.style)
     for k in getattr(nb, "keywords", None) or []:
         if k.page_number == index and k.keyword:
             out.keywords.append((k.keyword, tuple(k.rect)))
@@ -155,6 +160,38 @@ def _move_stars(page, boxes: list[Box]) -> None:
 # TITLESTYLE is how the tablet stores a heading's level (and its look); the library always
 # writes level 1's.
 _TITLE_STYLES = {1: "1000254", 2: "1157254", 3: "1201000"}
+# The tablet also paints a title's highlight into the page's main layer: the box filled with
+# one shade and the writing in another. TITLESTYLE "1FFFTTT" names them as grey levels
+# (0 black, 157 dark grey, 201 grey, 254 white); these are their RLE codes on an X2.
+_SHADE_CODES = {0: 0x61, 157: 0x9D, 201: 0xC9, 254: 0x65, 255: 0x65}
+
+
+def _shades(style: str | None) -> tuple[int, int] | None:
+    """(fill code, writing code) for a TITLESTYLE, or None if it isn't one we know."""
+    if not style or len(style) != 7 or not style.isdigit():
+        return None
+    fill, ink = _SHADE_CODES.get(int(style[1:4])), _SHADE_CODES.get(int(style[4:7]))
+    if fill is None or ink is None or fill == ink:
+        return None
+    return fill, ink
+
+
+def _highlight(author: NotebookAuthor, page, image: Image.Image, boxes) -> None:
+    """The page's main layer redrawn from `image` with each (rect, style) title box
+    highlighted the way the tablet does it."""
+    enc = author._rle_encoder
+    codes = enc._image_to_codes(image.convert("L"), white_is_transparent=True)
+    codes = codes.reshape(image.height, image.width).copy()
+    blank = RattaRleDecoder.COLORCODE_BACKGROUND
+    for (left, top, width, height), style in boxes:
+        shades = _shades(style)
+        if shades is None:
+            continue
+        box = codes[max(0, top):top + height, max(0, left):left + width]
+        written = box != blank
+        box[written] = shades[1]
+        box[~written] = shades[0]
+    page.layer(0).content = enc._encode_codes(codes.ravel())
 
 
 def _set_marks(author: NotebookAuthor, index: int, marks: PageMarks, image: Image.Image) -> None:
@@ -165,7 +202,9 @@ def _set_marks(author: NotebookAuthor, index: int, marks: PageMarks, image: Imag
     work.titles[:] = [t for t in work.titles if t.page_number != index]
     work.keywords[:] = [k for k in work.keywords if k.page_number != index]
     ink = image.convert("L")
-    for (x0, y0, x1, y1), level in marks.titles:
+    lit = []
+    for n, ((x0, y0, x1, y1), level) in enumerate(marks.titles):
+        style = marks.styles[n] if n < len(marks.styles) and marks.styles[n] else None
         title = author.add_title(index, rect=(int(x0), int(y0), int(x1 - x0), int(y1 - y0)),
                                  level=level)
         # The tablet keeps a title's picture at the size of its box (the library writes a
@@ -173,7 +212,10 @@ def _set_marks(author: NotebookAuthor, index: int, marks: PageMarks, image: Imag
         r = title.metadata.rect
         crop = ink.crop((r.left, r.top, r.left + r.width, r.top + r.height)).convert("RGBA")
         title.content = author._rle_encoder.encode(crop, white_is_transparent=True)
-        title.metadata.style = _TITLE_STYLES.get(level, _TITLE_STYLES[1])  # the tablet's level
+        title.metadata.style = style or _TITLE_STYLES.get(level, _TITLE_STYLES[1])
+        lit.append(((r.left, r.top, r.width, r.height), title.metadata.style))
+    if lit:
+        _highlight(author, work.pages[index], image, lit)
     for word, box in marks.keywords:
         word = " ".join(word.replace("<", "").replace(">", "").split())[:40]
         if not word:

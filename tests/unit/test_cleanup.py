@@ -818,3 +818,47 @@ def test_a_keyword_on_no_page_is_left_alone_by_the_rewrite():
     out = load_notebook(replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
                                     marks={pid: PageMarks()}))
     assert [(k.page_number, k.keyword) for k in out.keywords] == [(-1, "Orphan")]
+
+
+def _codes(content: bytes, w: int, h: int) -> np.ndarray:
+    """The RLE colour codes of a bitmap, unmapped."""
+    from supernote.notebook.decoder import RattaRleX2Decoder
+
+    d = RattaRleX2Decoder()
+    base = d._create_colormap
+    d._create_colormap = lambda p: {k: k for k in base(p)}
+    raw, _, _ = d.decode(content, w, h)
+    return np.frombuffer(raw, np.uint8).reshape(h, w)
+
+
+@pytest.mark.parametrize(("style", "fill", "ink"), [("1157254", 0x9D, 0x65),
+                                                    ("1201000", 0xC9, 0x61)])
+def test_a_new_title_is_highlighted_in_the_page_like_the_tablet_does(style, fill, ink):
+    from inkbridge.adapters.supernote.rewrite import PageMarks
+
+    data = _notebook(1)
+    pid = load(io.BytesIO(data)).pages[0].page_id
+    st = [_line(300, 600, 800, 1)]
+    marks = PageMarks(titles=[((290, 560, 810, 640), 2)], styles=[style])
+    out = load(io.BytesIO(replace_ink(data, {pid: (st, S.render(st))}, marks={pid: marks})))
+    assert out.titles[0].metadata.style == style
+    layer = _codes(out.pages[0].layers[0].content, S.PAGE_W, S.PAGE_H)
+    box = layer[560:640, 290:810]
+    assert set(np.unique(box)) == {fill, ink}
+    assert (box == fill).sum() > (box == ink).sum() > 0
+    assert set(np.unique(layer[:500])) == {0x62}  # the rest of the page isn't touched
+
+
+def test_only_the_marked_headings_become_tablet_titles_after_a_restructure():
+    from inkbridge.adapters.supernote.rewrite import PageMarks
+    from inkbridge.sync.cleanup import _tablet_headings
+
+    transcript = ("# Test 2 12/18/26\nThis is a test.\nText should be moved up.\n"
+                  "This is a heading:\n## Yellwo\nThis is a keyword: Abacus\n")
+    own = PageMarks(titles=[((700, 1500, 1000, 1600), 2)], styles=["1157254"])
+    heads = [("Test 2", (1,)), ("Yellow", (2,)), ("Decisions", (3,)), ("Actions", (4,))]
+    assert _tablet_headings(transcript, own, 2560, heads) == [(0, (2,))]
+    # Nothing that reads like the marked heading: no title rather than a wrong one.
+    assert _tablet_headings(transcript, own, 2560, heads[2:]) == []
+    # A page with no marked heading gets none.
+    assert _tablet_headings(transcript, PageMarks(), 2560, heads) == []
