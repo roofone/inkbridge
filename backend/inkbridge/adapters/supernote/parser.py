@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import io
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from supernote.notebook import Notebook, TextConverter, load
+from supernote.notebook import Notebook, TextConverter
 
+from inkbridge.adapters.supernote.loading import load_notebook
 from inkbridge.models import Heading, PageRecord
 
 
@@ -68,7 +68,7 @@ def _recognized_text(conv: TextConverter, index: int) -> str | None:
 
 
 def parse_notebook(data: bytes, rel_path: str) -> ParsedNotebook:
-    nb = load(io.BytesIO(data))
+    nb = load_notebook(data)
     # FILE_ID survives renames and moves. Very old firmware lacks it: fall back to content.
     file_id = nb.file_id or "sha256-" + hashlib.sha256(data).hexdigest()[:24]
     name = PurePosixPath(rel_path).stem

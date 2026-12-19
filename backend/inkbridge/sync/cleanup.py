@@ -30,8 +30,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from PIL import Image
-from supernote.notebook import load
 
+from inkbridge.adapters.supernote.loading import load_notebook
 from inkbridge.adapters.supernote.rewrite import (
     PageMarks,
     RewriteError,
@@ -239,7 +239,7 @@ class CleanupPass:
         if hashlib.md5(data).hexdigest() != meta.get("md5Checksum"):
             out.waiting += 1
             return
-        nb = load(io.BytesIO(data))
+        nb = load_notebook(data)
 
         pages: dict[str, tuple] = {}
         marks: dict[str, PageMarks] = {}
@@ -317,7 +317,7 @@ class CleanupPass:
                                 "will try again")
             return
         writer.overwrite(drive_id, new)
-        written = load(io.BytesIO(new))
+        written = load_notebook(new)
         ids = [p.page_id for p in written.pages]
         for r in todo:
             out_key, mode = r["sync_key"], "replaced"
@@ -430,7 +430,7 @@ class CleanupPass:
         # Keep the notebook as it is now (with anything written since the clean-up).
         name = first["notebook_rel_path"].rsplit("/", 1)[-1]
         stamp = time.strftime("%Y%m%d-%H%M", time.gmtime(self.clock()))
-        nb = load(io.BytesIO(data))
+        nb = load_notebook(data)
         ids = [p.page_id for p in nb.pages]
         for r, job in done:
             # on the marked page's record, which stays (an added clean page's record goes)

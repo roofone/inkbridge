@@ -782,3 +782,21 @@ def test_a_keyword_the_tablet_kept_without_text_survives_the_rewrite():
     out = load(io.BytesIO(replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
                                       marks={pid: PageMarks(keywords=[("abacus", None)])})))
     assert sorted((k.page_number, k.keyword) for k in out.keywords) == [(1, ""), (2, "abacus")]
+
+
+def test_a_keyword_the_tablet_saved_with_page_0_stays_on_its_page():
+    from inkbridge.adapters.supernote.loading import load_notebook
+    from inkbridge.adapters.supernote.rewrite import PageMarks, page_marks
+
+    data = _notebook(3)
+    a = NotebookAuthor.from_notebook(load(io.BytesIO(data)), upgrade_signature=False)
+    a.add_keyword(1, "Abacus", rect=(900, 1100, 300, 80))
+    data = a.to_bytes().replace(b"<KEYWORDPAGE:2>", b"<KEYWORDPAGE:0>")  # as the tablet writes it
+    assert load(io.BytesIO(data)).keywords[0].page_number == -1  # what the library reads
+    nb = load_notebook(data)
+    assert [k for k, _ in page_marks(nb, 1).keywords] == ["Abacus"]
+    pid = nb.pages[1].page_id
+    st = [_line(300, 600, 800, 1)]
+    out = load_notebook(replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
+                                    marks={pid: PageMarks(keywords=[("Abacus", None)])}))
+    assert sorted((k.page_number, k.keyword) for k in out.keywords) == [(1, "Abacus"), (2, "Abacus")]
