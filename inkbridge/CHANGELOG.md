@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.1
+
+- Replay: `post_to` puts the result (picture, transcript, details) on a scratch Notion page
+  instead of in the reply.
+
 ## 0.18.0
 
 - New development option `dev_replay` (off by default): `POST /replay` re-runs a record's
