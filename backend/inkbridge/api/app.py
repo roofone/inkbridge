@@ -202,12 +202,16 @@ def _send_status(st: StateStore, meta: dict) -> dict:
         "drive": "connected" if s.oauth_token_path.is_file() else "not connected: open /drive",
         "drive_problem": meta.get("send_auth"),
         "folder_url": meta.get("send_folder_url"),
+        "into_notebooks": s.send_to_notebooks,
         "last_run_at": meta.get("send_last_at"),
         "last_errors": (meta.get("send_last_errors") or "").splitlines(),
         "on_tablet": [
-            {"title": p.title, "file": p.file_name, "version": p.version, "sent_at": p.sent_at}
+            {"title": p.title, "file": p.file_name, "version": p.version, "sent_at": p.sent_at,
+             **({"notebook": p.target} if p.target else {})}
             for p in pages if p.status == "active"
         ],
+        "waiting": [{"title": p.title, "notebook": p.target, "why": p.last_error}
+                    for p in pages if p.target and p.last_error],
         "deleted_on_tablet": [p.title for p in pages if p.status == "removed"],
     }
 
@@ -310,7 +314,8 @@ def drive(request: Request, reconnect: bool = False):
     b = _base(request)
     st = _state()
     token = TokenStore(s.oauth_token_path).load()
-    needs_full = s.clean_up and token and not has_full_access(token)
+    wants_full = s.clean_up or s.send_to_notebooks
+    needs_full = wants_full and token and not has_full_access(token)
     if token and not reconnect and not needs_full:
         folder = st.get_meta().get("send_folder_url")
         where = (
@@ -325,15 +330,16 @@ def drive(request: Request, reconnect: bool = False):
             f'{where}<p><a href="{b}/drive?reconnect=1">Connect again</a> (only if Google '
             "revoked access)</p>"
         )
-    url, pending = start_auth(client, full=s.clean_up)
+    url, pending = start_auth(client, full=wants_full)
     st.set_meta(send_oauth_pending=json.dumps(pending))
     scope = (
-        "Clean-up is on, so InkBridge asks for your whole Drive: it rewrites the pages you "
-        "mark inside your notebooks."
-        if s.clean_up else "InkBridge asks only for files it creates itself."
+        "Clean-up or filing into notebooks is on, so InkBridge asks for your whole Drive: it "
+        "changes pages inside your notebooks."
+        if wants_full else "InkBridge asks only for files it creates itself."
     )
     intro = (
-        "<p>Clean-up is on and needs access to your whole Drive. Connect again below.</p>"
+        "<p>Clean-up or filing into notebooks is on and needs access to your whole Drive. "
+        "Connect again below.</p>"
         if needs_full else ""
     )
     return _html(

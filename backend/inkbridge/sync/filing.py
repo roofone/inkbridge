@@ -1,0 +1,169 @@
+"""File Notion pages sent to the tablet into a matching notebook (ADR 0014).
+
+With the `send_to_notebooks` option on, a page sent to the Supernote goes in as new pages at
+the end of a notebook instead of a PDF in InkBridge's folder: each printed page becomes the
+background (template) of a new page, so the owner writes on it like on any other page.
+
+Which notebook:
+1. the page's "Supernote notebook" choice in Notion ("Keep as PDF" keeps the PDF);
+2. else the notebook it was filed into before;
+3. else Claude's pick from the notebook names, when one clearly fits;
+4. else none: the page goes out as a PDF, as before.
+
+Safeguards, as for clean-up (ADR 0013): the notebook must have been quiet on Drive for
+`quiet_seconds`, the downloaded bytes must match Drive's checksum, nothing already in the
+notebook may change (checked before anything is written), Drive's copy of the notebook as it
+was is pinned (kept forever) before the new version goes up, and Drive is checked once more
+right before the upload. A notebook that can't take pages (not a Manta notebook) means the
+page goes out as a PDF instead.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import PurePosixPath
+
+from inkbridge.adapters.notion.reader import KEEP_PDF
+from inkbridge.adapters.supernote.append import append_pages
+from inkbridge.adapters.supernote.loading import load_notebook
+from inkbridge.adapters.supernote.rewrite import RewriteError
+
+log = logging.getLogger(__name__)
+
+
+class Wait(RuntimeError):
+    """Not now (the notebook is being written, or Drive access is missing); try next poll."""
+
+
+class FilingError(RuntimeError):
+    """This notebook can't take the page; send it as a PDF instead."""
+
+
+@dataclass(frozen=True)
+class Filed:
+    rel_path: str
+    source_id: str  # Drive file ID
+    file_id: str  # the notebook's FILE_ID
+    page_ids: list[str]
+    revision: str  # the pinned Drive revision of the notebook as it was
+
+    @property
+    def key(self) -> str:
+        return f"filed:{self.source_id}:{self.page_ids[0]}"
+
+    @property
+    def file_name(self) -> str:
+        return PurePosixPath(self.rel_path).name
+
+
+def notebook_name(rel_path: str) -> str:
+    return PurePosixPath(rel_path).name.removesuffix(".note")
+
+
+def _ts(value: str) -> float:
+    return datetime.fromisoformat(value).timestamp()
+
+
+def plain_text(blocks: list[dict], limit: int = 3000) -> str:
+    """The page's words, for the matcher."""
+    out: list[str] = []
+
+    def walk(items):
+        for b in items:
+            data = b.get(b.get("type"), {})
+            rich = data.get("rich_text") if isinstance(data, dict) else None
+            if rich:
+                out.append("".join(r.get("plain_text", "") for r in rich))
+            walk(b.get("children") or [])
+
+    walk(blocks)
+    return "\n".join(out)[:limit]
+
+
+class NotebookFiler:
+    def __init__(
+        self,
+        state,
+        writer_factory: Callable[[], object],
+        has_full_access: Callable[[], bool],
+        matcher=None,
+        quiet_seconds: int = 600,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.state = state
+        self.writer_factory = writer_factory
+        self.has_full_access = has_full_access
+        self.matcher = matcher  # ClaudeNotebookMatcher, or None to file only by choice
+        self.quiet_seconds = quiet_seconds
+        self.clock = clock
+
+    # --- which notebook -------------------------------------------------------------
+    def notebooks(self) -> dict[str, dict]:
+        """Name -> {source_id, rel_path}. Two notebooks with one name: the first by path."""
+        out: dict[str, dict] = {}
+        for nb in self.state.notebook_files():
+            out.setdefault(notebook_name(nb["rel_path"]), nb)
+        return out
+
+    def names(self) -> list[str]:
+        return sorted(self.notebooks(), key=str.lower)
+
+    def choose(self, doc, chosen: str | None, previous: str | None,
+               messages: list[str] | None = None) -> dict | None:
+        """The notebook to file the page into ({source_id, rel_path}), or None for a PDF."""
+        books = self.notebooks()
+        by_lower = {k.lower(): v for k, v in books.items()}
+        if chosen:
+            if chosen.strip().lower() == KEEP_PDF.lower():
+                return None
+            hit = by_lower.get(chosen.strip().lower())
+            if hit is None and messages is not None:
+                messages.append(f"{doc.title}: no notebook called {chosen!r}; sent as a PDF")
+            return hit
+        if previous == "":
+            return None  # sent as a PDF before (no notebook fitted): keep it that way
+        if previous:
+            hit = next((b for b in books.values() if b["rel_path"] == previous), None)
+            if hit:
+                return hit
+        if self.matcher is None:
+            return None
+        try:
+            name = self.matcher.match(doc.title, plain_text(doc.blocks), list(books))
+        except Exception as exc:  # noqa: BLE001 - a PDF still gets the page to the tablet
+            log.warning("matching %s to a notebook failed: %s", doc.title, exc)
+            return None
+        return books.get(name) if name else None
+
+    # --- writing ----------------------------------------------------------------------
+    def file(self, notebook: dict, images) -> Filed:
+        if not self.has_full_access():
+            raise Wait("connect Google Drive again with full access (status page, /drive) to "
+                       "file pages into notebooks")
+        writer = self.writer_factory()
+        drive_id = notebook["source_id"]
+        meta = writer.file_state(drive_id)
+        if meta.get("trashed"):
+            raise FilingError("the notebook is no longer on Drive")
+        if self.clock() - _ts(meta["modifiedTime"]) < self.quiet_seconds:
+            raise Wait("the notebook changed in the last few minutes")
+        data = writer.download(drive_id)
+        if hashlib.md5(data).hexdigest() != meta.get("md5Checksum"):
+            raise Wait("the notebook changed while it was read")
+        try:
+            new, page_ids = append_pages(data, list(images))
+        except RewriteError as exc:
+            raise FilingError(str(exc)) from exc
+        file_id = load_notebook(data).metadata.header.file_id
+        revision = writer.keep_revision(drive_id, meta["md5Checksum"])
+        latest = writer.file_state(drive_id)
+        if latest.get("md5Checksum") != meta.get("md5Checksum"):
+            raise Wait("the notebook changed while the pages were added")
+        writer.overwrite(drive_id, new)
+        log.info("filed %d page(s) at the end of %s", len(page_ids), notebook["rel_path"])
+        return Filed(notebook["rel_path"], drive_id, file_id, page_ids, revision)

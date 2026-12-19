@@ -403,6 +403,7 @@ Update the app (step 7), then on the **Configuration** tab:
 | `send_databases` | One database link per line (from 8.2). |
 | `send_inbox_page` | The inbox page link, or blank. |
 | `send_notes_page` | `true` adds the lined Notes page at the end of each PDF. |
+| `send_to_notebooks` | `false` (default). `true` files each sent page into a matching notebook, as new pages at its end, instead of a PDF. See "Filing sent pages into notebooks". Needs Drive connected with full access. |
 | `handwriting` | `true` sets the PDFs' text in your handwriting font (needs `handwriting_font`). |
 | `handwriting_font` | Drive link or file ID of the font from `inkbridge font-build`. Put the file in a folder InkBridge's service account can read, such as the Supernote Note folder. |
 | `clean_up` | `true` lets you clean up pages: a circled **c** in a page's bottom-right corner (or the **Clean up** box on its record) rewrites the page in your font, in place. Needs `handwriting_font` and Drive connected with full access. See "Clean up handwritten pages". |
@@ -453,6 +454,26 @@ handwriting.
 
 Each PDF records which Notion block sits where on each page, so your handwriting can come
 back as proposed edits (section 9).
+
+### Filing sent pages into notebooks
+
+With `send_to_notebooks: true`, a sent page goes inside a notebook instead of into
+**Document → InkBridge**: each printed page becomes a new page at the end of the notebook,
+with the printed page as its background, so you write on it like any other page.
+
+1. Turn the option on, restart, and connect Drive again with full access (open **/drive**).
+2. Databases in `send_databases` get a **Supernote notebook** column listing your notebooks.
+   Pick one per page, or **Keep as PDF**. Leave it empty and Claude picks the notebook that
+   clearly fits (from the names), or none, in which case the page goes out as a PDF.
+3. InkBridge adds the pages once the notebook has been quiet on Drive for
+   `clean_quiet_minutes`. Before it writes, it checks that nothing already in the notebook
+   would change, and pins Drive's copy of the notebook as it was (File → Manage versions in
+   Drive keeps it), so you can always go back.
+
+Your marks on filed pages become proposed edits, as on PDFs (section 9). Filed pages are
+Notion pages, so they don't sync back as notes. Editing the page in Notion files it again as
+new pages after the old ones, which stay (delete them on the tablet if you don't need them).
+Only Manta notebooks take filed pages; anything else gets a PDF.
 
 Check a page's look without sending it: `inkbridge pdf <page link> --out page.pdf` on any
 machine with `NOTION_TOKEN` set.

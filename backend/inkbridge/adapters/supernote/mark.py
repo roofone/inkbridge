@@ -73,3 +73,28 @@ def read_mark(data: bytes) -> list[MarkPage]:
             continue
         out.append(MarkPage(pdf_page=numbers[i], ink=ink_mask(img)))
     return out
+
+
+def read_filed(data: bytes, page_ids: set[str]) -> dict:
+    """Pen ink and background picture of pages InkBridge filed into a notebook (ADR 0014):
+    PAGEID -> (ink mask, background image or None). Read-only, like `read_mark`."""
+    from supernote.notebook import ImageConverter
+    from supernote.notebook.converter import VisibilityOverlay, build_visibility_overlay
+
+    from .append import page_background
+    from .loading import load_notebook
+
+    nb = load_notebook(data, policy="loose")
+    overlay = build_visibility_overlay(background=VisibilityOverlay.INVISIBLE)
+    conv = ImageConverter(nb)
+    out = {}
+    for i, page in enumerate(nb.pages):
+        if page.page_id not in page_ids:
+            continue
+        try:
+            img = conv.convert(i, overlay)
+        except Exception as exc:  # noqa: BLE001 - one bad page shouldn't hide the others
+            log.warning("filed page %d unreadable: %s", i + 1, exc)
+            continue
+        out[page.page_id] = (ink_mask(img), page_background(page))
+    return out

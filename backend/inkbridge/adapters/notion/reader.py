@@ -24,8 +24,12 @@ log = logging.getLogger(__name__)
 SEND_PROP = "Send to Supernote"
 SENT_PROP = "Sent to Supernote"
 SEND_SCHEMA = {SEND_PROP: {"checkbox": {}}, SENT_PROP: {"date": {}}}
-# Bookkeeping columns not worth paper: these two, and InkBridge's own sync columns.
-HIDDEN_PROPS = {*SEND_SCHEMA, "Sync key", "Content hash", "Transcription", "Synced at", "Page"}
+# With send_to_notebooks on (ADR 0014): which notebook a page goes into. Options are the
+# notebooks InkBridge knows, plus "Keep as PDF"; empty lets Claude pick.
+NOTEBOOK_PROP = "Supernote notebook"
+KEEP_PDF = "Keep as PDF"
+# Bookkeeping columns not worth paper: these, and InkBridge's own sync columns.
+HIDDEN_PROPS = {*SEND_SCHEMA, NOTEBOOK_PROP, "Sync key", "Content hash", "Transcription", "Synced at", "Page"}
 
 # Stop runaway pages (huge synced tables, endless nesting) from stalling a poll.
 MAX_BLOCKS = 3000
@@ -51,6 +55,7 @@ class Candidate:
     last_edited: str
     via: str  # "checkbox" or "inbox"
     has_sent_prop: bool = False
+    notebook: str | None = None  # the "Supernote notebook" choice, if any
 
 
 @dataclass
@@ -84,6 +89,16 @@ def page_title(page: dict) -> str:
         if prop.get("type") == "title":
             return plain(prop["title"]).strip() or "Untitled"
     return "Untitled"
+
+
+def notebook_choice(page: dict) -> str | None:
+    prop = page.get("properties", {}).get(NOTEBOOK_PROP) or {}
+    value = prop.get(prop.get("type")) if prop else None
+    if prop.get("type") == "select" and value:
+        return value.get("name") or None
+    if prop.get("type") == "rich_text":
+        return plain(value).strip() or None
+    return None
 
 
 def _prop_text(prop: dict) -> str:
@@ -153,13 +168,28 @@ class NotionReader:
         self._resolved[rid] = ds
         return ds
 
-    def ensure_send_schema(self, ref: str) -> list[str]:
-        """Add the checkbox and date columns if missing. Never touches other columns."""
+    def ensure_send_schema(self, ref: str, notebooks: list[str] | None = None) -> list[str]:
+        """Add the checkbox and date columns if missing, and with `notebooks` the "Supernote
+        notebook" choice with an option per notebook (options are only ever added). Never
+        touches other columns."""
         ds = self.data_source_id(ref)
         existing = self.client.data_sources.retrieve(data_source_id=ds)["properties"]
         missing = {k: v for k, v in SEND_SCHEMA.items() if k not in existing}
-        if missing:
-            self.client.data_sources.update(data_source_id=ds, properties=missing)
+        changes = dict(missing)
+        if notebooks is not None:
+            prop = existing.get(NOTEBOOK_PROP)
+            if prop is None or prop.get("type") == "select":
+                have = [o for o in ((prop or {}).get("select") or {}).get("options", [])]
+                known = {o["name"].lower() for o in have}
+                new = [n[:100] for n in [KEEP_PDF, *notebooks]
+                       if n[:100].lower() not in known and "," not in n]
+                if new:
+                    options = [{"name": o["name"]} for o in have] + [{"name": n} for n in new]
+                    changes[NOTEBOOK_PROP] = {"select": {"options": options}}
+                    if prop is None:
+                        missing[NOTEBOOK_PROP] = changes[NOTEBOOK_PROP]
+        if changes:
+            self.client.data_sources.update(data_source_id=ds, properties=changes)
         return sorted(missing)
 
     def ticked(self, ref: str) -> list[Candidate]:
@@ -180,7 +210,7 @@ class NotionReader:
                 out.append(
                     Candidate(
                         page["id"], page_title(page), page["last_edited_time"], "checkbox",
-                        SENT_PROP in page.get("properties", {}),
+                        SENT_PROP in page.get("properties", {}), notebook_choice(page),
                     )
                 )
             if not res.get("has_more"):
@@ -236,7 +266,7 @@ class NotionReader:
             out.append(
                 Candidate(
                     page["id"], page_title(page), page["last_edited_time"], "inbox",
-                    SENT_PROP in page.get("properties", {}),
+                    SENT_PROP in page.get("properties", {}), notebook_choice(page),
                 )
             )
         return out
