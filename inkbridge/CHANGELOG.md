@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.3
+
+- Restructure: a title that wraps onto a second row gets its date once, on the first row.
+- Restructure: the writer's own star (a tablet star) and drawings under two ruled lines tall
+  aren't kept as sketches; the notes already have the star.
+
 ## 0.18.2
 
 - Fix: a page holding a stroke record of a kind InkBridge can't read made a restructure
