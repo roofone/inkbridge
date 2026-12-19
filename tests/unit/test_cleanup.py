@@ -800,3 +800,21 @@ def test_a_keyword_the_tablet_saved_with_page_0_stays_on_its_page():
     out = load_notebook(replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
                                     marks={pid: PageMarks(keywords=[("Abacus", None)])}))
     assert sorted((k.page_number, k.keyword) for k in out.keywords) == [(1, "Abacus"), (2, "Abacus")]
+
+
+def test_a_keyword_on_no_page_is_left_alone_by_the_rewrite():
+    from inkbridge.adapters.supernote.loading import load_notebook
+    from inkbridge.adapters.supernote.rewrite import PageMarks
+
+    data = _notebook(3)
+    a = NotebookAuthor.from_notebook(load(io.BytesIO(data)), upgrade_signature=False)
+    a.add_keyword(0, "Orphan", rect=(900, 1100, 300, 80))
+    data = a.to_bytes().replace(b"<KEYWORDPAGE:1>", b"<KEYWORDPAGE:0>")
+    data = data.replace(b"KEYWORD_0001", b"KEYWORD_0000")  # the page is lost from the index too
+    nb = load_notebook(data)
+    assert nb.keywords[0].page_number == -1
+    pid = nb.pages[2].page_id  # the last page: its copy becomes the last page
+    st = [_line(300, 600, 800, 1)]
+    out = load_notebook(replace_ink(data, {pid: (st, S.render(st))}, keep_original=True,
+                                    marks={pid: PageMarks()}))
+    assert [(k.page_number, k.keyword) for k in out.keywords] == [(-1, "Orphan")]
