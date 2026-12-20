@@ -316,14 +316,22 @@ class CleanupPass:
             or (it.kind == "text" and it.drawn and big(box(it.drawn))))}
         # The transcriber saw more sketches than that (two small arrows, say): the biggest
         # other drawings start them, each away from the sketches already found.
+        def drawing(n):  # the drawn part: a drawing, or the arrow beside a written word
+            it = items[n]
+            return whole[n] if it.kind == "drawing" and it.strokes else (
+                box(it.drawn) if it.kind == "text" else None)
+
         def size(n):
-            b = whole[n]
+            b = drawing(n)
             return max(b[2] - b[0], b[3] - b[1])
 
-        smaller = sorted((n for n, it in enumerate(items) if it.kind == "drawing" and it.strokes
-                          and n not in seeds and whole[n] is not None and size(n) > step
-                          and not any(_overlap(whole[n], st) > 0.5 for st in stars)),
+        smaller = sorted((n for n in range(len(items)) if n not in seeds
+                          and drawing(n) is not None and size(n) > step
+                          and not any(_overlap(drawing(n), st) > 0.5 for st in stars)),
                          key=size, reverse=True)
+        log.info("restructure sketches: %d seen, %d big; items %s", drawn_sketches, len(seeds),
+                 [(it.kind, it.text[:12], [round(v) for v in whole[n]] if whole[n] else None,
+                   len(it.drawn)) for n, it in enumerate(items)])
         for n in smaller:
             if len(seeds) >= drawn_sketches:
                 break

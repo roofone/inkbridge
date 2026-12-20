@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.5
+
+- Restructure also keeps a small sketch whose arrow Claude reads as part of the word it points
+  to; the clean-up log lists what it read as sketches.
+
 ## 0.19.4
 
 - Restructure keeps small sketches too (two short arrows, say) when the transcriber saw a
