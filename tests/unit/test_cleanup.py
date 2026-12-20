@@ -1014,3 +1014,34 @@ def test_a_ticked_box_on_a_done_page_redoes_it_read_afresh(publisher):
     assert Fresh.calls == 1
     assert state.page_text(key, h) == "# Page 1\n\nread again"
     assert state.pending_cleanups() == []
+
+
+class LinkedSketchLabeller(SketchLabeller):
+    """As SketchLabeller, plus a small link stroke inside the sketch that Claude calls a mark."""
+
+    def label(self, png, transcript):
+        return [*super().label(png, transcript), {"ids": [3], "kind": "mark"}]
+
+
+def test_a_sketch_keeps_its_words_and_links_as_drawn(monkeypatch):
+    from inkbridge.sync import cleanup
+
+    monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
+    written = []
+    real = cleanup.text_to_strokes
+    monkeypatch.setattr(cleanup, "text_to_strokes",
+                        lambda text, *a, **k: written.append(text) or real(text, *a, **k))
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _tall(900, 1200, 1700, 2), _line(1000, 1300, 1200, 3),
+          _line(930, 1350, 990, 4)]
+    a.add_page(background="ruled", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    nb = load(io.BytesIO(a.to_bytes()))
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller = LinkedSketchLabeller(reply="# The plan\n- one point (?)")
+    p.line_rules, p.tidy = 1, True
+    strokes, _, _ = p._write(nb, 0, "the plan (?)\nTop", FONT, style="restructure")
+    shapes = {tuple(round(x - s.points[0][0]) for x, _ in s.points) for s in strokes}
+    for kept in st[1:]:  # the drawing, its word and the link, as the writer drew them
+        assert tuple(round(x - kept.points[0][0]) for x, _ in kept.points) in shapes
+    assert written and "(?)" not in written[0]  # unsure words go to "Check words" instead

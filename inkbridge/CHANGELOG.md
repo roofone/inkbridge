@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.2
+
+- Clean pages no longer show " (?)" after unsure words; those words stay listed in the
+  record's "Check words" column (now also refreshed when a clean-up is redone).
+- Restructure keeps each sketch exactly as drawn, its words included, and keeps the small
+  strokes inside it (such as a line linking two circled words).
+
 ## 0.19.1
 
 - Ticking "Clean up" or "Restructure" again on a page that was already cleaned redoes it: the

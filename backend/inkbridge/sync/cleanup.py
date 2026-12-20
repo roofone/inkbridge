@@ -168,6 +168,13 @@ class CleanupPass:
         if t is None:
             return None
         self.state.save_page_text(req["sync_key"], req["content_hash"], t.markdown)
+        check = getattr(self.publisher, "set_check_words", None)
+        if check is not None:  # the record lists the words this reading was unsure of
+            before = self.state.get(req["sync_key"])
+            current = self.publisher.last_edited(req["notion_page_id"])
+            edited = check(req["notion_page_id"], t.markdown)
+            if before and before.notion_last_edited == current:
+                self.state.set_last_edited(req["sync_key"], edited)
         return t.markdown
 
     def _notion_requests(self, out: CleanupSummary) -> None:
@@ -204,6 +211,7 @@ class CleanupPass:
         Claude, written top to bottom, its headings made the tablet's titles and the keywords
         Claude picks added."""
         own = page_marks(nb, index)
+        text = _drop_unsure(text)  # unsure words are listed in Notion ("Check words") instead
         original = text
         if style == "restructure":
             scan = Image.open(io.BytesIO(render_page_png(nb, index)))
@@ -219,7 +227,7 @@ class CleanupPass:
                     text = reorganise(text, max_lines=room or 30, **extra)
                 except (ValueError, KeyError, TypeError) as exc:
                     raise LayoutError(f"couldn't reorganise the notes: {exc}") from exc
-                text, keywords = split_keywords(text)
+                text, keywords = split_keywords(_drop_unsure(text))
             placed: list = []
             stars: list = []
             strokes, image = text_to_strokes(text, font, size=round(76 * self.line_rules),
@@ -262,7 +270,7 @@ class CleanupPass:
     def _sketches(self, nb, index: int, scan, text: str, font: bytes, step: float,
                   rules: int) -> tuple[list[tuple[tuple, list[Stroke]]], list[str]]:
         """For a restructure: the page's sketches (arrows, shapes, circled and linked words),
-        each redrawn where it is ((box, strokes), its words in the font), and the words that
+        each as drawn ((box, strokes), its words in the writer's hand), and the words that
         belong to them, which the restructured text leaves out. Small marks beside a line
         (a star, an underline, a tick) aren't sketches: the text has them already. None when
         Claude can't read the layout, or they'd leave too little room for the notes."""
@@ -329,11 +337,22 @@ class CleanupPass:
                     break
                 if changed:
                     break
+        # A small stroke inside a sketch (the line linking two circles) belongs to it, even
+        # when Claude calls it a mark; marks beside the text lines stay out.
+        for g in groups:
+            gb = box_of(whole, sorted(g))
+            for n, it in enumerate(items):
+                if it.kind == "mark" and whole[n] is not None and not any(
+                        _overlap(whole[n], st) > 0.5 for st in stars) \
+                        and _overlap(whole[n], gb) > 0.8:
+                    g.add(n)
         out, words = [], []
         for g in sorted(groups, key=lambda g: box_of(whole, sorted(g))[1]):
             members = [items[n] for n in sorted(g)]
             words += [it.text.strip() for it in members if it.kind == "text"]
-            strokes, _ = relayout(ink, members, font, scan, tidy=False)
+            # kept as drawn, words too: redrawing them in the font lost strokes around them
+            keep = sorted({i for it in members for i in it.strokes + it.drawn + it.box})
+            strokes = [ink[i] for i in keep]
             if strokes:
                 sb = [stroke_box(s) for s in strokes]
                 out.append((box_of(sb, range(len(sb))), strokes))
@@ -629,6 +648,14 @@ def _star_pixels(page) -> list[tuple]:
             ys = [a / SCALE for a in n[0::2]]
             out.append((min(xs), min(ys), max(xs), max(ys)))
     return out
+
+
+_UNSURE_MARK = re.compile(r" ?\(\?\)")
+
+
+def _drop_unsure(text: str) -> str:
+    """The text without its " (?)" marks: the clean page reads as plain notes."""
+    return _UNSURE_MARK.sub("", text)
 
 
 def _overlap(a, b) -> float:
