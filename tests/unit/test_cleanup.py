@@ -1093,3 +1093,32 @@ def test_a_small_drawing_the_transcriber_calls_a_sketch_is_kept(monkeypatch):
 
     assert run("the plan\n[sketch: an arrow up to Top]\nTop")  # kept as drawn
     assert not run("the plan\nTop")  # not a sketch to the transcriber: written as text
+
+
+class ArrowWordLabeller(SketchLabeller):
+    """The small arrow read as part of the word it points to (a text item's drawn stroke)."""
+
+    def label(self, png, transcript):
+        return [{"ids": [0], "kind": "text", "text": "the plan"},
+                {"ids": [1, 2], "kind": "text", "text": "Top", "mixed": [1]}]
+
+    def drawn(self, png):
+        return [0]
+
+
+def test_a_small_arrow_drawn_beside_a_word_is_kept_when_it_is_a_sketch(monkeypatch):
+    from inkbridge.sync import cleanup
+
+    monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _slant((900, 1300), (1060, 1180), 2),
+          _line(1080, 1180, 1200, 3)]
+    a.add_page(background="ruled", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    nb = load(io.BytesIO(a.to_bytes()))
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller = ArrowWordLabeller(reply="# The plan")
+    p.line_rules, p.tidy = 1, True
+    strokes, _, _ = p._write(nb, 0, "the plan\n[sketch: an arrow up to Top]\nTop", FONT,
+                             style="restructure")
+    assert any(len(s.points) == len(st[1].points) for s in strokes)
