@@ -1045,3 +1045,22 @@ def test_a_sketch_keeps_its_words_and_links_as_drawn(monkeypatch):
     for kept in st[1:]:  # the drawing, its word and the link, as the writer drew them
         assert tuple(round(x - kept.points[0][0]) for x, _ in kept.points) in shapes
     assert written and "(?)" not in written[0]  # unsure words go to "Check words" instead
+
+
+
+def test_a_link_between_two_sketches_joins_them():
+    from inkbridge.rendering.relayout import Item
+    from inkbridge.sync.cleanup import _join_links
+
+    items = [Item("drawing", [0]), Item("text", [1], "New"), Item("drawing", [2]),
+             Item("drawing", [3]), Item("mark", [4]), Item("drawing", [5])]
+    whole = [(100, 100, 600, 500),     # arrows (one sketch)
+             (120, 560, 260, 640),     # a circled word under it, in the first sketch
+             (300, 760, 700, 900),     # circles (another sketch)
+             (240, 630, 320, 770),     # the line linking the word to the circles
+             (1700, 2300, 1800, 2400),  # the corner mark
+             (1000, 100, 1100, 150)]    # something far off
+    groups = _join_links(items, whole, [{0, 1}, {2}], [], 100.0)
+    assert groups == [{0, 1, 2, 3}]
+    star = (230, 620, 330, 780)  # the same stroke over the writer's star stays out
+    assert _join_links(items, whole, [{0, 1}, {2}], [star], 100.0) == [{0, 1}, {2}]

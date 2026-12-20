@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.3
+
+- Restructure: a stroke that links two sketches (a line from one circled word to another)
+  is kept, and the sketches it links stay together as drawn.
+
 ## 0.19.2
 
 - Clean pages no longer show " (?)" after unsure words; those words stay listed in the

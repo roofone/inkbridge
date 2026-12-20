@@ -337,15 +337,7 @@ class CleanupPass:
                     break
                 if changed:
                     break
-        # A small stroke inside a sketch (the line linking two circles) belongs to it, even
-        # when Claude calls it a mark; marks beside the text lines stay out.
-        for g in groups:
-            gb = box_of(whole, sorted(g))
-            for n, it in enumerate(items):
-                if it.kind == "mark" and whole[n] is not None and not any(
-                        _overlap(whole[n], st) > 0.5 for st in stars) \
-                        and _overlap(whole[n], gb) > 0.8:
-                    g.add(n)
+        groups = _join_links(items, whole, groups, stars, step)
         out, words = [], []
         for g in sorted(groups, key=lambda g: box_of(whole, sorted(g))[1]):
             members = [items[n] for n in sorted(g)]
@@ -656,6 +648,27 @@ _UNSURE_MARK = re.compile(r" ?\(\?\)")
 def _drop_unsure(text: str) -> str:
     """The text without its " (?)" marks: the clean page reads as plain notes."""
     return _UNSURE_MARK.sub("", text)
+
+
+def _join_links(items, whole, groups: list[set[int]], stars, step: float) -> list[set[int]]:
+    """Sketch groups with the strokes no sketch took that lie inside one, or reach from one
+    sketch to another (the line linking two circled words): those join the sketches they touch
+    into one. Text items and the writer's star stay out."""
+    pad = 0.25 * step
+    for n, it in enumerate(items):
+        b = whole[n]
+        if it.kind == "text" or b is None or any(n in g for g in groups) \
+                or any(_overlap(b, st) > 0.5 for st in stars):
+            continue
+        touch, inside = [], False
+        for g in groups:
+            gb = box_of(whole, sorted(g))
+            if _overlap(b, (gb[0] - pad, gb[1] - pad, gb[2] + pad, gb[3] + pad)) > 0:
+                touch.append(g)
+                inside = inside or _overlap(b, gb) > 0.8
+        if len(touch) > 1 or inside:
+            groups = [g for g in groups if g not in touch] + [set().union(*touch) | {n}]
+    return groups
 
 
 def _overlap(a, b) -> float:
