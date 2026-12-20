@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.6
+
+- Restructure keeps two small drawings side by side (a pair of arrows) as a sketch, with the
+  words around them, even when the transcriber didn't call them one.
+
 ## 0.19.5
 
 - Restructure also keeps a small sketch whose arrow Claude reads as part of the word it points
