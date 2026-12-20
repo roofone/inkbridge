@@ -592,6 +592,14 @@ class NotionPublisher:
         )
         return self.last_edited(notion_page_id)
 
+    def set_check_words(self, notion_page_id: str, markdown: str) -> str:
+        """Fill "Check words" from a new reading of the page; returns the new last-edited time."""
+        self.client.pages.update(
+            page_id=notion_page_id,
+            properties={"Check words": _text(", ".join(unsure_words(markdown)))},
+        )
+        return self.last_edited(notion_page_id)
+
     def untick_clean(self, notion_page_id: str) -> str:
         self.client.pages.update(
             page_id=notion_page_id,
