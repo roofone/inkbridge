@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.4
+
+- Restructure keeps small sketches too (two short arrows, say) when the transcriber saw a
+  sketch there; before, only drawings two ruled lines tall were kept and the rest became text.
+
 ## 0.19.3
 
 - Restructure: a stroke that links two sketches (a line from one circled word to another)

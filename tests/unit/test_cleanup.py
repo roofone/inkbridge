@@ -1064,3 +1064,32 @@ def test_a_link_between_two_sketches_joins_them():
     assert groups == [{0, 1, 2, 3}]
     star = (230, 620, 330, 780)  # the same stroke over the writer's star stays out
     assert _join_links(items, whole, [{0, 1}, {2}], [star], 100.0) == [{0, 1}, {2}]
+
+
+def _slant(a, b, seq):
+    n = 40
+    pts = [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(n + 1)]
+    ring = [(x - 2.0, y - 2.0) for x, y in pts] + [(x + 2.0, y + 2.0) for x, y in pts[::-1]]
+    return S.make_stroke(pts, ring, 4, seq)
+
+
+def test_a_small_drawing_the_transcriber_calls_a_sketch_is_kept(monkeypatch):
+    from inkbridge.sync import cleanup
+
+    monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _slant((900, 1300), (1060, 1180), 2),
+          _line(1080, 1180, 1200, 3)]
+    a.add_page(background="ruled", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    nb = load(io.BytesIO(a.to_bytes()))
+
+    def run(transcript):
+        p = CleanupPass.__new__(CleanupPass)
+        p.labeller = SketchLabeller(reply="# The plan")
+        p.line_rules, p.tidy = 1, True
+        strokes, _, _ = p._write(nb, 0, transcript, FONT, style="restructure")
+        return any(len(s.points) == len(st[1].points) for s in strokes)
+
+    assert run("the plan\n[sketch: an arrow up to Top]\nTop")  # kept as drawn
+    assert not run("the plan\nTop")  # not a sketch to the transcriber: written as text
