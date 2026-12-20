@@ -1122,3 +1122,26 @@ def test_a_small_arrow_drawn_beside_a_word_is_kept_when_it_is_a_sketch(monkeypat
     strokes, _, _ = p._write(nb, 0, "the plan\n[sketch: an arrow up to Top]\nTop", FONT,
                              style="restructure")
     assert any(len(s.points) == len(st[1].points) for s in strokes)
+
+
+def test_two_small_arrows_side_by_side_are_a_sketch(monkeypatch):
+    from inkbridge.sync import cleanup
+
+    monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
+
+    class TwoArrows(SketchLabeller):
+        def label(self, png, transcript):
+            return [{"ids": [0], "kind": "text", "text": "the plan"},
+                    {"ids": [1], "kind": "drawing"}, {"ids": [2], "kind": "drawing"}]
+
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _slant((900, 1300), (1060, 1160), 2),
+          _slant((900, 1360), (1060, 1460), 3)]
+    a.add_page(background="ruled", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    nb = load(io.BytesIO(a.to_bytes()))
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller = TwoArrows(reply="# The plan")
+    p.line_rules, p.tidy = 1, True
+    strokes, _, _ = p._write(nb, 0, "the plan", FONT, style="restructure")  # no [sketch:]
+    assert sum(len(s.points) == len(st[1].points) for s in strokes) == 2
