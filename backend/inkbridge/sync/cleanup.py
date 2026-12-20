@@ -285,7 +285,8 @@ class CleanupPass:
             return [], []
         boxes = [stroke_box(s) for s in ink]
         clusters = [box_of(boxes, c) for c in group(ink, rules=ruled_lines(scan))]
-        if not any(c[3] - c[1] > 2 * step for c in clusters):
+        drawn_sketches = len(_SKETCH_LINE.findall(text))  # sketches the transcriber saw
+        if not drawn_sketches and not any(c[3] - c[1] > 2 * step for c in clusters):
             return [], []  # nothing drawn that big: no need to ask Claude
         try:
             items = read_layout(ink, scan, text, self.labeller)
@@ -313,6 +314,21 @@ class CleanupPass:
         seeds = {n for n, it in enumerate(items) if it.kind != "mark" and (
             (it.kind == "drawing" and it.strokes and big(whole[n]))
             or (it.kind == "text" and it.drawn and big(box(it.drawn))))}
+        # The transcriber saw more sketches than that (two small arrows, say): the biggest
+        # other drawings start them, each away from the sketches already found.
+        def size(n):
+            b = whole[n]
+            return max(b[2] - b[0], b[3] - b[1])
+
+        smaller = sorted((n for n, it in enumerate(items) if it.kind == "drawing" and it.strokes
+                          and n not in seeds and whole[n] is not None and size(n) > step
+                          and not any(_overlap(whole[n], st) > 0.5 for st in stars)),
+                         key=size, reverse=True)
+        for n in smaller:
+            if len(seeds) >= drawn_sketches:
+                break
+            if not any(near(whole[m], whole[n]) for m in seeds):
+                seeds.add(n)
         if not seeds:
             return [], []
         groups = [{n} for n in sorted(seeds)]
@@ -642,6 +658,7 @@ def _star_pixels(page) -> list[tuple]:
     return out
 
 
+_SKETCH_LINE = re.compile(r"^\[sketch:", re.MULTILINE)
 _UNSURE_MARK = re.compile(r" ?\(\?\)")
 
 
