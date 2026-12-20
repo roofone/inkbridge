@@ -286,8 +286,8 @@ class CleanupPass:
         boxes = [stroke_box(s) for s in ink]
         clusters = [box_of(boxes, c) for c in group(ink, rules=ruled_lines(scan))]
         drawn_sketches = len(_SKETCH_LINE.findall(text))  # sketches the transcriber saw
-        if not drawn_sketches and not any(c[3] - c[1] > 2 * step for c in clusters):
-            return [], []  # nothing drawn that big: no need to ask Claude
+        if not drawn_sketches and not any(c[3] - c[1] > 1.2 * step for c in clusters):
+            return [], []  # nothing taller than a written line: no need to ask Claude
         try:
             items = read_layout(ink, scan, text, self.labeller)
         except (LayoutError, ValueError, KeyError, TypeError) as exc:
@@ -336,6 +336,19 @@ class CleanupPass:
             if len(seeds) >= drawn_sketches:
                 break
             if not any(near(whole[m], whole[n]) for m in seeds):
+                seeds.add(n)
+
+        # Two drawings side by side (a pair of arrows, say) make a sketch whatever their size;
+        # flat strokes (underlines) and the star don't count.
+        def solid(n):
+            b = drawing(n)
+            return b is not None and min(b[2] - b[0], b[3] - b[1]) > 0.4 * step \
+                and not any(_overlap(b, st) > 0.5 for st in stars)
+
+        for n in smaller:
+            if n not in seeds and solid(n) and any(
+                    m != n and solid(m) and items[m].kind == "drawing"
+                    and _close(drawing(n), drawing(m), step) for m in range(len(items))):
                 seeds.add(n)
         if not seeds:
             return [], []
@@ -673,6 +686,12 @@ _UNSURE_MARK = re.compile(r" ?\(\?\)")
 def _drop_unsure(text: str) -> str:
     """The text without its " (?)" marks: the clean page reads as plain notes."""
     return _UNSURE_MARK.sub("", text)
+
+
+def _close(a, b, step: float) -> bool:
+    """Within a ruled line of each other, across or down the page."""
+    return (a[0] - step < b[2] and b[0] - step < a[2]
+            and a[1] - step < b[3] and b[1] - step < a[3])
 
 
 def _join_links(items, whole, groups: list[set[int]], stars, step: float) -> list[set[int]]:
