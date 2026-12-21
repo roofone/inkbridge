@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.9
+
+- Transcription: a hooked arrow ("↳") or an indented line is written as a sub-item of the line
+  above, not as a follow-up arrow.
+
 ## 0.19.8
 
 - Restructure: an item moved under Actions, Decisions or Open questions keeps its sub-bullets
