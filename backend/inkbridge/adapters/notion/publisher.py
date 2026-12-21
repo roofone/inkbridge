@@ -25,7 +25,7 @@ SCHEMA = {
     "Transcription": {"select": {}},
     "Synced at": {"date": {}},
     "Highlights": {"rich_text": {}},
-    # Words the transcriber wasn't sure of (written "word (?)"), to check against the page.
+    # Words the transcriber wasn't sure of (written "word [?]"), to check against the page.
     "Check words": {"rich_text": {}},
     # Meeting-note margin symbols (actions are checkboxes and go to the Tasks database).
     "Decisions": {"rich_text": {}},
@@ -46,11 +46,11 @@ RESTRUCTURE_COLUMN = "Restructure"
 ORIGINAL_COLUMN = "Original"
 # Notion's single-part upload limit; a bigger notebook isn't archived, so isn't cleaned.
 MAX_UPLOAD = 20 * 1024 * 1024
-_UNSURE = re.compile(r"([\w'’-]+(?:\s[\w'’-]+)?)\s\(\?\)")
+_UNSURE = re.compile(r"([\w'’-]+(?:\s[\w'’-]+)?)\s(?:\[\?\]|\(\?\))")
 
 
 def unsure_words(markdown: str) -> list[str]:
-    """Each word the transcriber marked " (?)", once, in page order."""
+    """Each word the transcriber marked " [?]" (older pages: " (?)"), once, in page order."""
     return list(dict.fromkeys(m.group(1).split()[-1] for m in _UNSURE.finditer(markdown or "")))
 
 
