@@ -168,6 +168,7 @@ def lines_from_markdown(markdown: str) -> list[Line]:
         s = re.sub(r"^[-*•]\s+\[[xX]\]\s+", "[x] ", s)
         s = re.sub(r"^[-*•]\s+(?=[◆?→↳]\s)", "", s)  # margin symbols stand on their own
         s = re.sub(r"^[-*•]\s+", "- ", s)
+        s = s.replace("◆", "*", 1) if s.startswith("◆ ") else s
         s = s.replace("◆", "<>").replace("→", "->")
         s = re.sub(r"</?u>", "", s)
         strong = bool(re.fullmatch(r"\*\*[^*].*\*\*|__[^_].*__", s))

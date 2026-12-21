@@ -84,8 +84,13 @@ def test_lines_from_markdown_drops_markup():
     )
     assert [(ln.text, ln.scale) for ln in lines] == [
         ("Title", 1.3), ("", 1.0), ("- Ship it", 1.0), ("[ ] call Sam", 1.0),
-        ("[x] done", 1.0), ("<> keep demo", 1.0),
+        ("[x] done", 1.0), ("* keep demo", 1.0),
     ]
+
+
+def test_a_decision_is_drawn_with_the_asterisk_written_in_the_margin():
+    lines = hs.lines_from_markdown("- ◆ ship it *today*\n- odd ◆ in text\n")
+    assert [ln.text for ln in lines] == ["* ship it today", "- odd <> in text"]
 
 
 def test_text_becomes_strokes_that_draw_the_text():
