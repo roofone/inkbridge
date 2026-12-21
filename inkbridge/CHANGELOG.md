@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.7
+
+- Restructure: actions keep the writer's words, with an owner or due date only when the notes
+  give one (no "?:" placeholder, no added verb); one TL;DR line on every page with three or
+  more points, and no separate summary line; "(misspelled)" works like "(sp)".
+
 ## 0.19.6
 
 - Restructure keeps two small drawings side by side (a pair of arrows) as a sketch, with the
