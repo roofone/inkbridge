@@ -3,7 +3,7 @@
 ## `meeting-margin.png`
 
 A lined page with a narrow left margin column for meeting notes, sized for the A5 X2 Manta
-(1920 × 2560, grayscale). Put the margin symbols in the column: □ action, ◆ decision, ? open
+(1920 × 2560, grayscale). Put the margin symbols in the column: □ action, * decision, ? open
 question, → follow-up or person. See "Meeting notes (margin symbols)" in
 [DEPLOYMENT.md](../DEPLOYMENT.md).
 

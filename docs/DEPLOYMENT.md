@@ -222,7 +222,7 @@ Each synced page gets these columns, filled from the tablet:
 | Starred (checkbox) | A five-pointed star drawn on the page |
 | Page title | The first heading you marked (lasso, **Heading**), else the first written heading |
 | Highlights (text) | Passages next to a hand-drawn star |
-| Decisions, Open questions, Follow-ups (text) | Items marked ◆, ? or → in the left margin |
+| Decisions, Open questions, Follow-ups (text) | Items marked \* (or ◆), ? or → in the left margin |
 
 Adding a keyword, drawing a star, or moving a notebook updates these columns on the next poll
 without transcribing the page again. Commas in keywords become spaces (Notion doesn't allow
@@ -236,8 +236,8 @@ them in tags). If you edited a page in Notion, InkBridge leaves it alone and log
   database (created next to the pages database, like Notebooks), linked to its page. Ticking the
   box on the tablet ticks **Done**. Ticking it in Notion is never undone by a sync, and deleting
   a checkbox on the tablet leaves its row alone.
-- **Meeting notes (margin symbols).** In the left margin, mark an item with □ (action), ◆
-  (decision), ? (open question) or → (follow-up or person); leave plain notes unmarked. Items
+- **Meeting notes (margin symbols).** In the left margin, mark an item with □ (action), \*
+  (decision; a diamond also works), ? (open question) or → (follow-up or person); leave plain notes unmarked. Items
   can come in any order. An action is a checkbox (so a Tasks row, as above). Decisions, open
   questions and follow-ups keep their symbol on the page and are listed, one per line, in the
   page's **Decisions**, **Open questions** and **Follow-ups** columns. A page with any of these

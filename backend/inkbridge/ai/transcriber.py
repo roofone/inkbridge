@@ -33,7 +33,8 @@ Rules:
   beside a line is a checkbox for that line too.
 - Meeting notes may have a symbol in the left margin (or at the very start of a line) that
   marks the item beside it. Write each marked item as its own list item that starts with the
-  symbol: a filled or outlined diamond means a decision, write "- ◆ text"; a question mark
+  symbol: an asterisk (a few short crossing strokes, no outline) or a diamond means a decision,
+  write "- ◆ text"; a question mark
   means an open question, write "- ? text"; an arrow means a follow-up or a person, write
   "- → text". An item can run over several lines: join them into one line. Lines without a
   margin symbol are plain notes: transcribe them as usual.
@@ -41,7 +42,8 @@ Rules:
   above it: write "  - ↳ text". It is not a follow-up arrow.
 - Keep emphasis: underlined words as <u>text</u>, and words the writer boxed, circled, or wrote
   heavier as **text**.
-- A hand-drawn five-pointed star marks the passage beside it as important. Don't transcribe the
+- A hand-drawn five-pointed star (an outlined star shape, not an asterisk in the margin column)
+  marks the passage beside it as important. Don't transcribe the
   star itself; start the first line of that passage with "⭐ ".
 - Check digits carefully, especially in dates and numbers. A handwritten date is usually
   recent: today is {today}, so a year that reads one off from this year is likely this year.
