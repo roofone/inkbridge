@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.10
+
+- Transcription: the sub-item rule covers only a line starting with "↳" (the wider "indented
+  line" rule made the page title go missing or move).
+
 ## 0.19.9
 
 - Transcription: a hooked arrow ("↳") or an indented line is written as a sub-item of the line
