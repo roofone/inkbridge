@@ -136,12 +136,12 @@ class Watcher:
             self.state.set_meta(send_last_errors=str(exc)[:1000], send_last_at=_now())
             return [f"Send to Supernote: {exc}"]
         self.state.set_meta(send_auth=None)
-        if s.sent or s.updated or s.versioned or s.removed or s.errors or s.filed or s.waiting:
+        if s.sent or s.updated or s.versioned or s.removed or s.errors or s.filed or s.waiting or s.trashed:
             log.info(
-                "send: sent=%d updated=%d new-version=%d filed=%d waiting=%d unchanged=%d "
-                "removed=%d errors=%d",
-                s.sent, s.updated, s.versioned, s.filed, s.waiting, s.unchanged, s.removed,
-                s.errors,
+                "send: sent=%d updated=%d new-version=%d filed=%d waiting=%d trashed=%d "
+                "unchanged=%d removed=%d errors=%d",
+                s.sent, s.updated, s.versioned, s.filed, s.waiting, s.trashed, s.unchanged,
+                s.removed, s.errors,
             )
         return [f"Send to Supernote: {m}" for m in s.messages]
 

@@ -143,6 +143,8 @@ class NotionReader:
     def __init__(self, client) -> None:
         self.client = client
         self._resolved: dict[str, str] = {}
+        # From the last inbox read: page ID -> inbox blocks that only link to it.
+        self._links: dict[str, list[str]] = {}
 
     @classmethod
     def from_token(cls, token: str) -> NotionReader:
@@ -236,19 +238,28 @@ class NotionReader:
         reported in ``errors`` instead of stopping the whole inbox. Without ``errors`` it raises.
         """
         ids: list[str] = []
+        self._links = {}
         for b in self._children(notion_id(ref)):
             t = b["type"]
             if t == "child_page":
-                ids.append(b["id"])
+                ids.append(b["id"])  # a page inside the inbox: never removed
             elif t == "link_to_page" and b[t].get("type") == "page_id":
                 ids.append(b[t]["page_id"])
+                self._links.setdefault(b[t]["page_id"], []).append(b["id"])
             else:
                 data = b.get(t)
                 rich = data.get("rich_text", []) if isinstance(data, dict) else []
+                found = []
                 for r in rich:
                     m = r.get("mention") or {}
                     if r.get("type") == "mention" and m.get("type") == "page":
-                        ids.append(m["page"]["id"])
+                        found.append(m["page"]["id"])
+                ids.extend(found)
+                # A line holding one page mention and nothing else is that page's link.
+                rest = "".join(r.get("plain_text", "") for r in rich
+                               if r.get("type") != "mention").strip()
+                if len(found) == 1 and not rest and not b.get("has_children"):
+                    self._links.setdefault(found[0], []).append(b["id"])
         out, seen = [], set()
         for pid in ids:
             if pid in seen:
@@ -270,6 +281,16 @@ class NotionReader:
                 )
             )
         return out
+
+    def unlink(self, page_id: str) -> int:
+        """Delete the inbox lines that only link to this page (as read by the last `inbox`
+        call); the page itself is untouched. A sub-page of the inbox, or a mention inside
+        other text, stays. Returns how many lines went."""
+        gone = 0
+        for block_id in self._links.pop(page_id, []):
+            self.client.blocks.delete(block_id=block_id)
+            gone += 1
+        return gone
 
     # --- reading a page ---------------------------------------------------------------
     def fetch(self, page_id: str) -> PageDoc:

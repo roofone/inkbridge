@@ -42,6 +42,10 @@ records. When the notebook's md5 changes, the annotation pass reads the ink on i
 pages (pen layers, background hidden) against the background picture, and the rest of Phase 4
 (proposed edits, auto-apply, undo) works unchanged.
 
+**Leftover PDFs** (0.20.0). Once a page is filed, its earlier PDFs in InkBridge's folder go to
+the Drive trash (recoverable for 30 days), except any with a `.mark` (the owner's
+handwriting) or when the service account can't list the folder; those stay.
+
 ## Consequences
 
 - The option needs the full `drive` scope, like clean-up; /drive asks for it when either is on.

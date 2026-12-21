@@ -198,6 +198,7 @@ def build_outbox(s: Settings, state):
         notes_page=s.send_notes_page,
         render=_render_with(handwriting_font_loader(s)),
         filer=build_filer(s, state) if s.send_to_notebooks else None,
+        clear_inbox=s.send_clear_inbox,
     )
 
 

@@ -375,3 +375,25 @@ def test_font_loader_off_and_bad_file(tmp_path):
     good.write_bytes(_test_font())
     loaded = handwriting_font_loader(Settings(handwriting=True, handwriting_font=str(good)))()
     assert loaded and loaded[:4] == b"OTTO"
+
+
+def test_unlink_removes_only_lines_that_just_link_the_page():
+    n = FakeNotion()
+    deleted = []
+    n.blocks.delete = lambda block_id: deleted.append(block_id)
+    n.children["01234567-89ab-4cde-f012-3456789abcde"] = n.children["inbox"] + [
+        {"id": "z", "type": "paragraph", "has_children": False, "paragraph": {"rich_text": [
+            {"type": "mention", "plain_text": "P4",
+             "mention": {"type": "page", "page": {"id": "p4"}}}]}},
+        {"id": "w", "type": "paragraph", "has_children": False, "paragraph": {"rich_text": [
+            {"type": "text", "plain_text": "read "},
+            {"type": "mention", "plain_text": "P5",
+             "mention": {"type": "page", "page": {"id": "p5"}}}]}},
+    ]
+    r = NotionReader(n)
+    r.inbox("0123456789ab4cdef0123456789abcde")
+    assert r.unlink("c1") == 0  # a sub-page of the inbox stays
+    assert r.unlink("p2") == 1 and deleted == ["x"]  # the link_to_page line
+    assert r.unlink("p4") == 1 and deleted[-1] == "z"  # a line holding only the mention
+    assert r.unlink("p5") == 0  # a mention inside other text stays
+    assert r.unlink("p3") == 0  # shares its line with another mention
