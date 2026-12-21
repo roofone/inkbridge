@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.16
+
+- Restructure: a title highlight or keyword box over a word inside a line is placed with the
+  handwriting font's own letter widths, so it lines up with the word.
+
 ## 0.19.15
 
 - Restructure: a heading word left in its sentence gets its tablet title there even when the
