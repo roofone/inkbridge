@@ -1198,3 +1198,18 @@ def test_sketches_that_dont_fit_are_dropped_smallest_kept_first(monkeypatch):
     sketches, _ = p._sketches(nb, 0, Image.open(io.BytesIO(render_page_png(nb, 0))),
                               "the plan\n[sketch: a]\n[sketch: b]", FONT, 100.0, 20)
     assert len(sketches) == 1 and sketches[0][0][1] >= 1900  # only the short one fits
+
+
+def test_a_heading_word_left_in_its_sentence_keeps_its_tablet_title_there():
+    from inkbridge.adapters.supernote.rewrite import PageMarks
+    from inkbridge.sync.cleanup import _tablet_headings
+
+    own = PageMarks(titles=[((900, 350, 1370, 490), 2)])
+    transcript = "Test 7\n\nThis is a heading:\n## Bottel\n\nKeyword: arrows"
+    text = "- This is a heading: Bottle"
+    placed = [(None, "Test 7", (100, 100, 400, 180)), (None, text, (100, 300, 100 + 30 * len(text), 380))]
+    (n, box), = _tablet_headings(transcript, own, 2560, [], placed)
+    assert n == 0
+    at = text.index("Bottle")
+    assert abs(box[0] - (100 + 30 * at - 6)) <= 1 and box[2] >= 100 + 30 * (at + 6)
+    assert box[1] < 300 and box[3] > 380
