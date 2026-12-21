@@ -5,7 +5,9 @@ the end of a notebook instead of a PDF in InkBridge's folder: each printed page 
 background (template) of a new page, so the owner writes on it like on any other page.
 
 Which notebook:
-1. the page's "Supernote notebook" choice in Notion ("Keep as PDF" keeps the PDF);
+1. the page's "Supernote notebook" choice in Notion, or a "Notebook: <name>" line near the
+   top of the page ("Keep as PDF" or "PDF" keeps the PDF; a name with no such notebook
+   falls through to Claude);
 2. else the notebook it was filed into before;
 3. else Claude's pick from the notebook names, when one clearly fits;
 4. else none: the page goes out as a PDF, as before.
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -85,6 +88,24 @@ def plain_text(blocks: list[dict], limit: int = 3000) -> str:
     return "\n".join(out)[:limit]
 
 
+PDF_WORDS = {KEEP_PDF.lower(), "pdf", "documents", "document"}
+_NAMED = re.compile(r"^\s*(?:supernote\s+)?notebook\s*:\s*(.+?)\s*$", re.IGNORECASE)
+
+
+def named_notebook(blocks: list[dict], look: int = 10) -> str | None:
+    """A notebook the page names in a line of its own near the top: "Notebook: Work"
+    (or "Supernote notebook: Work"; "Notebook: PDF" keeps it a PDF)."""
+    for b in list(blocks)[:look]:
+        data = b.get(b.get("type"), {})
+        rich = data.get("rich_text") if isinstance(data, dict) else None
+        if not rich:
+            continue
+        m = _NAMED.match("".join(r.get("plain_text", "") for r in rich))
+        if m:
+            return m.group(1).strip("*_ ") or None
+    return None
+
+
 class NotebookFiler:
     def __init__(
         self,
@@ -118,13 +139,16 @@ class NotebookFiler:
         """The notebook to file the page into ({source_id, rel_path}), or None for a PDF."""
         books = self.notebooks()
         by_lower = {k.lower(): v for k, v in books.items()}
+        chosen = chosen or named_notebook(doc.blocks)
         if chosen:
-            if chosen.strip().lower() == KEEP_PDF.lower():
+            if chosen.strip().lower() in PDF_WORDS:
                 return None
             hit = by_lower.get(chosen.strip().lower())
-            if hit is None and messages is not None:
-                messages.append(f"{doc.title}: no notebook called {chosen!r}; sent as a PDF")
-            return hit
+            if hit:
+                return hit
+            if messages is not None:
+                messages.append(f"{doc.title}: no notebook called {chosen!r}; Claude picks one")
+            previous = None
         if previous == "":
             return None  # sent as a PDF before (no notebook fitted): keep it that way
         if previous:
