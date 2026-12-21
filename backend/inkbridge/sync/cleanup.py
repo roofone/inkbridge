@@ -325,6 +325,25 @@ class CleanupPass:
             b = drawing(n)
             return max(b[2] - b[0], b[3] - b[1])
 
+        def beside(n, right):  # a written word just to its right (or left), on its line
+            b = whole[n]
+            for t, it in enumerate(items):
+                w = whole[t]
+                if it.kind != "text" or w is None or t == n:
+                    continue
+                gap = w[0] - b[2] if right else b[0] - w[2]
+                tall = min(b[3] - b[1], w[3] - w[1])
+                if -0.2 * step < gap < 1.2 * step and \
+                        min(b[3], w[3]) - max(b[1], w[1]) > 0.4 * tall:
+                    return True
+            return False
+
+        def list_mark(n):  # a bullet, hook or circled number that starts a written line (only
+            # a sketch when the transcriber calls it one)
+            b = whole[n]
+            return (items[n].kind == "drawing" and b is not None
+                    and b[3] - b[1] < 1.6 * step and beside(n, True) and not beside(n, False))
+
         smaller = sorted((n for n in range(len(items)) if n not in seeds
                           and drawing(n) is not None and size(n) > step
                           and not any(_overlap(drawing(n), st) > 0.5 for st in stars)),
@@ -346,8 +365,8 @@ class CleanupPass:
                 and not any(_overlap(b, st) > 0.5 for st in stars)
 
         for n in smaller:
-            if n not in seeds and solid(n) and any(
-                    m != n and solid(m) and items[m].kind == "drawing"
+            if n not in seeds and solid(n) and not list_mark(n) and any(
+                    m != n and solid(m) and items[m].kind == "drawing" and not list_mark(m)
                     and _close(drawing(n), drawing(m), step) for m in range(len(items))):
                 seeds.add(n)
         if not seeds:
@@ -375,19 +394,29 @@ class CleanupPass:
                 if changed:
                     break
         groups = _join_links(items, whole, groups, stars, step)
-        out, words = [], []
+        found = []
         for g in sorted(groups, key=lambda g: box_of(whole, sorted(g))[1]):
             members = [items[n] for n in sorted(g)]
-            words += [it.text.strip() for it in members if it.kind == "text"]
             # kept as drawn, words too: redrawing them in the font lost strokes around them
             keep = sorted({i for it in members for i in it.strokes + it.drawn + it.box})
             strokes = [ink[i] for i in keep]
             if strokes:
                 sb = [stroke_box(s) for s in strokes]
-                out.append((box_of(sb, range(len(sb))), strokes))
-        if rules - sum(_rows(b, step) for b, _ in out) < 5:
-            log.warning("restructure keeps no sketches: they'd leave too little room")
-            return [], []
+                found.append((box_of(sb, range(len(sb))), strokes,
+                              [it.text.strip() for it in members if it.kind == "text"]))
+        # As many as leave the notes five ruled lines, the smallest first; a sketch that
+        # doesn't fit is left to the text (its words and the transcriber's description).
+        fits, used = set(), 0
+        for k in sorted(range(len(found)), key=lambda k: _rows(found[k][0], step)):
+            rows = _rows(found[k][0], step)
+            if rules - used - rows >= 5:
+                fits.add(k)
+                used += rows
+        if len(fits) < len(found):
+            log.warning("restructure keeps %d of %d sketches: the rest would leave too "
+                        "little room", len(fits), len(found))
+        out = [(b, st) for k, (b, st, _) in enumerate(found) if k in fits]
+        words = [w for k, (_, _, ws) in enumerate(found) if k in fits for w in ws]
         return out, [w for w in words if w]
 
     def _clean_file(self, writer, font: bytes, reqs: list[dict], out: CleanupSummary) -> None:
