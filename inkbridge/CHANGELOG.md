@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.17
+
+- Meeting notes: an asterisk in the left margin marks a decision (easier to draw than a
+  diamond, which still works). Clean pages draw a decision with an asterisk.
+
 ## 0.19.16
 
 - Restructure: a title highlight or keyword box over a word inside a line is placed with the
