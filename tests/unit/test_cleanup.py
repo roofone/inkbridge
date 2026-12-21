@@ -475,7 +475,7 @@ def test_undo_without_a_clean_up_fails_cleanly(publisher):
 def test_prompt_asks_for_restructure_mark_and_unsure_words():
     from inkbridge.ai.transcriber import PROMPT
 
-    assert "[restructure]" in PROMPT and "(?)" in PROMPT
+    assert "[restructure]" in PROMPT and "[?]" in PROMPT
 
 
 class RestructureLabeller(DrawingLabeller):
@@ -1038,13 +1038,13 @@ def test_a_sketch_keeps_its_words_and_links_as_drawn(monkeypatch):
     a._notebook.pages[-1].totalpath = S.write_strokes(st)
     nb = load(io.BytesIO(a.to_bytes()))
     p = CleanupPass.__new__(CleanupPass)
-    p.labeller = LinkedSketchLabeller(reply="# The plan\n- one point (?)")
+    p.labeller = LinkedSketchLabeller(reply="# The plan\n- one point [?]")
     p.line_rules, p.tidy = 1, True
     strokes, _, _ = p._write(nb, 0, "the plan (?)\nTop", FONT, style="restructure")
     shapes = {tuple(round(x - s.points[0][0]) for x, _ in s.points) for s in strokes}
     for kept in st[1:]:  # the drawing, its word and the link, as the writer drew them
         assert tuple(round(x - kept.points[0][0]) for x, _ in kept.points) in shapes
-    assert written and "(?)" not in written[0]  # unsure words go to "Check words" instead
+    assert written and "[?]" not in written[0] and "(?)" not in written[0]  # unsure words go to "Check words" instead
 
 
 
