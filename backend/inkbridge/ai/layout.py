@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 
 ITEM_PROMPT = """This is a handwritten notebook page. Red boxes with blue numbers mark groups of pen strokes.
 The page's transcript:
@@ -115,6 +116,35 @@ SKETCH_NOTE = """- These words belong to sketches that stay drawn on the page, u
 """
 
 
+RETRY_NOTE = """
+---
+An earlier version left out these points of the notes. Keep every one of them this time,
+in the writer's words (shorten other wording if the page is too full):
+{points}"""
+
+_WORD = re.compile(r"[A-Za-z0-9]{3,}")
+
+
+def _words(line: str) -> list[str]:
+    return [w.lower()[:4] for w in _WORD.findall(line)]
+
+
+def missing_points(notes: str, restructured: str, sketched: list[str] = ()) -> list[str]:
+    """Lines of the notes most of whose words the restructured version doesn't have (a
+    point left out). Sketch lines and the words of kept sketches don't count."""
+    have = set(_words(restructured))
+    skip = {w for s in sketched for w in _words(s)}
+    out = []
+    for line in notes.splitlines():
+        text = line.strip()
+        if not text or text.startswith("[sketch:") or text in ("[clean up]", "[restructure]"):
+            continue
+        words = [w for w in _words(re.sub(r"<[^>]+>", "", text)) if w not in skip]
+        if words and sum(w in have for w in words) < 0.5 * len(words):
+            out.append(re.sub(r"^[#\-*\s]+", "", text))
+    return out
+
+
 def _json(text: str, open_: str, close: str):
     start, end = text.find(open_), text.rfind(close)
     if start < 0 or end < start:
@@ -153,14 +183,24 @@ class ClaudeLayout:
     def restructure(self, markdown: str, max_lines: int = 30,
                     sketched: list[str] | None = None) -> str:
         """The notes reorganised as a note-taker would (Markdown), in at most `max_lines`
-        lines (the page's ruled lines)."""
+        lines (the page's ruled lines). A version that leaves out a point of the notes is
+        asked for once more, naming the points it left out; the one that keeps more wins."""
+        prompt = RESTRUCTURE_PROMPT.format(
+            notes=markdown, max_lines=max_lines,
+            sketches=SKETCH_NOTE.format(words=", ".join(sketched)) if sketched else "")
+        text = self._restructure_once(prompt)
+        missing = missing_points(markdown, text, sketched or [])
+        if missing:
+            again = self._restructure_once(prompt + RETRY_NOTE.format(
+                points="\n".join(f"- {m}" for m in missing)))
+            if len(missing_points(markdown, again, sketched or [])) < len(missing):
+                text = again
+        return text
+
+    def _restructure_once(self, prompt: str) -> str:
         response = self.client.messages.create(
-            model=self.model,
-            max_tokens=4000,
-            messages=[{"role": "user", "content": RESTRUCTURE_PROMPT.format(
-                notes=markdown, max_lines=max_lines,
-                sketches=SKETCH_NOTE.format(words=", ".join(sketched)) if sketched else "")}],
-        )
+            model=self.model, max_tokens=4000,
+            messages=[{"role": "user", "content": prompt}])
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
         text = text.strip().removeprefix("```markdown").removeprefix("```").removesuffix("```")
         if not text.strip():

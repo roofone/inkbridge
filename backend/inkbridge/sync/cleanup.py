@@ -325,25 +325,6 @@ class CleanupPass:
             b = drawing(n)
             return max(b[2] - b[0], b[3] - b[1])
 
-        def beside(n, right):  # a written word just to its right (or left), on its line
-            b = whole[n]
-            for t, it in enumerate(items):
-                w = whole[t]
-                if it.kind != "text" or w is None or t == n:
-                    continue
-                gap = w[0] - b[2] if right else b[0] - w[2]
-                tall = min(b[3] - b[1], w[3] - w[1])
-                if -0.2 * step < gap < 1.2 * step and \
-                        min(b[3], w[3]) - max(b[1], w[1]) > 0.4 * tall:
-                    return True
-            return False
-
-        def list_mark(n):  # a bullet, hook or circled number that starts a written line (only
-            # a sketch when the transcriber calls it one)
-            b = whole[n]
-            return (items[n].kind == "drawing" and b is not None
-                    and b[3] - b[1] < 1.6 * step and beside(n, True) and not beside(n, False))
-
         smaller = sorted((n for n in range(len(items)) if n not in seeds
                           and drawing(n) is not None and size(n) > step
                           and not any(_overlap(drawing(n), st) > 0.5 for st in stars)),
@@ -357,17 +338,26 @@ class CleanupPass:
             if not any(near(whole[m], whole[n]) for m in seeds):
                 seeds.add(n)
 
-        # Two drawings side by side (a pair of arrows, say) make a sketch whatever their size;
-        # flat strokes (underlines) and the star don't count.
+        # Two drawings side by side that fan out from a written word on their left (a pair of
+        # arrows, say) make a sketch whatever their size; flat strokes (underlines), the star
+        # and list marks down the left of the page (hooks, circled numbers) don't count.
+        def fan(a, b):
+            u = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+            return any(it.kind == "text" and w is not None
+                       and w[2] <= u[0] + 0.2 * step and u[0] - w[2] < 1.2 * step
+                       and min(u[3], w[3]) > max(u[1], w[1])
+                       for it, w in zip(items, whole))
+
         def solid(n):
             b = drawing(n)
             return b is not None and min(b[2] - b[0], b[3] - b[1]) > 0.4 * step \
                 and not any(_overlap(b, st) > 0.5 for st in stars)
 
         for n in smaller:
-            if n not in seeds and solid(n) and not list_mark(n) and any(
-                    m != n and solid(m) and items[m].kind == "drawing" and not list_mark(m)
-                    and _close(drawing(n), drawing(m), step) for m in range(len(items))):
+            if n not in seeds and solid(n) and any(
+                    m != n and solid(m) and items[m].kind == "drawing"
+                    and _close(drawing(n), drawing(m), step) and fan(drawing(n), drawing(m))
+                    for m in range(len(items))):
                 seeds.add(n)
         if not seeds:
             return [], []
