@@ -37,6 +37,9 @@ Rules:
   means an open question, write "- ? text"; an arrow means a follow-up or a person, write
   "- → text". An item can run over several lines: join them into one line. Lines without a
   margin symbol are plain notes: transcribe them as usual.
+- A hooked arrow (an L-shaped "↳") at the start of a line, or a line indented under the one
+  above, belongs to that line: write it as an indented sub-item, "  - ↳ text", right under
+  it. A hooked arrow is not a follow-up arrow.
 - Keep emphasis: underlined words as <u>text</u>, and words the writer boxed, circled, or wrote
   heavier as **text**.
 - A hand-drawn five-pointed star marks the passage beside it as important. Don't transcribe the
