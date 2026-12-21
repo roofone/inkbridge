@@ -1145,3 +1145,55 @@ def test_two_small_arrows_side_by_side_are_a_sketch(monkeypatch):
     p.line_rules, p.tidy = 1, True
     strokes, _, _ = p._write(nb, 0, "the plan", FONT, style="restructure")  # no [sketch:]
     assert sum(len(s.points) == len(st[1].points) for s in strokes) == 2
+
+
+def test_hooks_that_start_written_lines_are_not_a_sketch(monkeypatch):
+    from inkbridge.rendering.png import render_page_png
+    from inkbridge.sync import cleanup
+
+    monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
+
+    class Hooks(SketchLabeller):  # two "↳" hooks, one under the other, each before a word
+        def label(self, png, transcript):
+            return [{"ids": [0], "kind": "text", "text": "the plan"},
+                    {"ids": [1], "kind": "drawing"}, {"ids": [2], "kind": "text", "text": "cost"},
+                    {"ids": [3], "kind": "drawing"}, {"ids": [4], "kind": "text", "text": "team"}]
+
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _slant((300, 1300), (410, 1410), 2),
+          _line(440, 1360, 800, 3), _slant((300, 1430), (410, 1540), 4),
+          _line(440, 1490, 800, 5)]
+    a.add_page(background="ruled", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    nb = load(io.BytesIO(a.to_bytes()))
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller = Hooks(reply="# The plan\n- cost\n- team")
+    p.line_rules, p.tidy = 1, True
+    sketches, words = p._sketches(nb, 0, Image.open(io.BytesIO(render_page_png(nb, 0))),
+                                  "the plan\n↳ cost\n↳ team", FONT, 100.0, 23)
+    assert sketches == [] and words == []
+
+
+def test_sketches_that_dont_fit_are_dropped_smallest_kept_first(monkeypatch):
+    from inkbridge.rendering.png import render_page_png
+    from inkbridge.sync import cleanup
+
+    monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
+
+    class Two(SketchLabeller):  # a tall drawing and a short one
+        def label(self, png, transcript):
+            return [{"ids": [0], "kind": "text", "text": "the plan"},
+                    {"ids": [1], "kind": "drawing"}, {"ids": [2], "kind": "drawing"}]
+
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _slant((300, 500), (500, 1800), 2),
+          _slant((1200, 2000), (1500, 2300), 3)]
+    a.add_page(background="ruled", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    nb = load(io.BytesIO(a.to_bytes()))
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller = Two(reply="# The plan")
+    p.line_rules, p.tidy = 1, True
+    sketches, _ = p._sketches(nb, 0, Image.open(io.BytesIO(render_page_png(nb, 0))),
+                              "the plan\n[sketch: a]\n[sketch: b]", FONT, 100.0, 20)
+    assert len(sketches) == 1 and sketches[0][0][1] >= 1900  # only the short one fits

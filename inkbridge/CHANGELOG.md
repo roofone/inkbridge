@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.12
+
+- Restructure: hooks, bullets and circled numbers that start written lines are no longer
+  taken for a pair of small drawings (a whole page of list notes was kept as raw ink).
+- Restructure keeps as many sketches as fit, smallest first, instead of none when all of
+  them together leave too little room.
+
 ## 0.19.11
 
 - A word the transcriber is unsure of is now marked " [?]" instead of " (?)" (older " (?)"
