@@ -20,7 +20,8 @@ printed page as a PNG, `PAGESTYLE user_inkbridge_<md5>`: one template name per p
 tablet can't show one page's background on another. The pen layer is empty.
 
 **Which notebook.** In order: the page's "Supernote notebook" choice (a select InkBridge
-adds to `send_databases`, listing the notebooks it knows plus "Keep as PDF"); the notebook the
+adds to `send_databases`, listing the notebooks it knows plus "Keep as PDF"), or a
+"Notebook: <name>" line in the page's first ten blocks (0.20.1; works for inbox pages); the notebook the
 page was filed into before; Claude's pick from the notebook names, only when one clearly fits;
 else a PDF as before. A page that went out as a PDF because nothing fitted stays a PDF unless
 the owner picks a notebook (no new Claude call on every edit).

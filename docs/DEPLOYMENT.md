@@ -463,9 +463,11 @@ With `send_to_notebooks: true`, a sent page goes inside a notebook instead of in
 with the printed page as its background, so you write on it like any other page.
 
 1. Turn the option on, restart, and connect Drive again with full access (open **/drive**).
-2. Databases in `send_databases` get a **Supernote notebook** column listing your notebooks.
-   Pick one per page, or **Keep as PDF**. Leave it empty and Claude picks the notebook that
-   clearly fits (from the names), or none, in which case the page goes out as a PDF.
+2. Name the notebook on the page: a line of its own near the top reading
+   `Notebook: Work` (or `Notebook: PDF` to keep it a PDF). Databases in `send_databases`
+   also get a **Supernote notebook** column for the same choice. With neither, or a name no
+   notebook has, Claude picks the notebook that clearly fits (from the names), or none, in
+   which case the page goes out as a PDF.
 3. InkBridge adds the pages once the notebook has been quiet on Drive for
    `clean_quiet_minutes`. Before it writes, it checks that nothing already in the notebook
    would change, and pins Drive's copy of the notebook as it was (File → Manage versions in
