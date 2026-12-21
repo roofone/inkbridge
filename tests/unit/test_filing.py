@@ -115,7 +115,9 @@ def test_choose_order(tmp_path):
     msgs: list[str] = []
     assert f.choose(Doc, "work", None)["rel_path"] == "Note/Work.note"
     assert f.choose(Doc, KEEP_PDF, None) is None
-    assert f.choose(Doc, "Nope", None, msgs) is None and "Nope" in msgs[0]
+    assert f.choose(Doc, "Nope", None, msgs)["rel_path"] == "Note/Journal.note"  # Claude
+    assert "Nope" in msgs[0]
+    m.calls = 0
     assert f.choose(Doc, None, "Note/Work.note")["rel_path"] == "Note/Work.note"
     assert f.choose(Doc, None, "") is None  # "" = sent as a PDF before
     assert m.calls == 0
@@ -409,3 +411,24 @@ def test_filing_trashes_the_pages_old_pdfs_unless_annotated(tmp_path):
     s = ob.run()
     assert s.filed == 2 and s.trashed == 1
     assert trashed == ["Groceries.pdf"]
+
+
+def test_a_notebook_line_on_the_page_wins(tmp_path):
+    from inkbridge.sync.filing import named_notebook
+
+    def para(text):
+        return {"type": "paragraph", "paragraph": {"rich_text": [{"plain_text": text}]}}
+
+    assert named_notebook([para("Intro"), para("Notebook: Work")]) == "Work"
+    assert named_notebook([para("supernote notebook:  **journal** ")]) == "journal"
+    assert named_notebook([para("My notebook: is full")]) is None
+
+    class Page:
+        title = "Plan"
+        blocks = (para("Notebook: work"),)
+
+    m = Matcher("Journal")
+    f = NotebookFiler(_state(tmp_path), lambda: None, lambda: True, matcher=m)
+    assert f.choose(Page, None, None)["rel_path"] == "Note/Work.note" and m.calls == 0
+    Page.blocks = (para("Notebook: PDF"),)
+    assert f.choose(Page, None, None) is None and m.calls == 0
