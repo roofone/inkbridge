@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.15
+
+- Restructure: a heading word left in its sentence gets its tablet title there even when the
+  page title reads a bit like it; kept sketches without written words no longer come back as
+  "Sketch: ..." text lines.
+
 ## 0.19.14
 
 - Restructure leaves a word marked as a heading mid-sentence in its sentence, where it was
