@@ -80,8 +80,9 @@ list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
 - One idea per bullet, short. Details of a point go on indented sub-bullets. Never join
   separate points on one line with semicolons or commas to save space. Arrows become "→ ".
 - At the end, only the sections that have content, in this order: "## Decisions",
-  "## Actions", "## Open questions". Only items the notes state as such. Move an item there;
-  don't also repeat it above. Each action is "- [ ] Owner: task (due date)", ticked ones
+  "## Actions", "## Open questions". Only items the notes state as such. Move an item there,
+  with its sub-bullets (a "↳" line under an action stays under that action); don't also
+  repeat it above. Each action is "- [ ] Owner: task (due date)", ticked ones
   "- [x] ...", in the writer's own words. Write "Owner: " only when the notes name who
   does it, and "(due date)" only when they give one; never write "?" or guess either one,
   and never add a word to the task (no "Do" in front). Leave out a section that would be
