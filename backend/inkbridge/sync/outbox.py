@@ -39,6 +39,7 @@ class SendSummary:
     removed: int = 0  # deleted on the tablet; left alone
     filed: int = 0  # added to the end of a notebook (ADR 0014)
     waiting: int = 0  # to be filed once its notebook is quiet
+    trashed: int = 0  # leftover PDFs of filed pages moved to the Drive trash
     errors: int = 0
     messages: list[str] = field(default_factory=list)
 
@@ -82,6 +83,7 @@ class Outbox:
         render=None,
         filer=None,
         render_page=None,
+        clear_inbox: bool = False,
     ) -> None:
         """`writer` is a DriveWriter. `sa_names(folder_id)` lists the folder as the service
         account sees it (None when it can't); without it, updates always get a new file."""
@@ -99,6 +101,7 @@ class Outbox:
             from inkbridge.rendering.pdf import render
         self._render = render
         self.filer = filer
+        self.clear_inbox = clear_inbox
         if render_page is None:
             from inkbridge.sync.annotations import render_pdf_page as render_page
         self._render_page = render_page
@@ -267,7 +270,7 @@ class Outbox:
             from inkbridge.sync.filing import FilingError, Wait
 
             try:
-                return self._file(c, doc, row, notebook, pdf, version, summary)
+                return self._file(c, doc, row, notebook, pdf, version, summary, ctx)
             except Wait as exc:
                 summary.waiting += 1
                 summary.messages.append(f"{doc.title}: waits to go into "
@@ -310,7 +313,7 @@ class Outbox:
         return 1
 
     def _file(self, c, doc, row, notebook: dict, pdf, version: int,
-              summary: SendSummary) -> int:
+              summary: SendSummary, ctx=None) -> int:
         """Add the printed pages at the end of the notebook (ADR 0014)."""
         from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W
 
@@ -327,7 +330,32 @@ class Outbox:
         summary.filed += 1
         log.info("filed %s into %s (v%d, %d pages)", doc.title, filed.rel_path, version,
                  pdf.pages)
+        if ctx is not None:
+            self._drop_pdfs(doc, ctx, summary)
         return 1
+
+    def _drop_pdfs(self, doc, ctx, summary: SendSummary) -> None:
+        """The page is in a notebook now: move its earlier PDFs to the Drive trash, except
+        any the tablet has annotations for (or when InkBridge can't tell), which stay."""
+        pdfs = [f for f in self.state.sent_files()
+                if f["notion_page_id"] == doc.page_id
+                and not f["drive_file_id"].startswith("filed:")]
+        if not pdfs or self.state.get_meta().get(FOLDER_META) is None:
+            return
+        names = self._sa(ctx)
+        if names is None:
+            return
+        for f in pdfs:
+            if f["file_name"] not in names or has_annotations(f["file_name"], names):
+                continue  # already gone, or has your handwriting on it
+            try:
+                self.writer.trash(f["drive_file_id"])
+            except Exception as exc:  # noqa: BLE001 - a leftover PDF costs nothing
+                log.warning("couldn't trash %s: %s", f["file_name"], exc)
+                continue
+            self._ours(ctx).discard(f["file_name"])
+            summary.trashed += 1
+            log.info("trashed %s: %s is in a notebook now", f["file_name"], doc.title)
 
     def _hold(self, c, doc, row, dest: str, why: str) -> None:
         """Remember where the page is going while it waits, so the choice isn't made again."""
@@ -352,6 +380,12 @@ class Outbox:
                 edited = self.reader.mark_sent(doc.page_id, sent_at)
             except Exception as exc:  # noqa: BLE001 - the page is out; the date is cosmetic
                 log.warning("couldn't set Sent to Supernote on %s: %s", doc.title, exc)
+        if self.clear_inbox and c.via == "inbox":
+            try:
+                if self.reader.unlink(doc.page_id):
+                    log.info("took %s off the send inbox", doc.title)
+            except Exception as exc:  # noqa: BLE001 - the page is out; the inbox line stays
+                log.warning("couldn't take %s off the send inbox: %s", doc.title, exc)
         self.state.save_sent(
             SentPage(
                 notion_page_id=doc.page_id, title=doc.title, via=c.via, status="active",

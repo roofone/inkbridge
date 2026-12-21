@@ -381,3 +381,31 @@ def test_sync_skips_filed_pages(tmp_path):
     pub = FakePublisher()
     summary = SyncEngine(Source(), pub, T(), state).run()
     assert summary.created == 2  # the two notes pages, not the filed one
+
+
+def test_filing_trashes_the_pages_old_pdfs_unless_annotated(tmp_path):
+    drive = DriveNotebook(_notebook())
+    state = _state(tmp_path)
+    reader, writer = ChoosingReader(), FakeWriter()
+    marks: set[str] = set()
+    trashed = []
+
+    def trash(fid):
+        trashed.append(writer.files[fid]["name"])
+        writer.files[fid]["trashed"] = True
+
+    writer.trash = trash
+    ob = Outbox(reader, writer, state, ["db"], render=fake_render, render_page=fake_raster,
+                sa_names=lambda folder: {f["name"] for f in writer.files.values()} | marks,
+                filer=_filer(state, drive))
+    reader.add("p1", "Groceries", "Milk")
+    reader.add("p2", "Plan", "Ship it")
+    reader.choice.update(p1=KEEP_PDF, p2=KEEP_PDF)
+    assert ob.run().sent == 2
+    marks.add("Plan.pdf.mark")  # handwriting on the second one
+    reader.choice.update(p1="Work", p2="Work")
+    reader.edit("p1")
+    reader.edit("p2")
+    s = ob.run()
+    assert s.filed == 2 and s.trashed == 1
+    assert trashed == ["Groceries.pdf"]

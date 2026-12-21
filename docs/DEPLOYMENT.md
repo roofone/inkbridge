@@ -403,6 +403,7 @@ Update the app (step 7), then on the **Configuration** tab:
 | `send_databases` | One database link per line (from 8.2). |
 | `send_inbox_page` | The inbox page link, or blank. |
 | `send_notes_page` | `true` adds the lined Notes page at the end of each PDF. |
+| `send_clear_inbox` | `true` (default): once a page is on the tablet, its link line in the send inbox is deleted (the page itself stays). Later edits then stay in Notion until you link the page again. A sub-page inside the inbox, or a mention inside other text, isn't removed. |
 | `send_to_notebooks` | `false` (default). `true` files each sent page into a matching notebook, as new pages at its end, instead of a PDF. See "Filing sent pages into notebooks". Needs Drive connected with full access. |
 | `handwriting` | `true` sets the PDFs' text in your handwriting font (needs `handwriting_font`). |
 | `handwriting_font` | Drive link or file ID of the font from `inkbridge font-build`. Put the file in a folder InkBridge's service account can read, such as the Supernote Note folder. |
@@ -473,7 +474,9 @@ with the printed page as its background, so you write on it like any other page.
 Your marks on filed pages become proposed edits, as on PDFs (section 9). Filed pages are
 Notion pages, so they don't sync back as notes. Editing the page in Notion files it again as
 new pages after the old ones, which stay (delete them on the tablet if you don't need them).
-Only Manta notebooks take filed pages; anything else gets a PDF.
+Only Manta notebooks take filed pages; anything else gets a PDF. Once a page is filed, its
+earlier PDFs in **Document → InkBridge** go to the Drive trash, except any you've written on
+(they keep their `.mark`, and stay).
 
 Check a page's look without sending it: `inkbridge pdf <page link> --out page.pdf` on any
 machine with `NOTION_TOKEN` set.
