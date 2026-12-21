@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.13
+
+- Restructure: a pair of small drawings is a sketch when it fans out from a written word on its
+  left (two arrows from "Topic"), not by its own placement; list marks down the left of the
+  page still aren't.
+- Restructure checks that every point of the notes made it in, and asks Claude once more,
+  naming the left-out points, when one didn't.
+
 ## 0.19.12
 
 - Restructure: hooks, bullets and circled numbers that start written lines are no longer

@@ -422,3 +422,27 @@ def test_the_transcript_gives_a_dropped_list_number_back():
 def test_every_other_rule():
     assert R.every_other([100, 150, 200, 250], 50.0, 2) == ([100, 200], 100.0)
     assert R.every_other([100, 150], 50.0, 1) == ([100, 150], 50.0)
+
+
+def test_restructure_asks_again_when_it_leaves_a_point_out():
+    from types import SimpleNamespace
+
+    from inkbridge.ai.layout import ClaudeLayout, missing_points
+
+    notes = "# Interview\n- Professional\n- smart, consulting\n- No team mgmt\n[sketch: a box]"
+    short = "# Interview\n- Professional"
+    full = "# Interview\n- Professional\n- Smart, consulting\n- No team management"
+    assert missing_points(notes, short) == ["smart, consulting", "No team mgmt"]
+    assert missing_points(notes, full) == []
+
+    prompts = []
+
+    class Messages:
+        def create(self, model, max_tokens, messages):
+            prompts.append(messages[0]["content"])
+            reply = short if len(prompts) == 1 else full
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=reply)])
+
+    layout = ClaudeLayout(client=SimpleNamespace(messages=Messages()))
+    assert layout.restructure(notes) == full
+    assert len(prompts) == 2 and "- smart, consulting" in prompts[1]

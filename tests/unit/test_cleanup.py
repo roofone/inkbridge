@@ -1129,14 +1129,15 @@ def test_two_small_arrows_side_by_side_are_a_sketch(monkeypatch):
 
     monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
 
-    class TwoArrows(SketchLabeller):
+    class TwoArrows(SketchLabeller):  # two arrows fanning out from a word on their left
         def label(self, png, transcript):
             return [{"ids": [0], "kind": "text", "text": "the plan"},
-                    {"ids": [1], "kind": "drawing"}, {"ids": [2], "kind": "drawing"}]
+                    {"ids": [1], "kind": "drawing"}, {"ids": [2], "kind": "text", "text": "Arrows"},
+                    {"ids": [3], "kind": "drawing"}]  # ink in order down the page
 
     a = NotebookAuthor(equipment="N5", seed=3)
     st = [_line(200, 300, 700, 1), _slant((900, 1300), (1060, 1160), 2),
-          _slant((900, 1360), (1060, 1460), 3)]
+          _slant((900, 1360), (1060, 1460), 3), _line(700, 1330, 880, 4)]
     a.add_page(background="ruled", main_image=S.render(st))
     a._notebook.pages[-1].totalpath = S.write_strokes(st)
     nb = load(io.BytesIO(a.to_bytes()))
