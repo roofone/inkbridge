@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.8
+
+- Restructure: an item moved under Actions, Decisions or Open questions keeps its sub-bullets
+  (a "↳" line written under an action stays under it).
+
 ## 0.19.7
 
 - Restructure: actions keep the writer's words, with an owner or due date only when the notes
