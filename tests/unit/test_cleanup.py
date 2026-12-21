@@ -1219,3 +1219,50 @@ def test_a_heading_word_left_in_its_sentence_keeps_its_tablet_title_there():
     at = text.index("Bottle")
     assert abs(box[0] - (100 + 30 * at - 6)) <= 1 and box[2] >= 100 + 30 * (at + 6)
     assert box[1] < 300 and box[3] > 380
+
+
+def test_a_page_of_a_split_notebook_is_cleaned_and_undone_on_its_section(publisher):
+    from inkbridge.sync.selection import Selection
+
+    drive = DriveNotebooks(_notebook(2))
+    before = load(io.BytesIO(drive.data))
+    _, archived = _setup(publisher, drive)  # the fake Notion; state made split below
+    state = StateStore(":memory:")
+    SyncEngine(drive, publisher, MarkingTranscriber(), state,
+               split=Selection.from_strings("My Notebook")).run()
+    [req] = state.pending_cleanups()
+    section = req["record_key"]
+    assert "#" in section and req["page_index"] == 0
+
+    p = _pass(state, publisher, drive)
+    out = p.run()
+    assert (out.cleaned, out.failed) == (1, 0), out.messages
+    assert archived[-1][0] == state.get(section).notion_page_id
+    # our own write on the section record isn't taken for the owner's edit
+    nid = state.get(section).notion_page_id
+    assert state.get(section).notion_last_edited == publisher.pages[nid]["last_edited"]
+    assert load(io.BytesIO(drive.data)).pages[0].totalpath != before.pages[0].totalpath
+
+    SyncEngine(drive, publisher, MarkingTranscriber(), state,  # the cleaned page syncs back
+               split=Selection.from_strings("My Notebook")).run()
+    files = {name: data for _, name, data, _ in archived}
+    publisher.original_file = lambda nid, name: files.get(name)
+    assert state.request_undo(req["sync_key"], "mark")
+    out = p.run()
+    assert (out.undone, out.failed) == (1, 0), out.messages
+    assert load(io.BytesIO(drive.data)).pages[0].totalpath == before.pages[0].totalpath
+
+
+def test_ticking_a_split_section_record_asks_for_a_page_mark_instead(publisher):
+    from inkbridge.sync.selection import Selection
+
+    drive = DriveNotebooks(_notebook(1))
+    _, _ = _setup(publisher, drive)
+    state = StateStore(":memory:")
+    SyncEngine(drive, publisher, MarkingTranscriber(), state,
+               split=Selection.from_strings("My Notebook")).run()
+    state.db.execute("DELETE FROM cleanups")
+    section = next(k for k, *_ in state.page_files() if "#" in k)
+    publisher.restructure_requests = lambda: [state.get(section).notion_page_id]
+    out = _pass(state, publisher, drive).run()
+    assert out.requested == 0 and state.pending_cleanups() == []
