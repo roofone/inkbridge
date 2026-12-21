@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.14
+
+- Restructure leaves a word marked as a heading mid-sentence in its sentence, where it was
+  written, unless it heads a section; its tablet title (and highlight) goes over the word
+  there.
+
 ## 0.19.13
 
 - Restructure: a pair of small drawings is a sketch when it fans out from a written word on its
