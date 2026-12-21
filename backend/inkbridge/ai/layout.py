@@ -20,7 +20,7 @@ Sort every numbered box into items. Reply with JSON only: a list of
   even when they sit on the same ruled line. "text" is the words the writer meant, spelled
   correctly. Start from the transcript, but it copies slips of the pen and misreads (a
   dropped or swapped letter that makes a different word or no word): write the word that
-  fits the sentence instead. Never reword or rephrase. Keep a " (?)" the transcript puts after
+  fits the sentence instead. Never reword or rephrase. Keep a " [?]" the transcript puts after
   a word it was unsure of. Leave out drawn list marks (dashes, bullets,
   circled numbers), arrows and checkboxes before the words: when one shares a box with the
   words, that box goes in "mixed" so the mark is kept as drawn. A number or letter written
@@ -51,7 +51,7 @@ DRAWN_PROMPT = (
 PROOF_PROMPT = """These are lines of a handwritten note, already read from the page. Proofread
 them for a clean copy: fix spelling mistakes, slips of the pen and misread words, including a
 slip that is itself a real word but doesn't fit the sentence. Never reword, rephrase, add or
-drop words, and keep each line's words on that line. Keep every " (?)" mark (it flags a word
+drop words, and keep each line's words on that line. Keep every " [?]" mark (it flags a word
 that may be misread); when you are sure of the right word, write it without the mark. Reply with JSON only: the list of lines,
 same count and order.
 {lines}"""
@@ -92,8 +92,8 @@ list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
   "heading"), without changing the meaning.
 - Nothing dropped and nothing invented: every fact, name, number and question stays. Where
   the same point is written twice, write it once. Tighten wording only where the meaning is
-  unchanged. Keep every " (?)" and [illegible] the notes already have, but never add a new
-  "(?)".
+  unchanged. Keep every " [?]" and [illegible] the notes already have, but never add a new
+  "[?]".
 - A "(sp)", "(sp?)", "(spelling)" or "(misspelled)" the writer put after a word, on the same
   line or the next, asks for its spelling to be checked: write the word correctly and drop
   the note. It is never a point of its own.

@@ -680,11 +680,11 @@ def _star_pixels(page) -> list[tuple]:
 
 
 _SKETCH_LINE = re.compile(r"^\[sketch:", re.MULTILINE)
-_UNSURE_MARK = re.compile(r" ?\(\?\)")
+_UNSURE_MARK = re.compile(r" ?(?:\[\?\]|\(\?\))")
 
 
 def _drop_unsure(text: str) -> str:
-    """The text without its " (?)" marks: the clean page reads as plain notes."""
+    """The text without its " [?]" (or older " (?)") marks: the clean page reads as plain notes."""
     return _UNSURE_MARK.sub("", text)
 
 

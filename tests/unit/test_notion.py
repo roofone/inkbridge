@@ -454,3 +454,4 @@ def test_unsure_words_are_listed_once():
     from inkbridge.adapters.notion.publisher import unsure_words
 
     assert unsure_words("Met Callum (?) about the lake (?)\nCallum (?) again") == ["Callum", "lake"]
+    assert unsure_words("Met Callum [?] at the lake (?)") == ["Callum", "lake"]

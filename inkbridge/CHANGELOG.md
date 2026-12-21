@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.11
+
+- A word the transcriber is unsure of is now marked " [?]" instead of " (?)" (older " (?)"
+  marks still count for the "Check words" column and are still left off clean pages).
+
 ## 0.19.10
 
 - Transcription: the sub-item rule covers only a line starting with "↳" (the wider "indented

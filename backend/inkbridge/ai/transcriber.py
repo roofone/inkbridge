@@ -57,7 +57,7 @@ Rules:
   transcribe it. When it is there, end your answer with one last line that reads exactly:
   [restructure]
 - A word you can't read with confidence (it may be transcribed wrong): write your best reading
-  followed by " (?)", e.g. "Callum (?)". Use [illegible] only when you can't guess at all.
+  followed by " [?]", e.g. "Callum [?]". Use [illegible] only when you can't guess at all.
 Return only the Markdown."""
 
 
