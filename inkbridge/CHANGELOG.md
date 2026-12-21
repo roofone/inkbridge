@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.19.18
+## 0.20.2
 
 - Clean-up works in notebooks split by heading: a circled c, r or u on a page is queued like
   any other page, and its original is archived on the record of the heading it sits under.
