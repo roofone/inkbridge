@@ -1208,7 +1208,8 @@ def test_a_heading_word_left_in_its_sentence_keeps_its_tablet_title_there():
     transcript = "Test 7\n\nThis is a heading:\n## Bottel\n\nKeyword: arrows"
     text = "- This is a heading: Bottle"
     placed = [(None, "Test 7", (100, 100, 400, 180)), (None, text, (100, 300, 100 + 30 * len(text), 380))]
-    (n, box), = _tablet_headings(transcript, own, 2560, [], placed)
+    heads = [("Test 7", (100, 100, 400, 180))]  # the page title reads a bit like it too
+    (n, box), = _tablet_headings(transcript, own, 2560, heads, placed)
     assert n == 0
     at = text.index("Bottle")
     assert abs(box[0] - (100 + 30 * at - 6)) <= 1 and box[2] >= 100 + 30 * (at + 6)
