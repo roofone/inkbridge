@@ -7,13 +7,21 @@ import json
 import logging
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from inkbridge.adapters.notion.publisher import Publisher
 from inkbridge.adapters.supernote.parser import parse_notebook
 from inkbridge.ai.transcriber import Transcriber
-from inkbridge.models import NotebookFile, RunSummary, Transcript
+from inkbridge.models import (
+    CLEAN_MARK,
+    RESTRUCTURE_MARK,
+    UNDO_MARK,
+    NotebookFile,
+    RunSummary,
+    Transcript,
+    split_marks,
+)
 from inkbridge.rendering.png import render_page_png
 from inkbridge.storage.state import META_VERSION, StateStore
 from inkbridge.sync.retry import retry
@@ -422,10 +430,14 @@ class SyncEngine:
         transcripts: dict[str, str] = {}
         pngs: dict[str, bytes] = {}
         used = 0
+        marks: dict[str, set[str]] = {}
+        since = (datetime.now(UTC) - timedelta(days=2)).isoformat()
         for page in pages:
             cached = self.state.get_transcript(page.sync_key, page.content_hash)
-            if cached:
-                transcripts[page.sync_key] = cached[0]
+            lacks = getattr(self.state, "transcript_lacks_marks", None)
+            if cached and not (lacks and lacks(page.sync_key, since)):
+                # the page's clean-up marks are kept at the end of its saved transcript
+                transcripts[page.sync_key], marks[page.sync_key] = split_marks(cached[0])
                 continue
             if budget and used >= budget:
                 return used, True  # publish once every page has a transcript
@@ -440,11 +452,18 @@ class SyncEngine:
                 self.state.log(run_id, page.sync_key, "error", str(exc))
                 log.exception("failed to transcribe %s", page.sync_key)
                 return used, True
-            self.state.save_transcript(page.sync_key, page.content_hash, t.markdown, t.source)
-            transcripts[page.sync_key] = t.markdown
+            found = {m for m, on in ((CLEAN_MARK, t.clean_up), (UNDO_MARK, t.undo_clean),
+                                     (RESTRUCTURE_MARK, t.restructure)) if on}
+            kept = t.markdown.rstrip() + "\n\n" + "\n".join(sorted(found)) if found \
+                else t.markdown
+            self.state.save_transcript(page.sync_key, page.content_hash, kept, t.source,
+                                       marks_kept=True)
+            transcripts[page.sync_key], marks[page.sync_key] = t.markdown, found
 
         produced: set[str] = set()
-        for section, members, markdown in _sections(pages, transcripts):
+        sections = list(_sections(pages, transcripts))
+        self._split_clean_requests(run_id, pages, sections, transcripts, marks)
+        for section, members, markdown in sections:
             produced.add(section.sync_key)
             key = section.sync_key
             prev = self.state.get(key)
@@ -503,6 +522,29 @@ class SyncEngine:
                 # Heading removed or re-marked on the tablet: the old record is left as is.
                 self.state.log(run_id, key, "orphaned", "section no longer on the tablet")
         return used, False
+
+    def _split_clean_requests(self, run_id, pages, sections, transcripts, marks) -> None:
+        """Clean-up marks on pages of a split notebook: each page is kept on the first section
+        record it belongs to (its original is archived there), then queued like any page."""
+        save = getattr(self.state, "save_split_page", None)
+        if save is None:
+            return
+        owner: dict[str, str] = {}
+        for section, members, _ in sections:
+            for m in members:
+                owner.setdefault(m.sync_key, section.sync_key)
+        for page in pages:
+            found = marks.get(page.sync_key)
+            if not found or page.sync_key not in owner:
+                continue
+            save(page, owner[page.sync_key])
+            self.state.save_page_text(page.sync_key, page.content_hash,
+                                      transcripts.get(page.sync_key, ""))
+            self._clean_request(run_id, page.sync_key, page.content_hash, Transcript(
+                markdown=transcripts.get(page.sync_key, ""), source="sections",
+                clean_up=CLEAN_MARK in found, undo_clean=UNDO_MARK in found,
+                restructure=RESTRUCTURE_MARK in found,
+            ))
 
     def _retire(self, run_id, keys, forget_kept: bool = False) -> int:
         """Move records InkBridge replaced to Notion's trash (restorable there for 30 days).

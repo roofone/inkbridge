@@ -160,6 +160,15 @@ CREATE TABLE IF NOT EXISTS filed_pages (
     filed_at           TEXT NOT NULL,
     PRIMARY KEY (file_key, pdf_page)
 );
+CREATE TABLE IF NOT EXISTS split_pages (
+    sync_key           TEXT PRIMARY KEY,       -- a page of a notebook split by heading
+    section_key        TEXT NOT NULL,          -- the section record it is kept on (the first)
+    notebook_file_id   TEXT NOT NULL,
+    page_id            TEXT NOT NULL,
+    notebook_rel_path  TEXT NOT NULL,
+    page_index         INTEGER NOT NULL,
+    content_hash       TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -172,6 +181,8 @@ MIGRATIONS = {
     "cleanups": {"style": "TEXT NOT NULL DEFAULT 'layout'",
                  "retranscribe": "INTEGER NOT NULL DEFAULT 0"},
     "pages": {"meta_hash": "TEXT"},
+    # 1 when the saved transcript ends with the page's clean-up mark lines (split notebooks).
+    "transcripts": {"marks_kept": "INTEGER NOT NULL DEFAULT 0"},
     "files": {"meta_version": "INTEGER NOT NULL DEFAULT 0"},
     # Todoist (see sync/todoist.py). created_at is NULL for rows saved before it existed.
     "tasks": {
@@ -190,8 +201,9 @@ MIGRATIONS = {
 
 # Bump when PageRecord gains a tag column. Files synced under an older version are re-read once
 # (a download and parse, no transcription) so their Notion tag columns get backfilled.
-META_VERSION = 3  # 1: Keywords/Folder/Starred. 2: link to the Notebooks database.
+META_VERSION = 4  # 1: Keywords/Folder/Starred. 2: link to the Notebooks database.
 # 3: Page number kept current, and pages removed from a notebook found on the first pass.
+# 4: clean-up marks on pages of notebooks split by heading.
 
 # Failed files are retried after BASE * 2**(attempts-1) seconds, capped.
 RETRY_BASE_SECONDS = 300
@@ -345,15 +357,46 @@ class StateStore:
         ).fetchone()
         return (row[0], row[1]) if row else None
 
-    def save_transcript(self, sync_key: str, content_hash: str, markdown: str, source: str):
+    def save_transcript(self, sync_key: str, content_hash: str, markdown: str, source: str,
+                        marks_kept: bool = False):
         self.db.execute(
-            """INSERT INTO transcripts VALUES (?,?,?,?,?)
+            """INSERT INTO transcripts (sync_key, content_hash, markdown, source, updated_at,
+                                        marks_kept)
+               VALUES (?,?,?,?,?,?)
                ON CONFLICT(sync_key) DO UPDATE SET content_hash=excluded.content_hash,
                  markdown=excluded.markdown, source=excluded.source,
-                 updated_at=excluded.updated_at""",
-            (sync_key, content_hash, markdown, source, _now()),
+                 updated_at=excluded.updated_at, marks_kept=excluded.marks_kept""",
+            (sync_key, content_hash, markdown, source, _now(), int(marks_kept)),
         )
         self.db.commit()
+
+    def transcript_lacks_marks(self, sync_key: str, since: str) -> bool:
+        """True for a transcript saved at or after `since` without its clean-up marks (saved
+        before split notebooks kept them): it is read again once, in case it has one."""
+        row = self.db.execute(
+            "SELECT marks_kept, updated_at FROM transcripts WHERE sync_key = ?", (sync_key,)
+        ).fetchone()
+        return bool(row) and not row["marks_kept"] and row["updated_at"] >= since
+
+    def save_split_page(self, page, section_key: str) -> None:
+        """A page of a split notebook and the section record that holds it, so a clean-up of
+        the page can archive its original there."""
+        self.db.execute(
+            """INSERT INTO split_pages VALUES (?,?,?,?,?,?,?)
+               ON CONFLICT(sync_key) DO UPDATE SET section_key=excluded.section_key,
+                 notebook_rel_path=excluded.notebook_rel_path,
+                 page_index=excluded.page_index, content_hash=excluded.content_hash""",
+            (page.sync_key, section_key, page.notebook_file_id, page.page_id,
+             page.notebook_rel_path, page.page_index, page.content_hash),
+        )
+        self.db.commit()
+
+    def record_key(self, sync_key: str) -> str:
+        """The record a page is kept on: its own, or its section's in a split notebook."""
+        row = self.db.execute(
+            "SELECT section_key FROM split_pages WHERE sync_key = ?", (sync_key,)
+        ).fetchone()
+        return row[0] if row else sync_key
 
     def delete_page(self, sync_key: str) -> None:
         self.db.execute("DELETE FROM pages WHERE sync_key = ?", (sync_key,))
@@ -402,11 +445,16 @@ class StateStore:
         self.db.execute(
             "UPDATE pages SET notebook_rel_path = ? WHERE notebook_file_id = ?", (rel_path, file_id)
         )
+        self.db.execute(
+            "UPDATE split_pages SET notebook_rel_path = ? WHERE notebook_file_id = ?",
+            (rel_path, file_id),
+        )
         self.db.commit()
 
     def forget_page(self, sync_key: str) -> None:
         """Stop tracking a record (it stays in Notion), with its transcript and task rows."""
-        for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts", "undos"):
+        for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts", "undos",
+                      "split_pages"):
             self.db.execute(f"DELETE FROM {table} WHERE sync_key = ?", (sync_key,))
         self.db.commit()
 
@@ -761,12 +809,22 @@ class StateStore:
         """Pending requests with what the clean-up needs: the page's record, its notebook's
         Drive file and the fingerprint InkBridge last synced it at."""
         rows = self.db.execute(
-            """SELECT c.sync_key, c.content_hash AS wanted_hash, c.via, c.requested_at, c.style,
+            """WITH pg AS (
+                 SELECT sync_key, sync_key AS record_key, content_hash, notion_page_id,
+                        notion_last_edited, page_id, notebook_file_id, notebook_rel_path,
+                        page_index
+                 FROM pages WHERE sync_key NOT IN (SELECT sync_key FROM split_pages)
+                 UNION ALL
+                 SELECT s.sync_key, s.section_key, s.content_hash, p.notion_page_id,
+                        p.notion_last_edited, s.page_id, s.notebook_file_id,
+                        s.notebook_rel_path, s.page_index
+                 FROM split_pages s JOIN pages p ON p.sync_key = s.section_key)
+               SELECT c.sync_key, c.content_hash AS wanted_hash, c.via, c.requested_at, c.style,
                       c.retranscribe, p.content_hash, p.notion_page_id, p.notion_last_edited, p.page_id,
-                      p.notebook_file_id, p.notebook_rel_path, p.page_index,
+                      p.notebook_file_id, p.notebook_rel_path, p.page_index, p.record_key,
                       f.source_id, f.fingerprint, f.complete
                FROM cleanups c
-               JOIN pages p ON p.sync_key = c.sync_key
+               JOIN pg p ON p.sync_key = c.sync_key
                LEFT JOIN files f ON f.rel_path = p.notebook_rel_path
                WHERE c.status = 'pending'
                ORDER BY p.notebook_rel_path, p.page_index"""
@@ -853,10 +911,21 @@ class StateStore:
 
     def pending_undos(self) -> list[dict]:
         rows = self.db.execute(
-            """SELECT u.sync_key, u.via, p.notion_page_id, p.page_id, p.notebook_file_id,
-                      p.notebook_rel_path, p.page_index, f.source_id, f.fingerprint, f.complete
+            """WITH pg AS (
+                 SELECT sync_key, sync_key AS record_key, content_hash, notion_page_id,
+                        notion_last_edited, page_id, notebook_file_id, notebook_rel_path,
+                        page_index
+                 FROM pages WHERE sync_key NOT IN (SELECT sync_key FROM split_pages)
+                 UNION ALL
+                 SELECT s.sync_key, s.section_key, s.content_hash, p.notion_page_id,
+                        p.notion_last_edited, s.page_id, s.notebook_file_id,
+                        s.notebook_rel_path, s.page_index
+                 FROM split_pages s JOIN pages p ON p.sync_key = s.section_key)
+               SELECT u.sync_key, u.via, p.notion_page_id, p.page_id, p.notebook_file_id,
+                      p.notebook_rel_path, p.page_index, p.record_key, f.source_id,
+                      f.fingerprint, f.complete
                FROM undos u
-               JOIN pages p ON p.sync_key = u.sync_key
+               JOIN pg p ON p.sync_key = u.sync_key
                LEFT JOIN files f ON f.rel_path = p.notebook_rel_path
                WHERE u.status = 'pending'
                ORDER BY p.notebook_rel_path, p.page_index"""
