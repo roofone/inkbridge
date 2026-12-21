@@ -191,7 +191,8 @@ class ClaudeLayout:
         asked for once more, naming the points it left out; the one that keeps more wins."""
         prompt = RESTRUCTURE_PROMPT.format(
             notes=markdown, max_lines=max_lines,
-            sketches=SKETCH_NOTE.format(words=", ".join(sketched)) if sketched else "")
+            sketches=SKETCH_NOTE.format(words=", ".join(sketched) or "(none)")
+            if sketched is not None else "")
         text = self._restructure_once(prompt)
         missing = missing_points(markdown, text, sketched or [])
         if missing:

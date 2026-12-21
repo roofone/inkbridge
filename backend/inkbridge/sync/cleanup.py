@@ -222,7 +222,7 @@ class CleanupPass:
             room = len(rules) - sum(_rows(b, step) for b, _ in sketches)
             reorganise = getattr(self.labeller, "restructure", None)
             if reorganise is not None:
-                extra = {"sketched": sketched} if sketched else {}
+                extra = {"sketched": sketched} if sketches else {}
                 try:
                     text = reorganise(text, max_lines=room or 30, **extra)
                 except (ValueError, KeyError, TypeError) as exc:
@@ -857,13 +857,12 @@ def _tablet_headings(transcript: str, own: PageMarks, page_h: int,
             r = difflib.SequenceMatcher(None, words, _words(text)).ratio()
             if r > score:
                 score, pick = r, k
-        if pick is not None and score >= 0.6:
+        # or left in its sentence: the title box goes over the words where they're written
+        r, box = _phrase_box(placed, words, [b for _, b in out])
+        if pick is not None and score >= 0.6 and score >= r:
             taken.add(pick)
             out.append((i, heads[pick][1]))
-            continue
-        # left in its sentence: the title box goes over the word where it is written
-        r, box = _phrase_box(placed, words, [b for _, b in out])
-        if box is not None and r >= 0.6:
+        elif box is not None and r >= 0.6:
             out.append((i, box))
     return out
 
