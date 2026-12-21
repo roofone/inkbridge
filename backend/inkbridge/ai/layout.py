@@ -65,8 +65,10 @@ list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
 - A "# " title: the writer's own opening line, not shortened. When the notes have a date,
   put it at the end of the title line after " | ", exactly as written ("# Title | 12/17/26");
   it is drawn at the right of the title.
-- Right under the title, one bold line, "**TL;DR: ...**": the most important outcome and
-  the next step, in one or two short sentences. Leave it out when the notes have neither.
+- Right under the title, one bold line, "**TL;DR: ...**", in one or two short sentences:
+  what the page is about, then its main outcome and next step when the notes have them.
+  Always write it when the page has three or more points; leave it out on a shorter page.
+  There is no other summary line.
 - Related points grouped under short "## " headings, even when they were written in different
   places on the page, but only real topics named from the notes' own words. Never a filler
   heading ("Other", "Notes", "Numbered points", "Misc"); a short page may need none at all.
@@ -79,22 +81,23 @@ list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
   separate points on one line with semicolons or commas to save space. Arrows become "→ ".
 - At the end, only the sections that have content, in this order: "## Decisions",
   "## Actions", "## Open questions". Only items the notes state as such. Move an item there;
-  don't also repeat it above. Each action is "- [ ] Owner: verb + task (due date)", ticked
-  ones "- [x] ...": start the task with a verb; write "?" for an owner or a due date the
-  notes don't give, never guess one. Leave out a section that would be empty.
+  don't also repeat it above. Each action is "- [ ] Owner: task (due date)", ticked ones
+  "- [x] ...", in the writer's own words. Write "Owner: " only when the notes name who
+  does it, and "(due date)" only when they give one; never write "?" or guess either one,
+  and never add a word to the task (no "Do" in front). Leave out a section that would be
+  empty.
 - A blank line before each "## " heading.
 - Fix spelling mistakes and slips of the pen everywhere, headings included ("heding" →
   "heading"), without changing the meaning.
 - Nothing dropped and nothing invented: every fact, name, number and question stays. Where
   the same point is written twice, write it once. Tighten wording only where the meaning is
   unchanged. Keep every " (?)" and [illegible] the notes already have, but never add a new
-  "(?)" (a "?" owner or due date is enough).
-- A "(sp)" or "(sp?)" the writer put after a word asks for its spelling to be checked: write
-  the word correctly and drop the "(sp)".
+  "(?)".
+- A "(sp)", "(sp?)", "(spelling)" or "(misspelled)" the writer put after a word, on the same
+  line or the next, asks for its spelling to be checked: write the word correctly and drop
+  the note. It is never a point of its own.
 - An item written with "→" is a follow-up, not a decision: keep it as "→ " text where it
   belongs; "## Decisions" only holds what the notes state as decided.
-- End with a one-line summary of the page, starting "Summary: ", when the page has more than
-  a few points.
 - Last, on its own line: "Keywords: " and at most two keywords someone would search for to
   find this page again: the project, person or subject the page is about, as a singular
   noun ("budget", not "budgets"). Never a word picked out of a sentence, and nothing about
