@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.0
+
+- Filing into notebooks: once a page is filed, its earlier PDFs in Document/InkBridge go to
+  the Drive trash. PDFs you've written on (with a `.mark`) stay.
+- New option `send_clear_inbox` (on by default): once a page is on the tablet, its link line
+  in the Send to Supernote inbox is deleted (the page itself stays). Edits after that stay
+  in Notion until the page is linked again.
+
 ## 0.19.17
 
 - Meeting notes: an asterisk in the left margin marks a decision (easier to draw than a

@@ -263,3 +263,15 @@ def test_names():
     assert has_annotations("x.pdf", {"x.pdf.mark"})
     assert has_annotations("x.pdf", {"x.mark"})
     assert not has_annotations("x.pdf", {"x.pdf", "y.pdf.mark"})
+
+
+def test_clear_inbox_unlinks_sent_inbox_pages(tmp_path):
+    reader, writer = FakeReader(), FakeWriter()
+    reader.pages["p1"] = {"title": "Note", "edited": reader.tick(), "text": "hi"}
+    unlinked = []
+    reader.inbox = lambda ref, errors=None: [
+        Candidate("p1", "Note", reader.pages["p1"]["edited"], "inbox", False)]
+    reader.unlink = lambda pid: unlinked.append(pid) or 1
+    ob = Outbox(reader, writer, StateStore(tmp_path / "s.db"), [], inbox_page="inbox",
+                render=fake_render, clear_inbox=True)
+    assert ob.run().sent == 1 and unlinked == ["p1"]

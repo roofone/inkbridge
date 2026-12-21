@@ -281,6 +281,11 @@ class DriveWriter:
             )
         return rev["id"]
 
+    def trash(self, file_id: str) -> None:
+        """Move one of InkBridge's own files to the Drive trash (recoverable for 30 days)."""
+        self._ok(self._call("PATCH", f"{API}/files/{file_id}", params={"fields": "id"},
+                            json={"trashed": True}))
+
     def create_folder(self, name: str) -> dict:
         return self._ok(
             self._call(

@@ -97,6 +97,9 @@ class Settings:
     # File each sent page into a matching notebook (new pages at its end) instead of a PDF
     # (ADR 0014). Needs full Drive access; waits for clean_quiet_minutes of quiet.
     send_to_notebooks: bool = False
+    # Delete a page's link line from the send inbox once it is on the tablet; later edits
+    # then stay in Notion until the page is linked again.
+    send_clear_inbox: bool = True
     # Set sent PDFs' text in the owner's handwriting font (from `inkbridge font-build`).
     handwriting: bool = False
     # Where that font is: a Drive link or file ID the service account can read, or a path.
@@ -193,6 +196,7 @@ class Settings:
             send_limit=int(os.getenv("INKBRIDGE_SEND_LIMIT") or "20"),
             send_notes_page=_bool(os.getenv("INKBRIDGE_SEND_NOTES_PAGE"), True),
             send_to_notebooks=_bool(os.getenv("INKBRIDGE_SEND_TO_NOTEBOOKS"), False),
+            send_clear_inbox=_bool(os.getenv("INKBRIDGE_SEND_CLEAR_INBOX"), True),
             handwriting=_bool(os.getenv("INKBRIDGE_HANDWRITING"), False),
             handwriting_font=os.getenv("INKBRIDGE_HANDWRITING_FONT") or None,
             clean_up=_bool(os.getenv("INKBRIDGE_CLEAN_UP"), False),
