@@ -522,3 +522,53 @@ def test_notion_unreachable_keeps_last_split_choice(tmp_path, publisher):
     tr.scripts = SPLIT_V2
     engine.run()
     assert {k for k, p in publisher.pages.items() if "#" in p["sync_key"]} == sections
+
+
+class MarkingTranscriber(PageScriptTranscriber):
+    """Page 2 carries a circled r, as the transcriber reports it."""
+
+    def transcribe(self, page, png):
+        from dataclasses import replace
+
+        t = super().transcribe(page, png)
+        return replace(t, restructure=True) if page.page_index == 1 and page.notebook_name == \
+            "My Notebook" else t
+
+
+def test_a_marked_page_of_a_split_notebook_is_queued_on_its_section(tmp_path, publisher):
+    from supernote.testing.notebook_fixtures import build_synthetic_notebook
+
+    src = tmp_path / "supernote"
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "Work" / "My Notebook.note")
+    engine = _split_engine(src, publisher, MarkingTranscriber(SPLIT_V1))
+    engine.run()
+
+    [req] = engine.state.pending_cleanups()
+    assert req["style"] == "restructure" and req["page_index"] == 1
+    section = next(p for p, v in publisher.pages.items() if v["text"].startswith("# Meeting A"))
+    assert req["notion_page_id"] == section  # the original is archived on Meeting A's record
+    assert req["record_key"] != req["sync_key"]
+    assert engine.state.page_text(req["sync_key"], req["content_hash"]) == SPLIT_V1[1]
+    # the mark stays out of the records, and is remembered for the page
+    assert all("[restructure]" not in v["text"] for v in publisher.pages.values())
+    assert engine.state.get_transcript(req["sync_key"], req["content_hash"])[0].endswith(
+        "[restructure]")
+
+
+def test_a_recent_split_transcript_without_its_marks_is_read_again_once(tmp_path, publisher):
+    from supernote.testing.notebook_fixtures import build_synthetic_notebook
+
+    src = tmp_path / "supernote"
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "Work" / "My Notebook.note")
+    engine = _split_engine(src, publisher, PageScriptTranscriber(SPLIT_V1))
+    engine.run()
+    # as saved before marks were kept: the circled r on page 2 was dropped
+    engine.state.db.execute("UPDATE transcripts SET marks_kept = 0")
+    engine.state.db.execute("UPDATE files SET meta_version = 0")
+    engine.transcriber = MarkingTranscriber(SPLIT_V1)
+    engine.run()
+    assert engine.transcriber.calls == 3
+    assert len(engine.state.pending_cleanups()) == 1
+    engine.state.db.execute("UPDATE files SET meta_version = 0")
+    engine.run()
+    assert engine.transcriber.calls == 3  # read once only

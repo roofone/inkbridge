@@ -169,7 +169,9 @@ class CleanupPass:
             return None
         self.state.save_page_text(req["sync_key"], req["content_hash"], t.markdown)
         check = getattr(self.publisher, "set_check_words", None)
-        if check is not None:  # the record lists the words this reading was unsure of
+        if check is not None and not _on_section(req):
+            # the record lists the words this reading was unsure of (a section record of a
+            # split notebook holds other pages' words too: leave it)
             before = self.state.get(req["sync_key"])
             current = self.publisher.last_edited(req["notion_page_id"])
             edited = check(req["notion_page_id"], t.markdown)
@@ -187,7 +189,12 @@ class CleanupPass:
                 key = self.state.sync_key_for(notion_id)
                 page = self.state.get(key) if key else None
                 if not page:
-                    continue  # a section of a split notebook, or not InkBridge's record
+                    continue  # not InkBridge's record
+                if "#" in key or key.endswith(":start"):
+                    # a heading's record in a split notebook can span pages: which one?
+                    self.state.event(key, "clean-skipped", "this record holds a heading's "
+                                     "section, not a page: circle c or r on the page instead")
+                    continue
                 # Boxes are unticked once a clean-up is done, so a ticked box on a done page
                 # asks for it again (read afresh, in case the transcriber has improved).
                 if self.state.request_cleanup(key, page.content_hash, "notion", style=style,
@@ -495,15 +502,15 @@ class CleanupPass:
             if r["live"] and r["live"].get("archive"):  # the first original is already kept
                 archived[r["sync_key"]] = r["live"]["archive"]
                 if r["via"] == "notion":  # untick here too, or the box would ask again
-                    before = self.state.get(r["sync_key"])
+                    before = self.state.get(_record(r))
                     current = self.publisher.last_edited(r["notion_page_id"])
                     edited = self.publisher.untick_clean(r["notion_page_id"])
                     if before and before.notion_last_edited == current:
-                        self.state.set_last_edited(r["sync_key"], edited)
+                        self.state.set_last_edited(_record(r), edited)
                 continue
             index = check_page(nb, r["page_id"])
             scan = render_page_png(nb, index)
-            before = self.state.get(r["sync_key"])
+            before = self.state.get(_record(r))
             current = self.publisher.last_edited(r["notion_page_id"])
             archived[r["sync_key"]] = f"{name.removesuffix('.note')} p{index + 1} {stamp}.zip"
             edited = self.publisher.archive_original(
@@ -512,7 +519,7 @@ class CleanupPass:
             )
             if before and before.notion_last_edited == current:
                 # Our own write; keep the conflict check meaningful for the owner's edits.
-                self.state.set_last_edited(r["sync_key"], edited)
+                self.state.set_last_edited(_record(r), edited)
 
         latest = writer.file_state(drive_id)
         if latest.get("md5Checksum") != meta.get("md5Checksum"):
@@ -538,6 +545,11 @@ class CleanupPass:
             done = "clean copy added after it" if self.keep_original else "rewritten"
             self.state.event(r["sync_key"], "cleaned", f"page {r['page_index'] + 1} {done}")
             out.cleaned += 1
+
+    def _record_key(self, sync_key: str) -> str:
+        """The record a page is kept on (its section's in a split notebook)."""
+        find = getattr(self.state, "record_key", None)
+        return find(sync_key) if find else sync_key
 
     # --- undo -----------------------------------------------------------------------------
     def _undo(self, out: CleanupSummary) -> None:
@@ -616,7 +628,7 @@ class CleanupPass:
                 if job["mode"] == "added":
                     new = remove_page(new, page_id)
                 else:
-                    owner = self.state.get(job["original_key"])
+                    owner = self.state.get(self._record_key(job["original_key"]))
                     original = self.publisher.original_file(owner.notion_page_id, job["archive"]) \
                         if owner and job["archive"] else None
                     if original is None:
@@ -638,10 +650,10 @@ class CleanupPass:
         ids = [p.page_id for p in nb.pages]
         for r, job in done:
             # on the marked page's record, which stays (an added clean page's record goes)
-            key = job["original_key"]
+            key = self._record_key(job["original_key"])
             rec = self.state.get(key)
             if rec is None:
-                key, rec = r["sync_key"], self.state.get(r["sync_key"])
+                key, rec = _record(r), self.state.get(_record(r))
             index = ids.index(r["page_id"]) if r["page_id"] in ids else r["page_index"]
             current = self.publisher.last_edited(rec.notion_page_id)
             edited = self.publisher.archive_original(
@@ -651,7 +663,7 @@ class CleanupPass:
             )
             if rec.notion_last_edited == current:
                 self.state.set_last_edited(key, edited)
-            if key != r["sync_key"] and r["via"] == "notion":
+            if key != _record(r) and r["via"] == "notion":
                 self.publisher.untick_undo(r["notion_page_id"])
 
         latest = writer.file_state(drive_id)
@@ -669,6 +681,15 @@ class CleanupPass:
             what = "clean page removed" if job["mode"] == "added" else "page put back as written"
             self.state.event(r["sync_key"], "clean-undone", what)
             out.undone += 1
+
+
+def _record(req: dict) -> str:
+    """The key of the record a request's page is kept on."""
+    return req.get("record_key") or req["sync_key"]
+
+
+def _on_section(req: dict) -> bool:
+    return _record(req) != req["sync_key"]
 
 
 def split_keywords(markdown: str) -> tuple[str, list[str]]:

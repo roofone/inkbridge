@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.18
+
+- Clean-up works in notebooks split by heading: a circled c, r or u on a page is queued like
+  any other page, and its original is archived on the record of the heading it sits under.
+  Ticking a box on a heading's record (which can span pages) asks for a page mark instead.
+- Pages of split notebooks read in the last two days are read once more, so a mark drawn
+  before this version is found.
+
 ## 0.20.1
 
 - Filing into notebooks: name the notebook on the page itself with a line near the top,
