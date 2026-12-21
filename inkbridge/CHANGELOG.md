@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.1
+
+- Filing into notebooks: name the notebook on the page itself with a line near the top,
+  `Notebook: Work` (`Notebook: PDF` keeps it a PDF). It comes before Claude's pick; a name
+  no notebook has falls back to Claude, then a PDF.
+
 ## 0.20.0
 
 - Filing into notebooks: once a page is filed, its earlier PDFs in Document/InkBridge go to
