@@ -239,14 +239,14 @@ class CleanupPass:
             heads = [(line.text, box) for line, _, box in placed
                      if line.scale > 1 and not line.cont]
             marks = PageMarks(stars=stars)
-            for n, box in _tablet_headings(original, own, scan.height, heads, placed):
+            for n, box in _tablet_headings(original, own, scan.height, heads, placed, font):
                 marks.titles.append((box, own.titles[n][1]))
                 marks.styles.append(own.styles[n] if n < len(own.styles) else None)
             seen: set[str] = set()
             for word in [k for k, _ in own.keywords] + keywords:
                 if _stem(word) not in seen:  # "arrow" isn't added beside "arrows"
                     seen.add(_stem(word))
-                    marks.keywords.append((word, _word_box(placed, word)))
+                    marks.keywords.append((word, _word_box(placed, word, font)))
             return strokes, image, marks
         if self.labeller is None:
             return (*text_to_strokes(text, font), None)
@@ -768,17 +768,39 @@ def _add_sketches(strokes, image, sketches, placed, rules, step):
     return out, render_strokes(out)
 
 
-def _word_box(placed, word: str):
+def _span(text: str, a: int, b: int, box, font: bytes | None):
+    """The box of characters a..b of a written line (box = the whole line), measured with
+    the font's own widths when there is one, else as if every character were as wide."""
+    x0, y0, x1, y1 = box
+    if font:
+        f = _measure_font(font)
+        whole = max(1.0, f.getlength(text))
+        left, right = f.getlength(text[:a]) / whole, f.getlength(text[:b]) / whole
+    else:
+        left, right = a / max(1, len(text)), b / max(1, len(text))
+    return (round(x0 + (x1 - x0) * left) - 6, y0 - 6, round(x0 + (x1 - x0) * right) + 6, y1 + 6)
+
+
+_FONTS: dict[int, object] = {}
+
+
+def _measure_font(font: bytes):
+    key = hash(font)
+    if key not in _FONTS:
+        from PIL import ImageFont
+        _FONTS.clear()
+        _FONTS[key] = ImageFont.truetype(io.BytesIO(font), 100)
+    return _FONTS[key]
+
+
+def _word_box(placed, word: str, font: bytes | None = None):
     """Where a keyword is written on the restructured page (its row, from where the word
     starts), or None when it isn't written there."""
     want = word.lower().strip()
     for _, text, box in placed:
         at = text.lower().find(want)
         if want and at >= 0 and text:
-            x0, y0, x1, y1 = box
-            per = (x1 - x0) / max(1, len(text))
-            return (round(x0 + per * at) - 6, y0 - 6,
-                    round(x0 + per * (at + len(want))) + 6, y1 + 6)
+            return _span(text, at, at + len(want), box, font)
     return None
 
 
@@ -800,7 +822,8 @@ def _words(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
 
-def _phrase_box(placed, words: str, taken: list) -> tuple[float, tuple | None]:
+def _phrase_box(placed, words: str, taken: list,
+                font: bytes | None = None) -> tuple[float, tuple | None]:
     """The run of words on the restructured page that reads most like `words` (a heading
     the writer marked mid-sentence, left in its sentence), and how alike they are."""
     want = words.split()
@@ -811,16 +834,15 @@ def _phrase_box(placed, words: str, taken: list) -> tuple[float, tuple | None]:
             a, b = tokens[i][0], tokens[i + len(want) - 1][1]
             r = difflib.SequenceMatcher(None, " ".join(want), _words(text[a:b])).ratio()
             if r > best:
-                x0, y0, x1, y1 = box
-                per = (x1 - x0) / max(1, len(text))
-                cand = (round(x0 + per * a) - 6, y0 - 6, round(x0 + per * b) + 6, y1 + 6)
+                cand = _span(text, a, b, box, font)
                 if cand not in taken:
                     best, where = r, cand
     return best, where
 
 
 def _tablet_headings(transcript: str, own: PageMarks, page_h: int,
-                     heads: list[tuple[str, tuple]], placed=()) -> list[tuple[int, tuple]]:
+                     heads: list[tuple[str, tuple]], placed=(),
+                     font: bytes | None = None) -> list[tuple[int, tuple]]:
     """Which of the restructured page's headings (text, box) stand for the headings the
     writer marked on the tablet: (index in `own.titles`, new box) for each one found. Only
     those become tablet titles, so section labels the restructure adds ("Decisions",
@@ -858,7 +880,7 @@ def _tablet_headings(transcript: str, own: PageMarks, page_h: int,
             if r > score:
                 score, pick = r, k
         # or left in its sentence: the title box goes over the words where they're written
-        r, box = _phrase_box(placed, words, [b for _, b in out])
+        r, box = _phrase_box(placed, words, [b for _, b in out], font)
         if pick is not None and score >= 0.6 and score >= r:
             taken.add(pick)
             out.append((i, heads[pick][1]))
