@@ -239,7 +239,7 @@ class CleanupPass:
             heads = [(line.text, box) for line, _, box in placed
                      if line.scale > 1 and not line.cont]
             marks = PageMarks(stars=stars)
-            for n, box in _tablet_headings(original, own, scan.height, heads):
+            for n, box in _tablet_headings(original, own, scan.height, heads, placed):
                 marks.titles.append((box, own.titles[n][1]))
                 marks.styles.append(own.styles[n] if n < len(own.styles) else None)
             seen: set[str] = set()
@@ -800,8 +800,27 @@ def _words(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", text).split())
 
 
+def _phrase_box(placed, words: str, taken: list) -> tuple[float, tuple | None]:
+    """The run of words on the restructured page that reads most like `words` (a heading
+    the writer marked mid-sentence, left in its sentence), and how alike they are."""
+    want = words.split()
+    best, where = 0.0, None
+    for _, text, box in placed:
+        tokens = [(m.start(), m.end()) for m in re.finditer(r"\S+", text or "")]
+        for i in range(len(tokens) - len(want) + 1):
+            a, b = tokens[i][0], tokens[i + len(want) - 1][1]
+            r = difflib.SequenceMatcher(None, " ".join(want), _words(text[a:b])).ratio()
+            if r > best:
+                x0, y0, x1, y1 = box
+                per = (x1 - x0) / max(1, len(text))
+                cand = (round(x0 + per * a) - 6, y0 - 6, round(x0 + per * b) + 6, y1 + 6)
+                if cand not in taken:
+                    best, where = r, cand
+    return best, where
+
+
 def _tablet_headings(transcript: str, own: PageMarks, page_h: int,
-                     heads: list[tuple[str, tuple]]) -> list[tuple[int, tuple]]:
+                     heads: list[tuple[str, tuple]], placed=()) -> list[tuple[int, tuple]]:
     """Which of the restructured page's headings (text, box) stand for the headings the
     writer marked on the tablet: (index in `own.titles`, new box) for each one found. Only
     those become tablet titles, so section labels the restructure adds ("Decisions",
@@ -809,7 +828,8 @@ def _tablet_headings(transcript: str, own: PageMarks, page_h: int,
 
     Each tablet heading is first matched to a heading in the transcript (same Markdown level
     as the tablet's, nearest in its place down the page), then to the restructured heading
-    that reads most like it (the restructure may have fixed its spelling)."""
+    that reads most like it (the restructure may have fixed its spelling), else to the words
+    in a written line that read like it (a heading word left in its sentence)."""
     lines = [s for s in transcript.splitlines() if s.strip()]
     found = [(n, len(m.group(1)), _words(m.group(2))) for n, s in enumerate(lines)
              if (m := _HEADING.match(s.strip()))]
@@ -840,6 +860,11 @@ def _tablet_headings(transcript: str, own: PageMarks, page_h: int,
         if pick is not None and score >= 0.6:
             taken.add(pick)
             out.append((i, heads[pick][1]))
+            continue
+        # left in its sentence: the title box goes over the word where it is written
+        r, box = _phrase_box(placed, words, [b for _, b in out])
+        if box is not None and r >= 0.6:
+            out.append((i, box))
     return out
 
 

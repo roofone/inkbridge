@@ -75,7 +75,11 @@ list stays a list, a brainstorm stays loose, a meeting gets its outcomes.
   heading ("Other", "Notes", "Numbered points", "Misc"); a short page may need none at all.
 - Keep the writer's own structure (their headings, their numbered points ① ② ③, what sits
   under what). A heading the writer wrote mid-page stays a "## " heading at that place, over
-  what follows it; it is not the title unless it is the first line. a line written with "↳" or indented under another is a sub-bullet of it.
+  what follows it; it is not the title unless it is the first line. But a word the writer
+  marked as a heading in the middle of a sentence (the notes show the start of the line, then
+  the word as a "## " heading on the next line: "This is a heading:" then "## Bottel") stays
+  in its sentence where it was written ("- This is a heading: Bottle"), unless it heads a
+  section of the page: the points after it are about it. a line written with "↳" or indented under another is a sub-bullet of it.
   A line starting "⭐ " was starred by the writer: keep the ⭐.
 - A side note is its own point: never join it to a sentence it was written next to.
 - One idea per bullet, short. Details of a point go on indented sub-bullets. Never join
