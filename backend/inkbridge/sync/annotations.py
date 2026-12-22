@@ -8,7 +8,10 @@ Each poll:
    Claude what it means, with the printed page underneath and the block bands from the page
    map recorded at render time (ADR 0007).
 3. Write each proposal to the "Proposed edits" database. One Claude is sure enough of
-   (`auto_apply`) is applied at once, if the block still reads as printed (ADR 0012).
+   (`auto_apply`) is applied at once, if the block still reads as printed (ADR 0012). With
+   `auto_apply: all` (the default, ADR 0015) every edit is applied and unsure ones are marked
+   " [?]" on the page; a conflict puts the pen's version under the owner's text, marked
+   [?]. The database is then a log and the place to Undo.
 4. Rows the user set to Apply are applied, if the block still reads as printed; rows set to
    Dismiss are closed; rows set to Undo are reverted, if the block still reads as InkBridge
    left it. Apply on an applied row with corrected text swaps in the correction. See
@@ -48,6 +51,7 @@ class AnnotationSummary:
     proposed: int = 0
     applied: int = 0
     auto_applied: int = 0
+    flagged: int = 0  # put on a page marked [?] for the owner to check
     undone: int = 0
     dismissed: int = 0
     conflicts: int = 0
@@ -307,7 +311,8 @@ class Annotations:
                                 p.block_id, p.action, printed)
         if rv.auto_ok(p.action, p.confidence, proposed, self.auto_apply):
             prop = self.state.get_proposal(row_id)
-            self._apply(row_id, prop, p.action, prop["printed"], proposed, s, rv.AUTO_APPLIED)
+            self._apply(row_id, prop, p.action, prop["printed"], proposed, s, rv.AUTO_APPLIED,
+                        flag=rv.flagged(p.confidence, proposed, self.auto_apply))
 
     # --- the user's decisions ---------------------------------------------------------
     def _decisions(self, s: AnnotationSummary) -> None:
@@ -335,13 +340,24 @@ class Annotations:
             action = rv.ACTION_OF.get(d.get("change") or "", prop["action"])
             self._apply(d["row_id"], prop, action, prop["printed"], d["proposed"], s, rv.APPLIED)
 
-    def _apply(self, row_id, prop, action, printed, text, s: AnnotationSummary, status) -> bool:
-        """Apply one change and record it, or mark the row Conflict / Failed."""
+    def _apply(self, row_id, prop, action, printed, text, s: AnnotationSummary, status,
+               flag: bool = False) -> bool:
+        """Apply one change and record it, or mark the row Conflict / Failed. In review by
+        exception (`auto_apply: all`), a conflict also puts the pen's version on the page
+        under the owner's text, marked [?] (ADR 0015)."""
         try:
             result, undo = self.board.apply(action, prop["notion_page_id"], prop["block_id"],
-                                            printed, text)
+                                            printed, text, flag=flag)
         except rv.ConflictError as exc:
-            self._conflict(row_id, prop, f"Not applied: {exc}.", s)
+            note = f"Not applied: {exc}."
+            if status == rv.AUTO_APPLIED and self.auto_apply == "all":
+                try:
+                    note += " " + self.board.add_tablet_line(
+                        prop["notion_page_id"], prop["block_id"], rv.tablet_line(action, printed, text))
+                    s.flagged += 1
+                except Exception as line_exc:  # noqa: BLE001 - the row still records it
+                    log.warning("couldn't add the tablet's version to the page: %s", line_exc)
+            self._conflict(row_id, prop, note, s)
             return False
         except Exception as exc:
             log.exception("applying %s failed", row_id)
@@ -355,6 +371,8 @@ class Annotations:
             result += " Set Status to Undo to revert."
         self.board.set_status(row_id, status, result)
         self.state.set_applied(row_id, status, result, undo, text)
+        if flag:
+            s.flagged += 1
         if status == rv.AUTO_APPLIED:
             s.auto_applied += 1
         else:

@@ -1,6 +1,6 @@
 # ADR 0012: Auto-apply confident annotations, with undo
 
-Status: accepted (2026-12-09). Amends ADR 0008.
+Status: accepted (2026-12-09). Amends ADR 0008. Amended by ADR 0015 (review by exception, [?] on the page).
 
 ## Context
 

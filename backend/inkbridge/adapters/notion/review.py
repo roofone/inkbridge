@@ -155,11 +155,56 @@ def decision(status: str | None, result: str) -> str | None:
     return None
 
 
+FLAG = " [?]"  # after words InkBridge put on a page without being sure (ADR 0015)
+TABLET_LINE = "✍️ From the tablet: "
+
+
 def auto_ok(action: str, confidence: str, text: str, threshold: str) -> bool:
-    """Whether a fresh proposal is applied without review. Margin notes are comments, not
-    edits, so they always wait; so does anything Claude couldn't fully read."""
+    """Whether a fresh proposal goes on the page without review.
+
+    `all` (review by exception, ADR 0015): everything but a low-confidence margin note (a
+    bare underline or circle); unsure edits go on flagged, see flagged(). `high` / `medium`
+    (ADR 0012): only edits at that confidence or above, never margin notes or anything
+    Claude couldn't fully read."""
+    if threshold == "all":
+        return not (action == "note" and confidence == "low")
     levels = {"high": ("high",), "medium": ("high", "medium")}.get(threshold, ())
     return action != "note" and confidence in levels and "[illegible]" not in (text or "")
+
+
+def flagged(confidence: str, text: str, threshold: str) -> bool:
+    """Whether an auto-applied edit carries a " [?]" on the page for the owner to check."""
+    return threshold == "all" and (confidence != "high" or "[illegible]" in (text or ""))
+
+
+def mark_change(old: str, new: str) -> str:
+    """`new` with " [?]" right after the words that differ from `old`."""
+    p = 0
+    while p < min(len(old), len(new)) and old[p] == new[p]:
+        p += 1
+    s = 0
+    while s < min(len(old), len(new)) - p and old[len(old) - 1 - s] == new[len(new) - 1 - s]:
+        s += 1
+    end = len(new) - s
+    # Finish the word the change ends in, so the mark doesn't split it.
+    while end < len(new) and not new[end].isspace() and new[end] not in ",.;:!?)":
+        end += 1
+    return new[:end] + FLAG + new[end:]
+
+
+def _reads(current: str, now: str) -> bool:
+    """The block still reads as InkBridge left it (the owner may have cleared a [?])."""
+    return current in (now, now.replace(FLAG, ""))
+
+
+def tablet_line(action: str, printed: str, text: str) -> str:
+    """What the pen asked for, as a line to put under a block the owner changed since."""
+    what = {
+        "check": f"tick “{printed}”",
+        "uncheck": f"untick “{printed}”",
+        "delete_block": f"delete “{printed}”",
+    }.get(action, text)
+    return f"{TABLET_LINE}{what}{FLAG}"
 
 
 class ReviewBoard:
@@ -348,18 +393,27 @@ class ReviewBoard:
 
     # --- applying ---------------------------------------------------------------------
     def apply(self, action: str, page_id: str, block_id: str | None, printed: str,
-              text: str) -> tuple[str, dict]:
+              text: str, flag: bool = False) -> tuple[str, dict]:
         """Make one change. Returns a message for the row and how to undo it. Raises
-        ConflictError if the block moved on since it was printed."""
+        ConflictError if the block moved on since it was printed. With `flag`, the change
+        is marked " [?]" on the page, and an unsure delete strikes the text through instead."""
         if action in ("add_text", "note"):
-            return self._add(page_id, block_id, text)
+            return self._add(page_id, block_id, text + FLAG if flag and text.strip() else text)
         block = self._current(block_id)
         t = block["type"]
         data = block.get(t) or {}
         rich = data.get("rich_text") if isinstance(data, dict) else None
         if rich is not None and plain(rich) != printed:
             raise ConflictError("the block was edited in Notion after it was printed")
+        original = [x for x in (_clean(r) for r in rich or []) if x is not None]
         if action == "delete_block":
+            if flag and rich is not None:
+                struck = [dict(r, annotations={**(r.get("annotations") or {}), "strikethrough": True})
+                          for r in original]
+                self.client.blocks.update(block_id=block_id, **{t: {"rich_text": struck + _rt(FLAG)}})
+                return ("Struck through, marked [?] (not deleted: unsure).",
+                        {"kind": "text", "block_id": block_id, "type": t, "rich": original,
+                         "now": printed + FLAG})
             self.client.blocks.delete(block_id=block_id)
             return "Block deleted.", {"kind": "deleted", "block_id": block_id}
         if action in ("check", "uncheck"):
@@ -368,23 +422,43 @@ class ReviewBoard:
             want = action == "check"
             undo = {"kind": "checked", "block_id": block_id, "was": bool(data.get("checked")),
                     "now": want}
-            self.client.blocks.update(block_id=block_id, to_do={"checked": want})
-            return ("Ticked." if want else "Unticked."), undo
+            update = {"checked": want}
+            if flag:
+                update["rich_text"] = original + _rt(FLAG)
+                undo.update(rich=original, text=printed + FLAG)
+            self.client.blocks.update(block_id=block_id, to_do=update)
+            msg = "Ticked." if want else "Unticked."
+            return (msg[:-1] + ", marked [?]." if flag else msg), undo
         if action == "replace_text":
             if t not in TEXT_BLOCKS or rich is None:
                 raise ConflictError(f"InkBridge can't edit the text of a {t} block")
             if not text.strip():
                 raise ConflictError("the proposed text is empty; use Delete block instead")
-            original = [x for x in (_clean(r) for r in rich) if x is not None]
-            self.client.blocks.update(block_id=block_id, **{t: {"rich_text": splice(rich, printed, text)}})
-            undo = {"kind": "text", "block_id": block_id, "type": t, "rich": original,
-                    "now": text}
-            return "Text replaced.", undo
+            new = mark_change(printed, text) if flag else text
+            self.client.blocks.update(block_id=block_id, **{t: {"rich_text": splice(rich, printed, new)}})
+            undo = {"kind": "text", "block_id": block_id, "type": t, "rich": original, "now": new}
+            return ("Text replaced, marked [?]." if flag else "Text replaced."), undo
         raise ValueError(f"unknown change {action}")
+
+    def add_tablet_line(self, page_id: str, block_id: str | None, line: str) -> str:
+        """Put the pen's version under a block the owner changed since it was printed (or at
+        the end of the page if the block is gone), leaving the owner's text as it is."""
+        try:
+            block = self._current(block_id) if block_id else None
+        except ConflictError:
+            block = None
+        para = [{"type": "paragraph", "paragraph": {"rich_text": _rt(line)}}]
+        if block:
+            parent = block.get("parent") or {}
+            parent_id = parent.get("page_id") or parent.get("block_id") or page_id
+            self.client.blocks.children.append(block_id=parent_id, children=para, after=block_id)
+            return "Your Notion text kept; the tablet's version is below it, marked [?]."
+        self.client.blocks.children.append(block_id=page_id, children=para)
+        return "The block is gone; the tablet's version is at the end of the page, marked [?]."
 
     def undo(self, record: dict) -> str:
         """Put a block back as it was before apply(). Raises ConflictError if it was edited
-        in Notion since InkBridge changed it."""
+        in Notion since InkBridge changed it (clearing a [?] doesn't count)."""
         kind, block_id = record["kind"], record["block_id"]
         if kind == "deleted":
             try:
@@ -400,7 +474,7 @@ class ReviewBoard:
             except ConflictError:
                 return "The added text was already removed."
             t = block["type"]
-            if plain((block.get(t) or {}).get("rich_text")) != record["now"]:
+            if not _reads(plain((block.get(t) or {}).get("rich_text")), record["now"]):
                 raise ConflictError("the added text was edited in Notion")
             self.client.blocks.delete(block_id=block_id)
             return "Added text removed."
@@ -410,10 +484,15 @@ class ReviewBoard:
         if kind == "checked":
             if bool(data.get("checked")) != record["now"]:
                 raise ConflictError("the checkbox was changed in Notion")
-            self.client.blocks.update(block_id=block_id, to_do={"checked": record["was"]})
+            update = {"checked": record["was"]}
+            if record.get("rich") is not None:
+                if not _reads(plain(data.get("rich_text")), record["text"]):
+                    raise ConflictError("the to-do was edited in Notion after InkBridge changed it")
+                update["rich_text"] = record["rich"]
+            self.client.blocks.update(block_id=block_id, to_do=update)
             return "Tick undone."
         if kind == "text":
-            if t != record["type"] or plain(data.get("rich_text")) != record["now"]:
+            if t != record["type"] or not _reads(plain(data.get("rich_text")), record["now"]):
                 raise ConflictError("the block was edited in Notion after InkBridge changed it")
             self.client.blocks.update(block_id=block_id, **{t: {"rich_text": record["rich"]}})
             return "Printed text restored."

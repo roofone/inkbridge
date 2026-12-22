@@ -499,10 +499,20 @@ up; it needs nothing new beyond the service account key (already there) and
 3. Each mark becomes a row in **Proposed edits**, a database InkBridge creates next to your
    synced-pages database. The row shows the printed text, the proposed text, and a picture of
    your handwriting on the line.
-4. Edits Claude rated at or above the `auto_apply` level (default `high`) are made right away
-   and the row says **Auto-applied**. Margin notes, anything with an `[illegible]` word, and
-   lower-confidence edits wait as **New**. Set `auto_apply` to `medium` for more, or `off` to
-   review everything.
+4. With `auto_apply: all` (the default) every edit is made right away and the row says
+   **Auto-applied**. You only check exceptions, and you find them while reading the page:
+   - An edit Claude wasn't sure of (medium or low confidence, or an `[illegible]` word) is
+     made and marked " [?]" after the changed words, e.g. "hiking at the river [?]". An unsure
+     tick is ticked with " [?]" at the end; an unsure strike-through crosses the text out
+     (strikethrough plus " [?]") instead of deleting the block.
+   - If you changed the block in Notion since it was printed, your text stays. The pen's
+     version goes on a line under it: "✍️ From the tablet: … [?]" (at the end of the page if
+     the block is gone). The row says **Conflict**.
+   - Margin notes are added as a paragraph after their line. Bare underlines or circles
+     (no words) stay in the database only.
+
+   Clear an exception by deleting the " [?]" or fixing the text. `high` or `medium` apply only
+   edits at that confidence and leave the rest **New** for you; `off` reviews everything.
 5. For a New row, set **Status** to **Apply** or **Dismiss** (typing just "Apply" or
    "Dismiss" into the Result column works too). You can fix the Proposed text (or switch
    Change, e.g. Note → Add text) before you pick Apply. InkBridge makes the change on its next
@@ -523,7 +533,7 @@ to keep it gone.
 | Whole line or block crossed out | Delete block (Undo restores it) |
 | Box ticked / tick struck out | Tick / Untick the to-do |
 | Arrow or insertion with new text | Add text after the block |
-| Margin note, question, Notes page writing | Note; Apply adds it as a paragraph after the block (or at the end of the page) |
+| Margin note, question, Notes page writing | Note: a paragraph after the block (or at the end of the page) |
 
 If the block was edited in Notion after the PDF was printed, Apply leaves the page alone and
 sets the row to **Conflict**. Undo and corrections likewise leave a block alone if it was
