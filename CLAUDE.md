@@ -19,11 +19,13 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
   Filing into notebooks (ADR 0014, option `send_to_notebooks`) only appends pages at the end
   of a notebook, through `adapters/supernote/append.py` (verifies every existing page is
   unchanged) and `sync/filing.py` (quiet file, md5 recheck, Drive revision pinned first).
-- **Annotations are logged and reversible.** Every pen mark becomes a row in the "Proposed
-  edits" database. A page changes only when Claude's confidence meets `auto_apply` (never for
-  margin notes or `[illegible]` text) or the owner sets the row to Apply, and only if the block
-  still reads as printed (else Conflict). Every change stores how to revert it; Undo reverts
-  only if the block still reads as InkBridge left it (ADR 0012).
+- **Annotations: review by exception, logged and reversible.** Every pen mark becomes a row in
+  the "Proposed edits" database (a log). With `auto_apply: all` (default) every edit goes on the
+  page; unsure ones (below high confidence, or `[illegible]`) carry " [?]", and an unsure
+  delete only strikes the text through. A block the owner changed since it was printed is never
+  overwritten: the pen's version goes under it as a "✍️ From the tablet: … [?]" line. The
+  owner finds exceptions by reading, not in the database (ADR 0015). Every change stores how
+  to revert it; Undo reverts only if the block still reads as InkBridge left it (ADR 0012).
 - **On conflict, propose, don't overwrite.** If a Notion page was edited after InkBridge wrote
   it (`last_edited_time` check in the publisher), leave it alone and log a `conflict` event.
 - **No secrets in source.** Config comes from env vars (`.env`, git-ignored) or the HA app's
