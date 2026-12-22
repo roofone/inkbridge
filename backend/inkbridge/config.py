@@ -124,8 +124,9 @@ class Settings:
     google_oauth_token: Path | None = None
     # Phase 4: pen marks on sent PDFs -> rows in a "Proposed edits" database.
     annotations: bool = True
-    # Apply a proposed edit without review at this confidence or above: high | medium | off.
-    auto_apply: str = "high"
+    # all: every pen edit goes on the page, unsure ones marked " [?]" (ADR 0015).
+    # high | medium: only edits at that confidence or above. off: every edit waits for Apply.
+    auto_apply: str = "all"
     # Add the owner's "Writing preferences" Notion page to Claude's prompts.
     preferences: bool = True
     # Checkbox tasks -> Todoist, completion both ways. Off until a token is set.
@@ -212,7 +213,7 @@ class Settings:
                 Path(v) if (v := os.getenv("INKBRIDGE_GOOGLE_OAUTH_TOKEN")) else None
             ),
             annotations=_bool(os.getenv("INKBRIDGE_ANNOTATIONS"), True),
-            auto_apply=(os.getenv("INKBRIDGE_AUTO_APPLY") or "high").strip().lower(),
+            auto_apply=(os.getenv("INKBRIDGE_AUTO_APPLY") or "all").strip().lower(),
             preferences=_bool(os.getenv("INKBRIDGE_PREFERENCES"), True),
             todoist_token=os.getenv("INKBRIDGE_TODOIST_TOKEN") or None,
             todoist_project=os.getenv("INKBRIDGE_TODOIST_PROJECT") or None,

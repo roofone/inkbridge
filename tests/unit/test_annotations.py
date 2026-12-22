@@ -218,11 +218,16 @@ class FakeBoard:
     def set_status(self, row_id, status, result=None):
         self.statuses[row_id] = (status, result)
 
-    def apply(self, action, page_id, block_id, printed, text):
+    def apply(self, action, page_id, block_id, printed, text, flag=False):
         if block_id in self.conflict_on:
             raise rv.ConflictError("edited in Notion")
         self.applied.append((action, block_id, text))
+        self.flags = getattr(self, "flags", []) + [flag]
         return "done", {}
+
+    def add_tablet_line(self, page_id, block_id, line):
+        self.lines = getattr(self, "lines", []) + [(block_id, line)]
+        return "kept yours"
 
 
 class FakeReader:
@@ -424,8 +429,8 @@ class ApplyingBoard(FakeBoard):
         super().__init__()
         self.undone, self.dirty = [], set()
 
-    def apply(self, action, page_id, block_id, printed, text):
-        msg, _ = super().apply(action, page_id, block_id, printed, text)
+    def apply(self, action, page_id, block_id, printed, text, flag=False):
+        msg, _ = super().apply(action, page_id, block_id, printed, text, flag)
         return msg, {"kind": "text", "block_id": block_id, "now": text}
 
     def undo(self, record):
@@ -498,3 +503,86 @@ def test_undo_and_correction_of_an_applied_edit(tmp_path):
     board.decisions = [{"row_id": "row1", "status": rv.APPLY, "proposed": "hiking at the river",
                         "change": "Replace text"}]
     assert ann.run().applied == 1
+
+
+# --- review by exception: [?] on the page (ADR 0015) -----------------------------------
+def test_all_applies_everything_but_bare_marks_and_flags_unsure_ones():
+    assert rv.auto_ok("replace_text", "low", "x", "all")
+    assert rv.auto_ok("note", "medium", "book a table", "all")
+    assert not rv.auto_ok("note", "low", "underlined: Friday", "all")
+    assert rv.flagged("medium", "x", "all") and not rv.flagged("high", "x", "all")
+    assert rv.flagged("high", "call [illegible]", "all")
+    assert not rv.flagged("low", "x", "high")
+
+
+def test_mark_change_puts_the_flag_after_the_changed_word():
+    assert rv.mark_change("hiking at the lake.", "hiking at the river.") == "hiking at the river [?]."
+    assert rv.mark_change("buy milk today", "buy oat milk today") == "buy oat milk [?] today"
+    assert rv.mark_change("", "new line") == "new line [?]"
+
+
+def test_flagged_apply_marks_the_page_and_undo_still_works():
+    blocks = {"p1": _para("hiking at the lake"), "t1": _todo("Milk"), "d1": _para("old line")}
+    board = rv.ReviewBoard(FakeClient(blocks))
+
+    _, undo = board.apply("replace_text", "pg", "p1", "hiking at the lake", "hiking at the river",
+                          flag=True)
+    assert rv.plain(blocks["p1"]["paragraph"]["rich_text"]) == "hiking at the river [?]"
+    # The owner clears the [?]: undo still recognises the block.
+    blocks["p1"]["paragraph"]["rich_text"] = [_run("hiking at the river")]
+    board.undo(undo)
+    assert rv.plain(blocks["p1"]["paragraph"]["rich_text"]) == "hiking at the lake"
+
+    _, undo = board.apply("check", "pg", "t1", "Milk", "", flag=True)
+    assert blocks["t1"]["to_do"]["checked"] is True
+    assert rv.plain(blocks["t1"]["to_do"]["rich_text"]) == "Milk [?]"
+    board.undo(undo)
+    assert blocks["t1"]["to_do"]["checked"] is False
+    assert rv.plain(blocks["t1"]["to_do"]["rich_text"]) == "Milk"
+
+    # An unsure delete strikes through instead of deleting.
+    _, undo = board.apply("delete_block", "pg", "d1", "old line", "", flag=True)
+    assert "d1" not in board.client.blocks.deleted
+    runs = blocks["d1"]["paragraph"]["rich_text"]
+    assert runs[0]["annotations"]["strikethrough"] is True and rv.plain(runs) == "old line [?]"
+    board.undo(undo)
+    assert rv.plain(blocks["d1"]["paragraph"]["rich_text"]) == "old line"
+
+    _, undo = board.apply("note", "pg", "t1", "Milk", "book a table", flag=True)
+    assert rv.plain(blocks[undo["block_id"]]["paragraph"]["rich_text"]) == "book a table [?]"
+
+
+def test_tablet_line_goes_under_the_block_or_at_the_end():
+    blocks = {"p1": _para("hiking at the lake, then lunch")}
+    board = rv.ReviewBoard(FakeClient(blocks))
+    line = rv.tablet_line("replace_text", "hiking at the lake", "hiking at the river")
+    assert line == "✍️ From the tablet: hiking at the river [?]"
+    board.add_tablet_line("pg", "p1", line)
+    assert board.client.blocks.appended[-1][2] == "p1"
+    blocks["p1"]["in_trash"] = True
+    board.add_tablet_line("pg", "p1", rv.tablet_line("check", "Milk", ""))
+    parent, children, after = board.client.blocks.appended[-1]
+    assert (parent, after) == ("pg", None)
+    assert children[0]["paragraph"]["rich_text"][0]["text"]["content"] == "✍️ From the tablet: tick “Milk” [?]"
+
+
+class UnsureReader(FakeReader):
+    def read(self, image, regs):
+        self.calls += 1
+        return [Proposal(regs[0].block_id, "replace_text", "hiking at the river",
+                         "lake → river", "medium", [100, 200, 300, 260])]
+
+
+def test_all_mode_applies_unsure_edits_flagged_and_flags_conflicts(tmp_path):
+    _, board, _, ann = _auto_setup(tmp_path, "all")
+    ann.reader = UnsureReader()
+    s = ann.run()
+    assert (s.auto_applied, s.flagged) == (1, 1) and board.flags == [True]
+    assert board.statuses["row1"][0] == rv.AUTO_APPLIED
+
+    _, board2, _, ann2 = _auto_setup(tmp_path / "b", "all")
+    board2.conflict_on = {"blk-1"}
+    s = ann2.run()
+    assert s.conflicts == 1 and s.flagged == 1
+    assert board2.lines == [("blk-1", "✍️ From the tablet: hiking at the river [?]")]
+    assert board2.statuses["row1"][0] == rv.CONFLICT

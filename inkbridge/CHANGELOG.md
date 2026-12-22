@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.0
+
+- Pen edits on sent pages: review by exception. Every edit now goes on the page (new
+  `auto_apply` level `all`, the default). Edits Claude wasn't sure of are marked " [?]" after
+  the changed words; an unsure strike-through crosses the text out instead of deleting it.
+  Margin notes are added under their line. If you changed the block in Notion since it was
+  printed, your text stays and the pen's version goes under it as "✍️ From the tablet: … [?]".
+  Proposed edits becomes a log; Undo still works there.
+
 ## 0.20.4
 
 - Restructure: when the transcriber saw no sketch on the page, two small drawings beside a
