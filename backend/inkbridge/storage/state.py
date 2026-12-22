@@ -877,6 +877,14 @@ class StateStore:
         self.db.execute("DELETE FROM cleanups WHERE sync_key = ?", (sync_key,))
         self.db.commit()
 
+    def retry_cleanup(self, sync_key: str) -> bool:
+        """A failed clean-up is asked for again, with the page read afresh. False if none."""
+        cur = self.db.execute(
+            "UPDATE cleanups SET status='pending', detail=NULL, retranscribe=1, updated_at=? "
+            "WHERE sync_key = ? AND status = 'failed'", (_now(), sync_key))
+        self.db.commit()
+        return cur.rowcount > 0
+
     def page_on_record(self, notion_page_id: str, page_number: int) -> str | None:
         """The sync key of page `page_number` (1-based) of a record: the record's own page, or
         in a split notebook the page kept on that section record."""

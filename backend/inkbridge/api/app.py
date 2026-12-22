@@ -271,7 +271,8 @@ async def redo(request: Request) -> dict:
     """Clean a page again with the current version: its archived original is put back on the
     next pass, and the pass after that cleans it again from its own mark. For a page that was
     cleaned badly, without a new mark from the tablet. Body: {"record": "<Notion page id>",
-    "page": <page number in the notebook>}."""
+    "page": <page number in the notebook>}. A page whose clean-up failed is tried again, read
+    afresh."""
     s = Settings.from_env()
     if not s.clean_up:
         raise HTTPException(404, "clean-up is off (app option clean_up)")
@@ -288,6 +289,10 @@ async def redo(request: Request) -> dict:
     if key is None:
         raise HTTPException(404, "no such page on that record")
     if state.cleaned_for(key) is None:
+        # a clean-up that failed (say, a word read as [illegible]) is tried again, read afresh
+        if state.retry_cleanup(key):
+            state.event(key, "clean-requested", "retry asked for (POST /redo)")
+            return {"page": key, "queued": True, "retry": True}
         raise HTTPException(400, "that page has no clean-up to redo")
     queued = state.request_undo(key, "redo")
     if queued:
