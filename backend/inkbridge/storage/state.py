@@ -872,6 +872,29 @@ class StateStore:
         )
         self.db.commit()
 
+    def forget_cleanup(self, sync_key: str) -> None:
+        """The page's clean-up request is forgotten, so its mark asks again (a redo)."""
+        self.db.execute("DELETE FROM cleanups WHERE sync_key = ?", (sync_key,))
+        self.db.commit()
+
+    def page_on_record(self, notion_page_id: str, page_number: int) -> str | None:
+        """The sync key of page `page_number` (1-based) of a record: the record's own page, or
+        in a split notebook the page kept on that section record."""
+        key = self.sync_key_for(notion_page_id)
+        if key is None:
+            return None
+        row = self.db.execute(
+            "SELECT sync_key FROM split_pages WHERE section_key = ? AND page_index = ?",
+            (key, page_number - 1),
+        ).fetchone()
+        if row:
+            return row[0]
+        row = self.db.execute(
+            "SELECT sync_key FROM pages WHERE sync_key = ? AND page_index = ?",
+            (key, page_number - 1),
+        ).fetchone()
+        return row[0] if row else None
+
     def mark_taken_off(self, original_key: str) -> None:
         """The page was read without its circled c: a new c asks for a clean-up again."""
         self.db.execute(

@@ -676,8 +676,16 @@ class CleanupPass:
             return
         writer.overwrite(drive_id, new)
         for r, job in done:
-            self.state.set_cleaned_status(job["out_key"], "undone")
             self.state.finish_undo(r["sync_key"], "done")
+            if r["via"] == "redo":
+                # put back to be cleaned again: its mark asks again once the page is read
+                self.state.set_cleaned_status(job["out_key"], "redone")
+                self.state.forget_cleanup(job["original_key"])
+                self.state.event(r["sync_key"], "clean-undone",
+                                 "page put back as written, to be cleaned again")
+                out.undone += 1
+                continue
+            self.state.set_cleaned_status(job["out_key"], "undone")
             if hasattr(self.state, "drop_mark_request"):  # the old circled c asks no more
                 self.state.drop_mark_request(job["original_key"])
             what = "clean page removed" if job["mode"] == "added" else "page put back as written"
