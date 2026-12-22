@@ -1257,6 +1257,41 @@ def test_a_page_of_a_split_notebook_is_cleaned_and_undone_on_its_section(publish
     assert load(io.BytesIO(drive.data)).pages[0].totalpath == before.pages[0].totalpath
 
 
+def test_a_redo_puts_the_original_back_and_cleans_it_again_from_its_mark(publisher):
+    from inkbridge.sync.selection import Selection
+
+    drive = DriveNotebooks(_notebook(2))
+    before = load(io.BytesIO(drive.data))
+    _, archived = _setup(publisher, drive)
+    state = StateStore(":memory:")
+    split = Selection.from_strings("My Notebook")
+    SyncEngine(drive, publisher, MarkingTranscriber(), state, split=split).run()
+    [req] = state.pending_cleanups()
+    p = _pass(state, publisher, drive)
+    assert p.run().cleaned == 1
+    cleaned = load(io.BytesIO(drive.data)).pages[0].totalpath
+    SyncEngine(drive, publisher, MarkingTranscriber(), state, split=split).run()
+    state.finish_cleanup(req["sync_key"], "done")  # the fake reads a mark on every page
+
+    record = state.get(req["record_key"]).notion_page_id
+    assert state.page_on_record(record, 1) == req["sync_key"]
+    assert state.page_on_record(record, 9) is None
+    files = {name: data for _, name, data, _ in archived}
+    publisher.original_file = lambda nid, name: files.get(name)
+    assert state.request_undo(req["sync_key"], "redo")
+    out = p.run()
+    assert (out.undone, out.failed) == (1, 0), out.messages
+    assert load(io.BytesIO(drive.data)).pages[0].totalpath == before.pages[0].totalpath
+
+    # the page as written comes back with its mark, which asks for the clean-up again
+    SyncEngine(drive, publisher, MarkingTranscriber(), state, split=split).run()
+    [again] = state.pending_cleanups()
+    assert again["sync_key"] == req["sync_key"]
+    out = p.run()
+    assert (out.cleaned, out.failed) == (1, 0), out.messages
+    assert load(io.BytesIO(drive.data)).pages[0].totalpath == cleaned
+
+
 def test_ticking_a_split_section_record_asks_for_a_page_mark_instead(publisher):
     from inkbridge.sync.selection import Selection
 

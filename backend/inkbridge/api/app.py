@@ -266,6 +266,35 @@ async def replay(request: Request) -> dict:
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.post("/redo")
+async def redo(request: Request) -> dict:
+    """Clean a page again with the current version: its archived original is put back on the
+    next pass, and the pass after that cleans it again from its own mark. For a page that was
+    cleaned badly, without a new mark from the tablet. Body: {"record": "<Notion page id>",
+    "page": <page number in the notebook>}."""
+    s = Settings.from_env()
+    if not s.clean_up:
+        raise HTTPException(404, "clean-up is off (app option clean_up)")
+    body = await request.json()
+    record = str(body.get("record") or "").strip()
+    try:
+        number = int(body.get("page") or 0)
+    except (TypeError, ValueError):
+        number = 0
+    if not record or number < 1:
+        raise HTTPException(400, 'give {"record": "<Notion page id>", "page": <number>}')
+    state = _state()
+    key = state.page_on_record(record, number)
+    if key is None:
+        raise HTTPException(404, "no such page on that record")
+    if state.cleaned_for(key) is None:
+        raise HTTPException(400, "that page has no clean-up to redo")
+    queued = state.request_undo(key, "redo")
+    if queued:
+        state.event(key, "undo-requested", "redo asked for (POST /redo)")
+    return {"page": key, "queued": queued}
+
+
 @app.post("/todoist")
 def todoist() -> dict:
     """Run one Todoist pass now instead of waiting for the next poll."""
