@@ -1149,8 +1149,12 @@ def test_two_small_arrows_side_by_side_are_a_sketch(monkeypatch):
     p = CleanupPass.__new__(CleanupPass)
     p.labeller = TwoArrows(reply="# The plan")
     p.line_rules, p.tidy = 1, True
-    strokes, _, _ = p._write(nb, 0, "the plan", FONT, style="restructure")  # no [sketch:]
+    strokes, _, _ = p._write(nb, 0, "the plan\n[sketch: two arrows]", FONT,
+                             style="restructure")
     assert sum(len(s.points) == len(st[1].points) for s in strokes) == 2
+    # the transcriber saw no sketch: arrows and hooks beside words are written out instead
+    strokes, _, _ = p._write(nb, 0, "the plan\nArrows →", FONT, style="restructure")
+    assert sum(len(s.points) == len(st[1].points) for s in strokes) == 0
 
 
 def test_hooks_that_start_written_lines_are_not_a_sketch(monkeypatch):

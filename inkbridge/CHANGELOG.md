@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.4
+
+- Restructure: when the transcriber saw no sketch on the page, two small drawings beside a
+  word (hooks, dashes, underlines) no longer count as a pair of arrows to keep as drawn.
+  They took the page's first lines with them: kept as raw ink at the foot, and left out of
+  the notes.
+
 ## 0.20.3
 
 - Restructure: words with big arrows or a slanted underline are rewritten in the font, not
