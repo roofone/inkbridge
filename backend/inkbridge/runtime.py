@@ -266,7 +266,7 @@ def _cleanup_transcriber(s: Settings, state):
 
 
 def run_replay(s: Settings, state, record_id: str, style: str | None = None,
-               post_to: str | None = None) -> dict:
+               post_to: str | None = None, archive: str | None = None) -> dict:
     """Development replay of one record's clean-up, in memory (sync/replay.py)."""
     from inkbridge.adapters.notion.publisher import NotionPublisher
     from inkbridge.ai.transcriber import build_transcriber
@@ -282,7 +282,7 @@ def run_replay(s: Settings, state, record_id: str, style: str | None = None,
         has_full_access=lambda: False, font=handwriting_font_loader(s, needed=True),
         labeller=_layout_reader(s), tidy=s.clean_layout == "tidy", line_rules=s.clean_line_rules,
     )
-    out = replay_record(publisher, record_id, transcriber, cleanup, style)
+    out = replay_record(publisher, record_id, transcriber, cleanup, style, archive)
     return post_result(publisher, post_to, out) if post_to else out
 
 

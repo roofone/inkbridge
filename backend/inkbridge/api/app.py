@@ -243,7 +243,8 @@ async def replay(request: Request) -> dict:
     """Development only (option dev_replay): run a record's clean-up again on its archived
     original, in memory, and return the result. Writes nothing. Body: {"record": "<Notion
     page id>", "style": "restructure" | "layout" (optional; the page's own mark otherwise),
-    "post_to": "<scratch Notion page id>" (optional: the result goes there, not in the reply)}."""
+    "post_to": "<scratch Notion page id>" (optional: the result goes there, not in the reply),
+    "archive": "p14 " (optional: the archived page whose name holds this; else the first)}."""
     from inkbridge.runtime import run_replay
     from inkbridge.sync.replay import ReplayError
 
@@ -254,12 +255,13 @@ async def replay(request: Request) -> dict:
     record = str(body.get("record") or "").strip()
     style = body.get("style")
     post_to = str(body.get("post_to") or "").strip() or None
+    archive = str(body.get("archive") or "") or None
     if not record or style not in (None, "restructure", "layout"):
         raise HTTPException(400, 'give {"record": "<Notion page id>"} and optionally a style')
     import asyncio
 
     try:
-        return await asyncio.to_thread(run_replay, s, _state(), record, style, post_to)
+        return await asyncio.to_thread(run_replay, s, _state(), record, style, post_to, archive)
     except ReplayError as exc:
         raise HTTPException(400, str(exc)) from exc
 

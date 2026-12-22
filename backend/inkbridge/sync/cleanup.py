@@ -318,9 +318,11 @@ class CleanupPass:
         # A sketch starts from a big drawing, or a word circled by a big shape; it takes in the
         # small strokes and the words around it (the links between circles, an arrow's labels).
         whole = [box(it.strokes + it.drawn + it.box) for it in items]
+        # Words with big arrows or a slanted underline, when the transcriber saw no sketch,
+        # are notes it has written out ("Rode -> Collab ->"): they're rewritten, not kept.
         seeds = {n for n, it in enumerate(items) if it.kind != "mark" and (
             (it.kind == "drawing" and it.strokes and big(whole[n]))
-            or (it.kind == "text" and it.drawn and big(box(it.drawn))))}
+            or (drawn_sketches and it.kind == "text" and it.drawn and big(box(it.drawn))))}
         # The transcriber saw more sketches than that (two small arrows, say): the biggest
         # other drawings start them, each away from the sketches already found.
         def drawing(n):  # the drawn part: a drawing, or the arrow beside a written word
