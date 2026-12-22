@@ -4,11 +4,12 @@
   cloud). `.env` and `*.note` are git-ignored. `.env.example` holds names, never values.
 - Share the Notion integration only with the pages InkBridge needs: the synced-pages database's
   parent page and the pages or databases you send to the tablet (least privilege).
-- Source notebooks are opened read-only (`open(path, "rb")`); a test asserts bytes and mtime are
-  unchanged after a sync.
+- Syncing opens source notebooks read-only (`open(path, "rb")`); a test asserts bytes and mtime
+  are unchanged after a sync. Only `clean_up` and `send_to_notebooks`, both off by default, write
+  to notebooks (last item below).
 - Transcription sends page images to the configured AI provider. Set `INKBRIDGE_TRANSCRIBER=native`
-  or `off` for notebooks that must not leave your machines (spec: private mode). Per-notebook
-  control comes in Phase 2.
+  or `off` to stop that, turn `annotations` off so pen marks aren't sent, and leave `clean_up`
+  off. This applies to every notebook; use `exclude` to keep one notebook out of the sync.
 - The web UI has no login of its own. On Home Assistant it opens through ingress (the sidebar),
   so HA's login guards it, and the host port is closed by default. Requests that don't come from
   the ingress proxy are refused unless the `lan_access` option is on. Every request must also
@@ -16,8 +17,10 @@
   DNS-rebinding pages, and cross-site POSTs are refused. docker-compose binds the port to
   localhost only.
 - Use non-sensitive notebooks for testing.
-- Sending PDFs to the tablet (Phase 3) uses Google OAuth with the `drive.file` scope only:
-  InkBridge can see and change the files and folder it created, nothing else in the Drive. The
+- Sending PDFs to the tablet uses Google OAuth with the `drive.file` scope: InkBridge can see and
+  change the files and folder it created, nothing else in the Drive. Turning on `clean_up` or
+  `send_to_notebooks` asks for the full `drive` scope instead, because the tablet created the
+  notebooks: InkBridge can then see and change everything in that Drive. The
   refresh token lives in `/data/google-oauth-token.json` (mode 0600), never in options, logs or
   source. Revoke it any time at myaccount.google.com/permissions.
 - Google Drive sign-in (`/drive`) uses PKCE and requires the pasted address to carry this
@@ -31,8 +34,11 @@
   in `/data/options.json`; the service-account key sits in the app's config folder and the Drive
   refresh token in `/data`. All are in HA backups: keep backups encrypted, and rotate the
   service-account key yearly.
-- Text from handwriting and Notion pages reaches Claude prompts and can try to steer them.
-  The model only ever proposes: nothing in Notion changes until you set a row to Apply, and an
-  apply is refused if the block no longer reads as printed.
-- InkBridge writes only its own PDFs in its own folder. Notebooks and other documents are never
-  modified, and a PDF with tablet annotations is never overwritten.
+- Text from handwriting and Notion pages reaches Claude prompts and can try to steer them. With
+  `auto_apply: all` (the default), edits read from pen marks go on the Notion page without review.
+  Each is logged with how to undo it, and a block that changed since it was printed is never
+  overwritten. Set `auto_apply: off` to approve every edit first.
+- By default InkBridge writes only its own PDFs in its own folder, and never overwrites a PDF with
+  tablet annotations. `clean_up` rewrites only the pages you mark, after archiving the original in
+  Notion. `send_to_notebooks` only adds pages at the end of a notebook, after pinning the previous
+  Drive version. Both check that the notebook's other pages are unchanged before uploading.
