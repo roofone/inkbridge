@@ -413,6 +413,7 @@ Update the app (step 7), then on the **Configuration** tab:
 | `clean_notebooks` | Clean only these notebooks (names without `.note`, case ignored). Marks in other notebooks are ignored and show as failed on the status page. Empty (default) = every notebook. |
 | `clean_keep_original` | `false` (default): the marked page is rewritten in place. `true`: the marked page stays and the clean page is added right after it, on the same template. Useful while testing. |
 | `dev_replay` | `false` (default). Development only: `POST /replay` with `{"record": "<Notion page id>"}` re-runs that record's clean-up on its archived original, in memory, and returns the clean page's picture, transcript, titles and keywords. It writes nothing. |
+| (clean-up redo) | With `clean_up` on, `POST /redo` with `{"record": "<Notion page id>", "page": <page number>}` cleans a cleaned page again with the current version: its archived original goes back on the next pass and is cleaned again from its own mark on the pass after. |
 | `clean_line_rules` | `1` (default): each tidy or restructured line sits between two ruled lines. `2`: each line takes two ruled lines, so the writing is bigger, closer to most handwriting. |
 
 To have the page reorganised instead (a title, points grouped under headings, then Decisions, Actions and Open questions), draw a circled r in the bottom-right corner, or tick the record's "Restructure" box. It is written top to bottom rather than in the original layout; nothing is dropped or added. Words the transcription isn't sure of carry " (?)".

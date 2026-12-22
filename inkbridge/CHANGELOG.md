@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.21.1
+
+- Clean-up: a page that was cleaned badly can be cleaned again with the current version, with
+  no new mark on the tablet. `POST /redo` with `{"record": "<Notion page id>", "page": <page
+  number>}` puts the archived original back on the next pass, and the pass after that cleans
+  it again from its own mark. Works for pages kept on a split notebook's section record.
+
 ## 0.21.0
 
 - Pen edits on sent pages: review by exception. Every edit now goes on the page (new

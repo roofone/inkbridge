@@ -89,6 +89,7 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   Sketches (big drawings with the words around them) stay drawn, moved under the notes (`CleanupPass._sketches`).
   Split notebooks: a marked page is kept on the first section record it belongs to
   (`split_pages` table, `record_key`); its transcript keeps the mark lines (`marks_kept`).
+  Redo: `POST /redo` (record + page number) queues an undo with via `redo`; the page's mark then asks again (`forget_cleanup`, cleaned status `redone`).
   Development: option `dev_replay` turns on `POST /replay` (`sync/replay.py`), which re-runs a record's clean-up on its archived original in memory and writes nothing.
   Trigger: circled c bottom-right (transcriber ends with `[clean up]`) or the record's
   "Clean up" box; original zipped into the "Original" column first. Needs full `drive` OAuth (asked for on /drive only while `clean_up` is on)
