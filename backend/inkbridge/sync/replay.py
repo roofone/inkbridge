@@ -26,11 +26,13 @@ class ReplayError(ValueError):
     pass
 
 
-def first_archive(page: dict) -> str | None:
-    """The name of the record's first archived original (the page as written), not an undo."""
+def first_archive(page: dict, want: str | None = None) -> str | None:
+    """The name of the record's first archived original (the page as written), not an undo;
+    with `want`, the first whose name holds it (a split notebook's record keeps several pages:
+    "p14 ")."""
     for f in (page.get("properties", {}).get(ORIGINAL_COLUMN) or {}).get("files") or []:
         name = f.get("name") or ""
-        if name.endswith(".zip") and "undo" not in name.lower():
+        if name.endswith(".zip") and "undo" not in name.lower() and (not want or want in name):
             return name
     return None
 
@@ -118,9 +120,9 @@ def post_result(publisher, page_id: str, out: dict) -> dict:
 
 
 def replay_record(publisher, record_id: str, transcriber, cleanup,
-                  style: str | None = None) -> dict:
+                  style: str | None = None, archive: str | None = None) -> dict:
     page = publisher.client.pages.retrieve(page_id=record_id)
-    archive_name = first_archive(page)
+    archive_name = first_archive(page, archive)
     if archive_name is None:
         raise ReplayError("the record has no archived original")
     archive = publisher.original_file(record_id, archive_name)

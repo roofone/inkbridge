@@ -1266,3 +1266,38 @@ def test_ticking_a_split_section_record_asks_for_a_page_mark_instead(publisher):
     publisher.restructure_requests = lambda: [state.get(section).notion_page_id]
     out = _pass(state, publisher, drive).run()
     assert out.requested == 0 and state.pending_cleanups() == []
+
+
+class BigArrowWordLabeller(RestructureLabeller):
+    """A written line, then a word with a big curved arrow drawn as part of it."""
+
+    def label(self, png, transcript):
+        self.seen += 1
+        return [{"ids": [0], "kind": "text", "text": "the plan"},
+                {"ids": [1, 2], "kind": "text", "text": "Collab", "mixed": [1]}]
+
+    def drawn(self, png):
+        return [0]
+
+    def restructure(self, markdown, max_lines=30, sketched=None):
+        return super().restructure(markdown, max_lines)
+
+
+def test_a_word_with_a_big_arrow_is_rewritten_when_the_transcriber_saw_no_sketch(monkeypatch):
+    from inkbridge.sync import cleanup
+
+    monkeypatch.setattr(cleanup, "ruled_lines", lambda scan: list(range(200, 2500, 100)))
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 700, 1), _tall(900, 1200, 1700, 2), _line(1000, 1300, 1200, 3)]
+    a.add_page(background="ruled", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    nb = load(io.BytesIO(a.to_bytes()))
+    lab = BigArrowWordLabeller(reply="# The plan\n- Rode -> Collab ->")
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller, p.line_rules, p.tidy = lab, 1, True
+    strokes, _, _ = p._write(nb, 0, "the plan\nRode → Collab →", FONT, style="restructure")
+    assert not any(s.bbox[3] - s.bbox[1] > 400 for s in strokes)  # no ink kept as drawn
+    # with a sketch the transcriber saw, the same word and arrow are kept as drawn
+    strokes, _, _ = p._write(nb, 0, "the plan\n[sketch: an arrow to Collab]\nCollab", FONT,
+                             style="restructure")
+    assert any(s.bbox[3] - s.bbox[1] > 400 for s in strokes)

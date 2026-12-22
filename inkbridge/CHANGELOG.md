@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.3
+
+- Restructure: words with big arrows or a slanted underline are rewritten in the font, not
+  kept as a sketch, unless the transcriber saw a sketch there. They were left as the
+  original ink at the foot of the page, and written out in the notes as well.
+- Development replay takes `"archive": "p14 "` to pick one page of a record that holds
+  several (a split notebook's heading).
+
 ## 0.20.2
 
 - Clean-up works in notebooks split by heading: a circled c, r or u on a page is queued like
