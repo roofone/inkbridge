@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.2
+
+- `POST /redo` also retries a page whose clean-up failed (say, one word read as
+  `[illegible]`), reading the page afresh first.
+
 ## 0.21.1
 
 - Clean-up: a page that was cleaned badly can be cleaned again with the current version, with

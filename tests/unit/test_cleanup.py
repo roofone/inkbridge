@@ -1292,6 +1292,18 @@ def test_a_redo_puts_the_original_back_and_cleans_it_again_from_its_mark(publish
     assert load(io.BytesIO(drive.data)).pages[0].totalpath == cleaned
 
 
+def test_a_failed_clean_up_is_tried_again_with_a_fresh_reading(publisher):
+    drive = DriveNotebooks(_notebook(2))
+    state, _ = _setup(publisher, drive)
+    [req] = state.pending_cleanups()
+    key = req["sync_key"]
+    state.save_page_text(key, req["content_hash"], "# Notes\n- expo R[illegible]")
+    p = _pass(state, publisher, drive)
+    assert (p.run().failed, state.pending_cleanups()) == (1, [])
+    assert not state.retry_cleanup("nope")
+    assert state.retry_cleanup(key)
+    [again] = state.pending_cleanups()
+    assert again["retranscribe"] == 1
 def test_ticking_a_split_section_record_asks_for_a_page_mark_instead(publisher):
     from inkbridge.sync.selection import Selection
 
