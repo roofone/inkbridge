@@ -362,7 +362,7 @@ class CleanupPass:
             return b is not None and min(b[2] - b[0], b[3] - b[1]) > 0.4 * step \
                 and not any(_overlap(b, st) > 0.5 for st in stars)
 
-        for n in smaller:
+        for n in smaller if drawn_sketches else ():  # none seen: hooks and dashes, not arrows
             if n not in seeds and solid(n) and any(
                     m != n and solid(m) and items[m].kind == "drawing"
                     and _close(drawing(n), drawing(m), step) and fan(drawing(n), drawing(m))
