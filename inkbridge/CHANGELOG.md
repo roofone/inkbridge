@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.22.0
+
+- Appointments you write in a notebook ("Dentist Jan 5, 2pm") become Google Calendar events
+  that link back to the page. Off until you set the new `calendar_id` option and share that
+  calendar with the service account (docs/DEPLOYMENT.md, section 11). Page dates, due dates and
+  repeating events are left out; unsure readings get " [?]" after the title. Correcting the
+  time on the page moves the event. Nothing is ever deleted.
+
 ## 0.21.2
 
 - `POST /redo` also retries a page whose clean-up failed (say, one word read as
