@@ -69,6 +69,7 @@ class Watcher:
     def __init__(
         self, engine, state, poll_seconds: int, notifier: Notifier, outbox_factory=None,
         annotations_factory=None, todoist_factory=None, cleanup_factory=None,
+        appointments_factory=None,
     ) -> None:
         """`outbox_factory()` builds the Notion → Supernote sender (None: sending is off).
         It is rebuilt after a failure, so connecting Drive later needs no restart."""
@@ -84,10 +85,14 @@ class Watcher:
         self._todoist = None
         self.cleanup_factory = cleanup_factory
         self._cleanup = None
+        self.appointments_factory = appointments_factory
+        self._appointments = None
         self.stop = threading.Event()
 
     def poll_once(self) -> None:
         errors = self._poll_notebooks()
+        if self.appointments_factory:  # before clean-up, which may reword a page
+            errors += self._poll_appointments()
         if self.cleanup_factory:
             errors += self._poll_cleanup()
         if self.outbox_factory:
@@ -184,6 +189,26 @@ class Watcher:
                 c.requested, c.cleaned, c.waiting, c.failed,
             )
         return [f"Clean-up: {m}" for m in c.messages]
+
+    def _poll_appointments(self) -> list[str]:
+        try:
+            if self._appointments is None:
+                self._appointments = self.appointments_factory()
+            a = self._appointments.run()
+        except Exception as exc:
+            log.exception("appointments pass failed")
+            self._appointments = None
+            self.state.set_meta(calendar_last_errors=str(exc)[:1000], calendar_last_at=_now())
+            return [f"Calendar: {exc}"]
+        self.state.set_meta(
+            calendar_last_at=_now(), calendar_last_errors="\n".join(a.messages[:10]) or None
+        )
+        if a.pages or a.errors:
+            log.info(
+                "calendar: pages=%d added=%d moved=%d existing=%d errors=%d",
+                a.pages, a.added, a.moved, a.existing, a.errors,
+            )
+        return [f"Calendar: {m}" for m in a.messages]
 
     def _poll_todoist(self) -> list[str]:
         try:

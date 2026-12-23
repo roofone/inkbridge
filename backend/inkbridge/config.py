@@ -135,6 +135,11 @@ class Settings:
     todoist_project: str | None = None
     # One section per notebook inside that project.
     todoist_sections: bool = True
+    # Google calendar shared with the service account (its ID; for a main calendar, the owner's
+    # address). Empty = no calendar.
+    calendar_id: str | None = None
+    # Put appointments written in the notebooks on that calendar (ADR 0016).
+    calendar_appointments: bool = True
     # Web UI: answer requests that don't come through Home Assistant ingress (direct port).
     # On by default for docker-compose; the HA app defaults it to off.
     lan_access: bool = True
@@ -151,6 +156,10 @@ class Settings:
     @property
     def todoist_enabled(self) -> bool:
         return bool(self.todoist_token)
+
+    @property
+    def appointments_enabled(self) -> bool:
+        return bool(self.calendar_id and self.calendar_appointments and self.anthropic_api_key)
 
     @property
     def send_enabled(self) -> bool:
@@ -220,6 +229,8 @@ class Settings:
             todoist_token=os.getenv("INKBRIDGE_TODOIST_TOKEN") or None,
             todoist_project=os.getenv("INKBRIDGE_TODOIST_PROJECT") or None,
             todoist_sections=_bool(os.getenv("INKBRIDGE_TODOIST_SECTIONS"), True),
+            calendar_id=(os.getenv("INKBRIDGE_CALENDAR_ID") or "").strip() or None,
+            calendar_appointments=_bool(os.getenv("INKBRIDGE_CALENDAR_APPOINTMENTS"), True),
             # Off by default under Home Assistant (sidebar only), on for docker-compose.
             lan_access=_bool(
                 os.getenv("INKBRIDGE_LAN_ACCESS"),

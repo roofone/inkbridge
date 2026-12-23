@@ -16,6 +16,7 @@ affiliated with Ratta or Notion.
   transcript and an image of the original page.
 - Uses the tablet's own recognized text when there is some, and Claude for the rest.
 - Turns hand-drawn checkboxes into rows in a Tasks database (and Todoist tasks, if you like).
+- Puts appointments you write ("Dentist Jan 5, 2pm") on your Google calendar, if you like.
 - Sorts meeting notes by the symbol you put in the margin: □ action, \* decision, ? open
   question, → follow-up.
 - Leaves a page alone if you edited it in Notion, and logs the conflict.

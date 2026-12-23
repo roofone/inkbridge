@@ -236,6 +236,13 @@ def _watch(args) -> int:
         def todo():
             return build_todoist(s, state)
 
+    dates = None
+    if s.appointments_enabled:
+        from inkbridge.runtime import build_appointments
+
+        def dates():
+            return build_appointments(s, state)
+
     clean = None
     if s.clean_up:
         from inkbridge.runtime import build_cleanup
@@ -246,6 +253,7 @@ def _watch(args) -> int:
     Watcher(
         engine, state, s.poll_seconds, Notifier(s.notify_url), factory,
         annotations_factory=marks, todoist_factory=todo, cleanup_factory=clean,
+        appointments_factory=dates,
     ).run_forever()
     return 0
 

@@ -1,11 +1,19 @@
 # Changelog
 
-## 0.22.0
+## 0.24.0
 
 - Todoist: tasks are sorted by notebook. They go to one project (`todoist_project`, now
   "InkBridge" when empty; "Inbox" still means the Inbox), each in a section named after the
   notebook it was written in. Turn the sections off with `todoist_sections`.
 - `POST /todoist?backlog=true` adds open tasks written before the token was set, once.
+
+## 0.23.0
+
+- Appointments you write in a notebook ("Dentist Jan 5, 2pm") become Google Calendar events
+  that link back to the page. Off until you set the new `calendar_id` option and share that
+  calendar with the service account (docs/DEPLOYMENT.md, section 11). Page dates, due dates and
+  repeating events are left out; unsure readings get " [?]" after the title. Correcting the
+  time on the page moves the event. Nothing is ever deleted.
 
 ## 0.21.3
 
