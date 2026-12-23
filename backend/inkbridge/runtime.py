@@ -304,3 +304,25 @@ def build_todoist(s: Settings, state):
     publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
     publisher.ensure_schema()
     return TodoistSync(TodoistClient(s.todoist_token), publisher, state, s.todoist_project)
+
+
+def build_calendar(s: Settings):
+    """The owner's Google calendar (CalendarClient), or None when calendar_id is empty."""
+    if not s.calendar_id:
+        return None
+    from inkbridge.adapters.gcalendar import CalendarClient
+
+    return CalendarClient.from_service_account(
+        s.calendar_id, s.google_credentials, s.google_credentials_json
+    )
+
+
+def build_appointments(s: Settings, state):
+    """Appointments written in the notebooks -> the calendar (ADR 0016)."""
+    from inkbridge.ai.appointments import ClaudeAppointmentReader
+    from inkbridge.sync.appointments import AppointmentSync
+
+    reader = ClaudeAppointmentReader(
+        api_key=s.anthropic_api_key, model=s.claude_model, preferences=build_preferences(s, state)
+    )
+    return AppointmentSync(build_calendar(s), reader, state)
