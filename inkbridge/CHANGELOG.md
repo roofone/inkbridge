@@ -8,6 +8,12 @@
   repeating events are left out; unsure readings get " [?]" after the title. Correcting the
   time on the page moves the event. Nothing is ever deleted.
 
+## 0.21.3
+
+- Pages with no heading are named from their first line instead of "<notebook> p<N>". Pages
+  already in Notion are renamed once, on the first check after the update, unless you edited
+  them there. Blank pages keep the notebook name and page number.
+
 ## 0.21.2
 
 - `POST /redo` also retries a page whose clean-up failed (say, one word read as

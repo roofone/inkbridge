@@ -1,8 +1,10 @@
 from types import SimpleNamespace
 
+import pytest
+
 from inkbridge.adapters.notion.blocks import markdown_to_blocks
 from inkbridge.adapters.notion.publisher import SCHEMA, NotionPublisher
-from inkbridge.models import PageRecord, Transcript
+from inkbridge.models import PageRecord, Transcript, first_line_title
 
 
 def test_markdown_to_blocks():
@@ -99,6 +101,59 @@ def test_title_falls_back_to_notebook_and_page():
     NotionPublisher(c, "ds").create(PAGE, Transcript("", "none"), b"png")
     props = c.pages.log[0][1]["properties"]
     assert props["Name"]["title"][0]["text"]["content"] == "Meetings p1"
+
+
+@pytest.mark.parametrize(("markdown", "title"), [
+    ("Order the new laptops", "Order the new laptops"),
+    ("- [ ] **Call** the bank;", "Call the bank"),
+    ("- → ⭐ Budget first [?]", "Budget first"),
+    ("- ↳ Budget first", "Budget first"),
+    ("1. First step", "First step"),
+    ("- ? Who owns this?", "Who owns this?"),
+    ("---\n-\n> Margin note: later\nReal line", "Real line"),
+    ("3/14\n\nTrip to the coast. It rained all day long and we stayed in reading books.",
+     "3/14 Trip to the coast"),
+    ("3/14", "3/14"),
+    ("3.5 hours of testing", "3.5 hours of testing"),
+    ("Hm. " + "word " * 30, "Hm. word word word word word word word word word word word…"),
+    ("-5 degrees outside", "-5 degrees outside"),
+    ("Thinking it over...", "Thinking it over..."),
+    ("<!-- blank page: no handwriting -->", None),
+    ("[blank page: no handwritten content]", None),
+    ("[illegible]", None),
+    ("", None),
+])
+def test_first_line_title(markdown, title):
+    assert first_line_title(markdown.splitlines()) == title
+
+
+def test_page_without_heading_is_named_from_its_first_line():
+    c = _client()
+    NotionPublisher(c, "ds").create(PAGE, Transcript("- Budget first\n- Then dates", "claude"), b"")
+    props = c.pages.log[0][1]["properties"]
+    assert props["Name"]["title"][0]["text"]["content"] == "Budget first"
+
+
+def _block(kind, text=""):
+    return {"type": kind, kind: {"rich_text": [{"plain_text": text}] if text else []}}
+
+
+@pytest.mark.parametrize(("title", "blocks", "name"), [
+    ("Meetings p4", [_block("paragraph", "Budget first")], "Budget first"),
+    ("Meetings p4", [_block("heading_3", "Decisions"), _block("bulleted_list_item", "Go"),
+                     _block("divider"), _block("paragraph", "Budget first")], "Budget first"),
+    ("Meetings p4", [_block("paragraph", "[blank page]")], None),
+    ("Plan p4", [_block("heading_1", "Plan p4"), _block("paragraph", "Budget")], None),
+    ("My own name", [_block("paragraph", "Budget first")], None),
+])
+def test_name_untitled(title, blocks, name):
+    c = _client()
+    c.pages.responses["retrieve"] = {"properties": {"Name": {"title": [{"plain_text": title}]}}}
+    c.blocks.children.responses["list"] = {"results": [*blocks, _block("divider")]}
+    assert NotionPublisher(c, "ds").name_untitled("p1") is bool(name)
+    sent = [kw["properties"]["Name"]["title"][0]["text"]["content"]
+            for n, kw in c.pages.log if n == "update"]
+    assert sent == ([name] if name else [])
 
 
 def test_tag_columns():
