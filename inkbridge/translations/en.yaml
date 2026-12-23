@@ -1,0 +1,122 @@
+# Labels for the app's Configuration tab in Home Assistant. Every option in config.yaml's schema
+# needs a name and a description here (tests/unit/test_app_config.py checks).
+configuration:
+  notion_token:
+    name: "Connection: Notion token"
+    description: The Internal Integration Secret of your Notion integration.
+  notion_data_source_id:
+    name: "Connection: Notion database"
+    description: Data source ID of the Synced pages database.
+  anthropic_api_key:
+    name: "Connection: Claude API key"
+    description: From the Anthropic Console. Reads your handwriting.
+  drive_folder_id:
+    name: "Connection: Google Drive folder"
+    description: ID of the Drive folder your notebooks sync to (Supernote's Note folder).
+  include:
+    name: "Sync: only these folders or notebooks"
+    description: One per line. Empty syncs every notebook.
+  poll_seconds:
+    name: "Sync: seconds between checks"
+    description: 1800 is every 30 minutes.
+  send_inbox_page:
+    name: "Send to tablet: inbox page"
+    description: Link to a Notion page. Any page you link on it goes to the tablet.
+  send_databases:
+    name: "Send to tablet: databases"
+    description: Notion database links, one per line. Rows with "Send to Supernote" ticked go to the tablet.
+  send_to_notebooks:
+    name: "Send to tablet: file into notebooks"
+    description: Adds each sent page to the end of a matching notebook instead of making a PDF. Needs full Google Drive access.
+  send_clear_inbox:
+    name: "Send to tablet: clear the inbox"
+    description: Removes a page's link from the inbox once it is on the tablet. Later edits then stay in Notion until you link the page again.
+  send_notes_page:
+    name: "Send to tablet: add a notes page"
+    description: Ends each PDF with a lined page to write on.
+  handwriting:
+    name: "Send to tablet: use my handwriting"
+    description: Sets sent PDFs in your handwriting font.
+  handwriting_font:
+    name: "My handwriting font"
+    description: Drive link or file ID of the font. Used for sent PDFs and for clean-up.
+  annotations:
+    name: "Pen edits: read marks on sent PDFs"
+    description: Turns what you write on a sent PDF into edits to its Notion page.
+  auto_apply:
+    name: "Pen edits: apply automatically"
+    description: "all: every edit, with unsure ones marked [?]. high or medium: only edits at least that certain. off: each edit waits for you in Proposed edits."
+  clean_up:
+    name: "Clean-up: rewrite pages I mark"
+    description: Rewrites a page in your handwriting font when you draw a circled c in its bottom-right corner. Needs the font and full Google Drive access.
+  clean_layout:
+    name: "Clean-up: layout"
+    description: "tidy: lines stay where you wrote them, gaps close, to-dos move to the foot. keep: the same without tidying. reflow: rewritten top to bottom."
+  clean_notebooks:
+    name: "Clean-up: only these notebooks"
+    description: One name per line. Empty allows every notebook.
+  todoist_token:
+    name: "Todoist: API token"
+    description: From Todoist, Settings > Integrations > Developer. Empty turns Todoist off.
+  todoist_project:
+    name: "Todoist: project"
+    description: Where new tasks go. Empty uses a project called InkBridge.
+  todoist_sections:
+    name: "Todoist: a section per notebook"
+    description: Sorts tasks by the notebook they were written in.
+  calendar_id:
+    name: "Calendar: Google calendar ID"
+    description: For your main calendar, this is your Google address. Empty turns the calendar off.
+  calendar_appointments:
+    name: "Calendar: add appointments I write"
+    description: Turns handwritten appointments into calendar events.
+  weekly_day:
+    name: "Weekly review: day"
+    description: The day the review page goes to your tablet, or off.
+  weekly_hour:
+    name: "Weekly review: hour"
+    description: 0 to 23, local time. 5 is 5 AM.
+  exclude:
+    name: "Advanced: never sync these"
+    description: Folders or notebooks, one per line. Wins over "only these folders or notebooks".
+  keyword:
+    name: "Advanced: only pages with this keyword"
+    description: A Supernote keyword. Empty syncs every page.
+  modified_after:
+    name: "Advanced: skip notebooks older than"
+    description: A date such as 2026-01-31. Empty skips none.
+  split:
+    name: "Advanced: split by heading (old setting)"
+    description: Use the "Split by heading" box in Notion's Notebooks database instead.
+  page_limit:
+    name: "Advanced: most pages read per check"
+    description: Caps the Claude cost of one check. Default 25; 0 is no cap.
+  transcriber:
+    name: "Advanced: who reads the handwriting"
+    description: "auto (default): the tablet's own text if there is any, else Claude. claude or native: only that one. off: pictures only."
+  preferences:
+    name: "Advanced: use my Writing preferences page"
+    description: Adds that Notion page to Claude's instructions. On by default.
+  clean_quiet_minutes:
+    name: "Advanced: clean-up waits this many minutes"
+    description: A notebook must be unchanged for this long before InkBridge writes to it. Default 10.
+  clean_line_rules:
+    name: "Advanced: clean-up line height"
+    description: Ruled lines per line of writing, 1 (default) or 2.
+  clean_keep_original:
+    name: "Advanced: clean-up keeps the original page"
+    description: Adds the clean page after the original instead of replacing it. Off by default.
+  notify_url:
+    name: "Advanced: error alert webhook"
+    description: Home Assistant webhook address to call when a sync fails. Treat it as a password.
+  lan_access:
+    name: "Advanced: open without Home Assistant login"
+    description: Lets anyone on your network open the InkBridge page directly. Also needs a port on the Network section. Off by default.
+  allowed_hosts:
+    name: "Advanced: extra host names"
+    description: Only for direct access through your own domain name.
+  dev_replay:
+    name: "Advanced: developer replay"
+    description: Lets Claude re-run a clean-up for testing. It never writes to your notebooks. Off by default.
+network:
+  8080/tcp: Direct web page without login. Needs "open without Home Assistant login"; the sidebar is safer.

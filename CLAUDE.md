@@ -151,4 +151,7 @@ is `inkbridge/` (`config.yaml`, `DOCS.md`, `CHANGELOG.md`). HA pulls a prebuilt 
   Defaults: poll every 1800 s, 25 pages per poll, `split` empty (legacy; the "Split by heading"
   box in the Notebooks database is the way to choose notebooks, and the option only ticks it).
 - App options map to env vars (`x` → `INKBRIDGE_X`, `notion_*` → `NOTION_*`). A new option
-  needs `config.yaml` (options + schema) and a matching `Settings` field in `config.py`.
+  needs `config.yaml` (options + schema), a matching `Settings` field in `config.py`, and a name
+  and description in `inkbridge/translations/en.yaml`. An advanced option has no default in
+  `config.yaml` and goes in `ADVANCED_DEFAULTS`, so HA hides it until set. Never rename or nest
+  an option: HA drops saved values (tokens too) whose key left the schema.

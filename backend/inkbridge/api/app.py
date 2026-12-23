@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
-from inkbridge.config import Settings
+from inkbridge.config import Settings, advanced_options
 from inkbridge.storage.state import StateStore
 
 log = logging.getLogger(__name__)
@@ -147,6 +147,7 @@ def status() -> dict:
         "calendar": _calendar_status(st, meta),
         "weekly_review": _weekly_status(st, meta),
         "clean_up": _clean_status(st, meta),
+        "advanced_options": advanced_options(),
     }
 
 
