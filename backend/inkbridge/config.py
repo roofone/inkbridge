@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 # network secrets), the token never reaches this process. The client still needs a value.
 PROXY_PLACEHOLDER = "injected-by-proxy"
 
+DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
 # Home Assistant apps (add-ons) receive their settings as JSON here.
 HA_OPTIONS_FILE = "/data/options.json"
 
@@ -140,6 +142,9 @@ class Settings:
     calendar_id: str | None = None
     # Put appointments written in the notebooks on that calendar (ADR 0016).
     calendar_appointments: bool = True
+    # Weekly review page (ADR 0017): the day it is made and sent, or "off".
+    weekly_day: str = "off"
+    weekly_hour: int = 5  # local time, 0-23
     # Web UI: answer requests that don't come through Home Assistant ingress (direct port).
     # On by default for docker-compose; the HA app defaults it to off.
     lan_access: bool = True
@@ -163,7 +168,11 @@ class Settings:
 
     @property
     def send_enabled(self) -> bool:
-        return bool(self.send_databases or self.send_inbox_page)
+        return bool(self.send_databases or self.send_inbox_page or self.weekly_enabled)
+
+    @property
+    def weekly_enabled(self) -> bool:
+        return self.weekly_day in DAYS
 
     @property
     def oauth_token_path(self) -> Path:
@@ -231,6 +240,8 @@ class Settings:
             todoist_sections=_bool(os.getenv("INKBRIDGE_TODOIST_SECTIONS"), True),
             calendar_id=(os.getenv("INKBRIDGE_CALENDAR_ID") or "").strip() or None,
             calendar_appointments=_bool(os.getenv("INKBRIDGE_CALENDAR_APPOINTMENTS"), True),
+            weekly_day=(os.getenv("INKBRIDGE_WEEKLY_DAY") or "off").strip().lower(),
+            weekly_hour=min(23, max(0, int(os.getenv("INKBRIDGE_WEEKLY_HOUR") or "5"))),
             # Off by default under Home Assistant (sidebar only), on for docker-compose.
             lan_access=_bool(
                 os.getenv("INKBRIDGE_LAN_ACCESS"),

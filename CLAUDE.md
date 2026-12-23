@@ -76,6 +76,10 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   `ai/appointments.py` (Claude lists a transcript's appointments), `sync/appointments.py`
   (each becomes an event once; run by the watcher after the sync, before clean-up). Replay:
   `POST /replay` with `"style": "appointments"`
+- Weekly review (opt-in, ADR 0017, options `weekly_day`, `weekly_hour`): `sync/weekly.py` (make
+  the page before sending; after annotations, carry ticks, strikes, renames and new actions
+  back to the originals), `adapters/notion/weekly.py`; state tables `weekly_pages`,
+  `weekly_items`. The outbox sends it once, always as a PDF (`extra`)
 - `fonts/handwriting.py` handwriting font: tablet writing sheets (one box per character) and
   `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet.
   Options `handwriting` + `handwriting_font` (Drive file, read by the service account) set

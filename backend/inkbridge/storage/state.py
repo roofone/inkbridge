@@ -185,6 +185,23 @@ CREATE TABLE IF NOT EXISTS calendar_events (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (event_id, sync_key)
 );
+-- Weekly review pages (ADR 0017), and what each of their lines stands for: `sources` is a
+-- JSON list of Tasks rows (actions) or synced pages; `original` the line as first printed;
+-- `text` and `done` how it read when last carried back.
+CREATE TABLE IF NOT EXISTS weekly_pages (
+  page_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS weekly_items (
+  block_id TEXT PRIMARY KEY,
+  page_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  sources TEXT NOT NULL,
+  original TEXT NOT NULL,
+  text TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -785,6 +802,59 @@ class StateStore:
             (_now(), sync_key, action, detail),
         )
         self.db.commit()
+
+    # --- weekly review pages (ADR 0017) -----------------------------------------------
+    def save_weekly_page(
+        self, page_id: str, title: str, items: list[tuple[str, str, list[str], str]]
+    ) -> None:
+        """`items`: (block ID, kind, source IDs, text) for each line that stands for something."""
+        self.db.execute("INSERT OR REPLACE INTO weekly_pages VALUES (?,?,?)",
+                        (page_id, title, _now()))
+        self.db.executemany(
+            "INSERT OR REPLACE INTO weekly_items VALUES (?,?,?,?,?,?,0)",
+            [(bid, page_id, kind, json.dumps(src), text, text) for bid, kind, src, text in items],
+        )
+        self.db.commit()
+
+    def weekly_pages(self, limit: int) -> list[dict]:
+        """Newest first."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM weekly_pages ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,))]
+
+    def weekly_items(self, page_id: str) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM weekly_items WHERE page_id = ?", (page_id,))
+        return [dict(r, sources=json.loads(r["sources"])) for r in rows]
+
+    def add_weekly_item(self, block_id: str, page_id: str, kind: str, sources: list[str],
+                        text: str, done: bool) -> None:
+        self.db.execute("INSERT OR REPLACE INTO weekly_items VALUES (?,?,?,?,?,?,?)",
+                        (block_id, page_id, kind, json.dumps(sources), text, text, int(done)))
+        self.db.commit()
+
+    def save_weekly_item(self, block_id: str, text: str, done: bool) -> None:
+        self.db.execute("UPDATE weekly_items SET text = ?, done = ? WHERE block_id = ?",
+                        (text, int(done), block_id))
+        self.db.commit()
+
+    def weekly_seen(self, kind: str, done: bool = False) -> set[tuple[str, str]]:
+        """(source ID, normalised line) of items already on a weekly page; with `done`, only
+        those closed there. A line re-read from the tablet still matches."""
+        from inkbridge.sync.weekly import same
+
+        out = set()
+        for r in self.db.execute(
+            "SELECT sources, original, text FROM weekly_items WHERE kind = ? AND done >= ?",
+            (kind, int(done)),
+        ):
+            for source in json.loads(r["sources"]):
+                out |= {(source, same(r["original"])), (source, same(r["text"]))}
+        return out
+
+    def pen_deleted(self, notion_page_id: str) -> set[str]:
+        """Blocks of a page crossed out by pen, unless that was undone."""
+        return {r[0] for r in self.db.execute(
+            "SELECT block_id FROM proposals WHERE notion_page_id = ? AND action = 'delete_block'"
+            " AND status IN ('Applied', 'Auto-applied')", (notion_page_id,))}
 
     # --- clean-up requests (ADR 0013) -------------------------------------------------
     def request_cleanup(self, sync_key: str, content_hash: str, via: str,

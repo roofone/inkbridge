@@ -84,9 +84,11 @@ class Outbox:
         filer=None,
         render_page=None,
         clear_inbox: bool = False,
+        extra=None,
     ) -> None:
         """`writer` is a DriveWriter. `sa_names(folder_id)` lists the folder as the service
-        account sees it (None when it can't); without it, updates always get a new file."""
+        account sees it (None when it can't); without it, updates always get a new file.
+        `extra()` lists more pages to send, always as PDFs (the weekly review page)."""
         self.reader = reader
         self.writer = writer
         self.state = state
@@ -102,6 +104,7 @@ class Outbox:
         self._render = render
         self.filer = filer
         self.clear_inbox = clear_inbox
+        self.extra = extra
         if render_page is None:
             from inkbridge.sync.annotations import render_pdf_page as render_page
         self._render_page = render_page
@@ -165,6 +168,8 @@ class Outbox:
                 complete = False
                 summary.errors += 1
                 summary.messages.append(f"Send inbox page: {exc}")
+        for c in self.extra() if self.extra else []:
+            found.setdefault(c.page_id, c)
         return found, complete
 
     # --- run ----------------------------------------------------------------------
@@ -245,7 +250,7 @@ class Outbox:
 
         doc = self.reader.fetch(c.page_id)
         notebook = None
-        if self.filer is not None:
+        if self.filer is not None and c.via != "weekly":
             previous = row.target if row else None
             notebook = self.filer.choose(doc, getattr(c, "notebook", None), previous,
                                          summary.messages)

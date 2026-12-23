@@ -25,6 +25,8 @@ affiliated with Ratta or Notion.
 
 - Sends the pages you choose to the tablet as PDFs sized for its screen, or adds them to the end
   of a matching notebook.
+- Sends a weekly review page, if you like: everything still open across your notebooks. Tick or
+  cross out a line and the original closes too.
 - Reads your pen marks on those pages and makes the edits in Notion. Edits it is unsure of are
   marked `[?]`, and every applied edit can be undone.
 

@@ -59,6 +59,7 @@ li {{ margin: 0 0 0.8mm; }}
 li > p {{ margin: 0; }}
 ul.todo {{ list-style: none; padding-left: 1mm; }}
 ul.todo li .box {{ font-family: "DejaVu Sans", sans-serif; margin-right: 1.5mm; }}
+ul.todo li.blank {{ height: 9mm; border-bottom: 0.4pt solid #999; margin-bottom: 1mm; }}
 ul.todo li.done .text {{ text-decoration: line-through; }}
 blockquote {{ margin: 0 0 2.5mm; padding-left: 3mm; border-left: 1.4pt solid #000; }}
 .callout {{ border: 0.8pt solid #000; border-radius: 1.5mm; padding: 2mm 3mm;
@@ -75,7 +76,7 @@ td, th {{ border: 0.5pt solid #000; padding: 1mm 1.5mm; vertical-align: top;
 table.props {{ font-size: 9pt; width: auto; margin-bottom: 4mm; }}
 table.props td {{ border: 0; padding: 0 3mm 0.5mm 0; overflow-wrap: anywhere; }}
 table.props td.k {{ font-weight: bold; }}
-.anchor {{ display: block; height: 0; }}
+.anchor {{ display: block; height: 0; break-after: avoid; }}
 .notes {{ page: notes; break-before: page; }}
 .notes .line {{ border-bottom: 0.4pt solid #999; height: 9mm; }}
 """
@@ -170,7 +171,7 @@ class _Writer:
         if t == "to_do":
             done = d.get("checked")
             box = "☑" if done else "☐"
-            cls = ' class="done"' if done else ""
+            cls = ' class="done"' if done else "" if body else ' class="blank"'
             head = f'<span class="box">{box}</span><span class="text">{body}</span>'
             return f"<li{cls}>{anchor}{head}{self._kids(b)}</li>"
         return f"<li>{anchor}{body}{self._kids(b)}</li>"
