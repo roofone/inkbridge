@@ -593,6 +593,27 @@ How it behaves:
 - `/status` has a `calendar` section; `POST /appointments` runs a pass now.
   `calendar_appointments: false` keeps the calendar readable but adds nothing.
 
+## 12. Weekly review page
+
+Set `weekly_day` (and `weekly_hour`, default 5, local time) and restart the app. Sending must be
+set up (section 8), and reading pen marks needs section 9. On that day InkBridge writes a page
+under **Weekly reviews** in Notion and sends it to the tablet as a PDF. If you turn it on
+midweek, the first page is made at once.
+
+| On the page | What it does |
+| --- | --- |
+| Tick, or cross out, an action | Done on its row in Tasks |
+| Tick, or cross out, a question or follow-up | "✓ " before the line in the record's column |
+| Correct an action's wording | Renames its row in Tasks |
+| Write on a blank line under New actions | New row in Tasks, notebook "Weekly review" |
+| Anything else (margin notes, the Notes page) | Stays on the weekly page in Notion |
+
+Ticking the page in Notion works the same way; unticking, or Undo in Proposed edits, reopens.
+Deleting the page or a line by hand in Notion closes nothing. The last five pages are read.
+
+To keep a notebook off the page, tick **Leave out of weekly review** on its row in Notebooks.
+`POST /weekly` makes a page now; `/status` has a `weekly_review` section.
+
 ## Clean up handwritten pages
 
 With `clean_up: true`, InkBridge can rewrite a page neatly in your handwriting font, inside

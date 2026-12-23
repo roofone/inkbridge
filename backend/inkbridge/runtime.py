@@ -199,6 +199,7 @@ def build_outbox(s: Settings, state):
         render=_render_with(handwriting_font_loader(s)),
         filer=build_filer(s, state) if s.send_to_notebooks else None,
         clear_inbox=s.send_clear_inbox,
+        extra=build_weekly(s, state).to_send if s.weekly_enabled else None,
     )
 
 
@@ -293,6 +294,17 @@ def _layout_reader(s: Settings):
     from inkbridge.ai.layout import ClaudeLayout
 
     return ClaudeLayout(api_key=s.anthropic_api_key, model=s.claude_model)
+
+
+def build_weekly(s: Settings, state):
+    """The weekly review page (ADR 0017)."""
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.adapters.notion.weekly import WeeklyBoard
+    from inkbridge.sync.weekly import Weekly
+
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    publisher.ensure_schema()
+    return Weekly(WeeklyBoard(publisher), state, s.weekly_day, s.weekly_hour, build_calendar(s))
 
 
 def build_todoist(s: Settings, state):

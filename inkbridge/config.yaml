@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.23.0"
+version: "0.24.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -64,6 +64,8 @@ options:
   todoist_project: ""
   calendar_id: ""
   calendar_appointments: true
+  weekly_day: "off"
+  weekly_hour: 5
   lan_access: false
   allowed_hosts: []
 schema:
@@ -131,6 +133,10 @@ schema:
   # owner's address). Appointments you write become events. See docs/DEPLOYMENT.md section 11.
   calendar_id: str?
   calendar_appointments: bool?
+  # Weekly review page: open actions, questions, follow-ups and the week's decisions, sent to
+  # the tablet on this day at this hour (local time). Pen marks on it close the originals.
+  weekly_day: list(off|monday|tuesday|wednesday|thursday|friday|saturday|sunday)?
+  weekly_hour: int(0,23)?
   # Web UI without HA's login, through the host port (off: sidebar only).
   lan_access: bool
   allowed_hosts:
