@@ -92,7 +92,11 @@ def _day(d) -> date:
 
 def event_line(e) -> str:
     when = _day(e.start).strftime("%a %b ") + str(_day(e.start).day)
-    if not e.all_day:
+    if e.all_day:
+        last = _day(e.end) - timedelta(days=1)  # the end is exclusive
+        if last > _day(e.start):
+            when += f" to {last:%a %b} {last.day}"
+    else:
         when += f", {_clock(e.start)} to {_clock(e.end)}"
     where = f" ({tidy(e.location)})" if e.location and "://" not in e.location else ""
     return f"{when}: {tidy(e.title)}{where}"

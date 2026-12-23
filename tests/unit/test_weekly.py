@@ -260,6 +260,8 @@ def test_calendar_section_and_a_calendar_that_fails(env):
 def test_event_line_all_day_hides_meeting_links():
     e = _event("Offsite", MONDAY.date(), MONDAY.date(), True, "https://meet.example.com/x")
     assert event_line(e) == "Mon Jan 4: Offsite"
+    e = _event("Trip", MONDAY, MONDAY + timedelta(days=3), True)
+    assert event_line(e) == "Mon Jan 4 to Wed Jan 6: Trip"
 
 
 def test_same_ignores_marks_and_punctuation():

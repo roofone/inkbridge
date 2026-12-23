@@ -144,6 +144,7 @@ def status() -> dict:
         "send_to_supernote": _send_status(st, meta),
         "annotations": _marks_status(st, meta),
         "todoist": _todoist_status(meta),
+        "calendar": _calendar_status(st, meta),
         "weekly_review": _weekly_status(st, meta),
         "clean_up": _clean_status(st, meta),
     }
@@ -164,6 +165,20 @@ def _clean_status(st: StateStore, meta: dict) -> dict:
         "last_errors": (meta.get("clean_last_errors") or "").splitlines(),
         "pages": st.cleanup_counts(),
         "undos": st.undo_counts(),
+    }
+
+
+def _calendar_status(st: StateStore, meta: dict) -> dict:
+    s = Settings.from_env()
+    if not s.calendar_id:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "appointments": "on" if s.appointments_enabled else (
+            "off" if s.anthropic_api_key else "missing anthropic_api_key"),
+        "last_run_at": meta.get("calendar_last_at"),
+        "last_errors": (meta.get("calendar_last_errors") or "").splitlines(),
+        "events": st.calendar_counts(),
     }
 
 
@@ -256,13 +271,31 @@ def annotations() -> dict:
     return asdict(build_annotations(s, _state()).run())
 
 
+async def _replay_appointments(s: Settings, record: str, text: str | None, known) -> dict:
+    import asyncio
+
+    from inkbridge.runtime import build_appointments
+
+    if not s.anthropic_api_key:
+        raise HTTPException(400, "set anthropic_api_key first")
+    st = _state()
+    key = st.sync_key_for(record)
+    text = text or (st.last_page_text(key) if key else None)
+    if not key or not text:
+        raise HTTPException(400, "no saved transcript for that record")
+    found = await asyncio.to_thread(build_appointments(s, st).preview, key, str(text), known)
+    return {"record": record, "appointments": found}
+
+
 @app.post("/replay")
 async def replay(request: Request) -> dict:
     """Development only (option dev_replay): run a record's clean-up again on its archived
     original, in memory, and return the result. Writes nothing. Body: {"record": "<Notion
     page id>", "style": "restructure" | "layout" (optional; the page's own mark otherwise),
     "post_to": "<scratch Notion page id>" (optional: the result goes there, not in the reply),
-    "archive": "p14 " (optional: the archived page whose name holds this; else the first)}."""
+    "archive": "p14 " (optional: the archived page whose name holds this; else the first)}.
+    Style "appointments" instead reads the record's saved transcript and returns what it would
+    put on the calendar; "text" (optional) replaces the transcript, "known" (optional) lists events already added."""
     from inkbridge.runtime import run_replay
     from inkbridge.sync.replay import ReplayError
 
@@ -274,6 +307,8 @@ async def replay(request: Request) -> dict:
     style = body.get("style")
     post_to = str(body.get("post_to") or "").strip() or None
     archive = str(body.get("archive") or "") or None
+    if record and style == "appointments":
+        return await _replay_appointments(s, record, body.get("text"), body.get("known"))
     if not record or style not in (None, "restructure", "layout"):
         raise HTTPException(400, 'give {"record": "<Notion page id>"} and optionally a style')
     import asyncio
@@ -316,6 +351,17 @@ async def redo(request: Request) -> dict:
     if queued:
         state.event(key, "undo-requested", "redo asked for (POST /redo)")
     return {"page": key, "queued": queued}
+
+
+@app.post("/appointments")
+def appointments() -> dict:
+    """Put new appointments from the notebooks on the calendar now."""
+    from inkbridge.runtime import build_appointments
+
+    s = Settings.from_env()
+    if not s.appointments_enabled:
+        raise HTTPException(400, "set calendar_id and anthropic_api_key first")
+    return asdict(build_appointments(s, _state()).run())
 
 
 @app.post("/todoist")

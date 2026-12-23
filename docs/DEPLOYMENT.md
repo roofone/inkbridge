@@ -566,7 +566,34 @@ How it behaves:
   a row deleted in Notion leaves its Todoist task alone. At most 50 new tasks per poll.
 - `/status` has a `todoist` section; `POST /todoist` runs a pass now.
 
-## 11. Weekly review page
+## 11. Appointments in Google Calendar
+
+With a calendar set, an appointment you write in a notebook ("Dentist Jan 5, 2pm") becomes an
+event that links back to its page (ADR 0016).
+
+1. In the Google Cloud project that holds your service account, enable the **Google Calendar
+   API** (APIs & Services → Library).
+2. In Google Calendar, open Settings → your calendar → **Shared with specific people**, and add
+   the service account's address (`client_email` in its key file) with **Make changes to
+   events**.
+3. Set the app's `calendar_id` option to the calendar's ID (Settings → your calendar →
+   Integrate calendar; for your main calendar it is your address). Save and restart the app.
+
+How it behaves:
+
+- **What counts:** something you'll attend, with a stated day. Page dates, due dates, to-dos,
+  repeating events and past days are left out.
+- With no time written it's an all-day event; with no end, an hour. Times are in the calendar's
+  time zone unless the page names another.
+- **Unsure readings** are added with " [?]" after the title.
+- **No duplicates.** An event already on the calendar at that time with a word of its title in
+  common is left alone.
+- **Changes.** Correct the day or time on the page and the event moves, unless you moved it
+  yourself. Nothing is ever deleted: delete the event in the calendar and it stays deleted.
+- `/status` has a `calendar` section; `POST /appointments` runs a pass now.
+  `calendar_appointments: false` keeps the calendar readable but adds nothing.
+
+## 12. Weekly review page
 
 Set `weekly_day` (and `weekly_hour`, default 5, local time) and restart the app. Sending must be
 set up (section 8), and reading pen marks needs section 9. On that day InkBridge writes a page

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -169,6 +170,21 @@ CREATE TABLE IF NOT EXISTS split_pages (
     page_index         INTEGER NOT NULL,
     content_hash       TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS calendar_pages (
+    sync_key  TEXT PRIMARY KEY,                -- a page already looked at for appointments
+    text_hash TEXT NOT NULL                    -- of the transcript that was read (ADR 0016)
+);
+CREATE TABLE IF NOT EXISTS calendar_events (
+    event_id   TEXT NOT NULL,                  -- Google Calendar event ID
+    sync_key   TEXT NOT NULL,                  -- the page it is written on
+    title      TEXT NOT NULL,
+    start      TEXT NOT NULL,                  -- as InkBridge last wrote or found it
+    end        TEXT NOT NULL,
+    all_day    INTEGER NOT NULL,
+    status     TEXT NOT NULL,                  -- added | existing (not ours) | deleted
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (event_id, sync_key)
+);
 -- Weekly review pages (ADR 0017), and what each of their lines stands for: `sources` is a
 -- JSON list of Tasks rows (actions) or synced pages; `original` the line as first printed;
 -- `text` and `done` how it read when last carried back.
@@ -229,6 +245,10 @@ RETRY_MAX_SECONDS = 6 * 3600
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -442,7 +462,7 @@ class StateStore:
             (new_key, page.notebook_file_id, page.notebook_rel_path, page.page_index, old_key),
         )
         self.db.execute("UPDATE transcripts SET sync_key=? WHERE sync_key=?", (new_key, old_key))
-        for table in ("cleanups", "page_texts", "undos"):
+        for table in ("cleanups", "page_texts", "undos", "calendar_pages", "calendar_events"):
             self.db.execute(f"UPDATE {table} SET sync_key=? WHERE sync_key=?", (new_key, old_key))
         self.db.execute(
             "UPDATE tasks SET task_id = ? || substr(task_id, ?), sync_key = ? WHERE sync_key = ?",
@@ -471,7 +491,7 @@ class StateStore:
     def forget_page(self, sync_key: str) -> None:
         """Stop tracking a record (it stays in Notion), with its transcript and task rows."""
         for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts", "undos",
-                      "split_pages"):
+                      "split_pages", "calendar_pages"):
             self.db.execute(f"DELETE FROM {table} WHERE sync_key = ?", (sync_key,))
         self.db.commit()
 
@@ -875,6 +895,12 @@ class StateStore:
         ).fetchone()
         return row[0] if row else None
 
+    def last_page_text(self, sync_key: str) -> str | None:
+        row = self.db.execute(
+            "SELECT markdown FROM page_texts WHERE sync_key = ?", (sync_key,)
+        ).fetchone()
+        return row[0] if row else None
+
     def pending_cleanups(self) -> list[dict]:
         """Pending requests with what the clean-up needs: the page's record, its notebook's
         Drive file and the fingerprint InkBridge last synced it at."""
@@ -1050,6 +1076,62 @@ class StateStore:
             (notion_page_id.replace("-", ""),),
         ).fetchone()
         return row[0] if row else None
+
+    # --- appointments -> calendar (ADR 0016) --------------------------------------
+    def unread_for_calendar(self) -> list[dict]:
+        """Pages whose transcript changed since they were last looked at for appointments, each
+        with the Notion page to link to: its own record, else (in a notebook split by heading)
+        a section that starts on it, else the notebook's row."""
+        rows = self.db.execute(
+            """SELECT t.sync_key, t.markdown, p.notion_page_id, p.notebook_rel_path
+                 FROM page_texts t JOIN pages p ON p.sync_key = t.sync_key
+               UNION ALL
+               SELECT t.sync_key, t.markdown,
+                      COALESCE((SELECT notion_page_id FROM pages p
+                                 WHERE p.sync_key = t.sync_key || '#0'),
+                               (SELECT p.notion_page_id FROM pages p JOIN split_pages s
+                                    ON p.sync_key = s.section_key
+                                 WHERE s.sync_key = t.sync_key),
+                               n.notion_page_id),
+                      (SELECT notebook_rel_path FROM pages p
+                        WHERE p.notebook_file_id = n.file_id LIMIT 1)
+                 FROM transcripts t
+                 JOIN notebooks n ON n.file_id = substr(t.sync_key, 1, instr(t.sync_key, ':') - 1)
+                WHERE NOT EXISTS (SELECT 1 FROM pages p WHERE p.sync_key = t.sync_key)
+                  AND EXISTS (SELECT 1 FROM pages p WHERE p.notebook_file_id = n.file_id
+                                 AND (instr(p.sync_key, '#') OR p.sync_key LIKE '%:start'))"""
+        ).fetchall()
+        seen = dict(self.db.execute("SELECT sync_key, text_hash FROM calendar_pages").fetchall())
+        return [dict(r) for r in rows if seen.get(r["sync_key"]) != _text_hash(r["markdown"])]
+
+    def read_for_calendar(self, sync_key: str, markdown: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO calendar_pages VALUES (?,?)", (sync_key, _text_hash(markdown))
+        )
+        self.db.commit()
+
+    def calendar_events(self, sync_key: str) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM calendar_events WHERE sync_key = ? ORDER BY start, event_id", (sync_key,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_calendar_event(self, event_id: str, sync_key: str, title: str, slot, status: str):
+        self.db.execute(
+            "INSERT OR REPLACE INTO calendar_events VALUES (?,?,?,?,?,?,?,?)",
+            (event_id, sync_key, title, slot.start.isoformat(), slot.end.isoformat(),
+             int(slot.all_day), status, _now()),
+        )
+        self.db.commit()
+
+    def set_calendar_event_status(self, event_id: str, status: str) -> None:
+        self.db.execute("UPDATE calendar_events SET status = ?, updated_at = ? WHERE event_id = ?",
+                        (status, _now(), event_id))
+        self.db.commit()
+
+    def calendar_counts(self) -> dict[str, int]:
+        return dict(self.db.execute(
+            "SELECT status, COUNT(*) FROM calendar_events GROUP BY status").fetchall())
 
     # --- status -------------------------------------------------------------------
     def set_meta(self, **values: str | None) -> None:

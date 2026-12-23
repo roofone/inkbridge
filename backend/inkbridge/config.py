@@ -135,6 +135,11 @@ class Settings:
     todoist_token: str | None = None
     # Project for new tasks (created if missing); empty = Inbox.
     todoist_project: str | None = None
+    # Google calendar shared with the service account (its ID; for a main calendar, the owner's
+    # address). Empty = no calendar.
+    calendar_id: str | None = None
+    # Put appointments written in the notebooks on that calendar (ADR 0016).
+    calendar_appointments: bool = True
     # Weekly review page (ADR 0017): the day it is made and sent, or "off".
     weekly_day: str = "off"
     weekly_hour: int = 5  # local time, 0-23
@@ -154,6 +159,10 @@ class Settings:
     @property
     def todoist_enabled(self) -> bool:
         return bool(self.todoist_token)
+
+    @property
+    def appointments_enabled(self) -> bool:
+        return bool(self.calendar_id and self.calendar_appointments and self.anthropic_api_key)
 
     @property
     def send_enabled(self) -> bool:
@@ -226,6 +235,8 @@ class Settings:
             preferences=_bool(os.getenv("INKBRIDGE_PREFERENCES"), True),
             todoist_token=os.getenv("INKBRIDGE_TODOIST_TOKEN") or None,
             todoist_project=os.getenv("INKBRIDGE_TODOIST_PROJECT") or None,
+            calendar_id=(os.getenv("INKBRIDGE_CALENDAR_ID") or "").strip() or None,
+            calendar_appointments=_bool(os.getenv("INKBRIDGE_CALENDAR_APPOINTMENTS"), True),
             weekly_day=(os.getenv("INKBRIDGE_WEEKLY_DAY") or "off").strip().lower(),
             weekly_hour=min(23, max(0, int(os.getenv("INKBRIDGE_WEEKLY_HOUR") or "5"))),
             # Off by default under Home Assistant (sidebar only), on for docker-compose.

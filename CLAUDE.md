@@ -71,6 +71,11 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   reads their ink (`mark.read_filed`) when the notebook's md5 changes
 - Todoist (opt-in, ADR 0009): `adapters/todoist.py` (REST v1 client), `sync/todoist.py` (Tasks
   rows → Todoist tasks, completion both ways; runs after annotations when `todoist_token` is set)
+- Calendar (opt-in, ADR 0016, option `calendar_id`): `adapters/gcalendar.py` (one Google
+  calendar shared with the service account; `runtime.build_calendar`, None when unset),
+  `ai/appointments.py` (Claude lists a transcript's appointments), `sync/appointments.py`
+  (each becomes an event once; run by the watcher after the sync, before clean-up). Replay:
+  `POST /replay` with `"style": "appointments"`
 - Weekly review (opt-in, ADR 0017, options `weekly_day`, `weekly_hour`): `sync/weekly.py` (make
   the page before sending; after annotations, carry ticks, strikes, renames and new actions
   back to the originals), `adapters/notion/weekly.py`; state tables `weekly_pages`,

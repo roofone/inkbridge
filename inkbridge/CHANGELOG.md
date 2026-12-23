@@ -4,12 +4,20 @@
 
 - Weekly review page (option `weekly_day`, off by default; `weekly_hour`). Once a week,
   InkBridge gathers every open action, question and follow-up, plus the last seven days'
-  decisions, by notebook, on a page under "Weekly reviews" in Notion and sends it to the
+  decisions and the week's calendar (with `calendar_id` set), by notebook, on a page under "Weekly reviews" in Notion and sends it to the
   tablet as a PDF. Ticking or crossing out a line closes the original; corrected wording of
   an action renames its task; writing on the blank lines makes new tasks.
 - New "Leave out of weekly review" box in the Notebooks database.
 - Sent PDFs: an empty checkbox prints as a line to write on, and a heading no longer sits
   alone at the foot of a page above a checkbox list.
+
+## 0.23.0
+
+- Appointments you write in a notebook ("Dentist Jan 5, 2pm") become Google Calendar events
+  that link back to the page. Off until you set the new `calendar_id` option and share that
+  calendar with the service account (docs/DEPLOYMENT.md, section 11). Page dates, due dates and
+  repeating events are left out; unsure readings get " [?]" after the title. Correcting the
+  time on the page moves the event. Nothing is ever deleted.
 
 ## 0.21.3
 
