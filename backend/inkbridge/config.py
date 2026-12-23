@@ -133,8 +133,10 @@ class Settings:
     preferences: bool = True
     # Checkbox tasks -> Todoist, completion both ways. Off until a token is set.
     todoist_token: str | None = None
-    # Project for new tasks (created if missing); empty = Inbox.
+    # Project for new tasks (created if missing); empty = "InkBridge". "Inbox" = the Inbox.
     todoist_project: str | None = None
+    # One section per notebook inside that project.
+    todoist_sections: bool = True
     # Google calendar shared with the service account (its ID; for a main calendar, the owner's
     # address). Empty = no calendar.
     calendar_id: str | None = None
@@ -235,6 +237,7 @@ class Settings:
             preferences=_bool(os.getenv("INKBRIDGE_PREFERENCES"), True),
             todoist_token=os.getenv("INKBRIDGE_TODOIST_TOKEN") or None,
             todoist_project=os.getenv("INKBRIDGE_TODOIST_PROJECT") or None,
+            todoist_sections=_bool(os.getenv("INKBRIDGE_TODOIST_SECTIONS"), True),
             calendar_id=(os.getenv("INKBRIDGE_CALENDAR_ID") or "").strip() or None,
             calendar_appointments=_bool(os.getenv("INKBRIDGE_CALENDAR_APPOINTMENTS"), True),
             weekly_day=(os.getenv("INKBRIDGE_WEEKLY_DAY") or "off").strip().lower(),

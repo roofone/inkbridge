@@ -315,7 +315,10 @@ def build_todoist(s: Settings, state):
 
     publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
     publisher.ensure_schema()
-    return TodoistSync(TodoistClient(s.todoist_token), publisher, state, s.todoist_project)
+    return TodoistSync(
+        TodoistClient(s.todoist_token), publisher, state, s.todoist_project,
+        sections=s.todoist_sections,
+    )
 
 
 def build_calendar(s: Settings):

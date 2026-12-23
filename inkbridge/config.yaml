@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.24.0"
+version: "0.25.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -62,6 +62,7 @@ options:
   preferences: true
   todoist_token: ""
   todoist_project: ""
+  todoist_sections: true
   calendar_id: ""
   calendar_appointments: true
   weekly_day: "off"
@@ -126,9 +127,11 @@ schema:
   # Add the "Writing preferences" page in Notion (next to Synced pages) to Claude's prompts.
   preferences: bool
   # Checkbox tasks -> Todoist (API token from Todoist Settings -> Integrations -> Developer).
-  # Empty token = off. Project: where new tasks go (created if missing); empty = Inbox.
+  # Empty token = off. Project: where new tasks go (created if missing); empty = "InkBridge".
+  # Sections: one section per notebook in that project.
   todoist_token: password?
   todoist_project: str?
+  todoist_sections: bool
   # Google calendar, shared with InkBridge's service account (a main calendar's ID is its
   # owner's address). Appointments you write become events. See docs/DEPLOYMENT.md section 11.
   calendar_id: str?

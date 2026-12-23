@@ -548,8 +548,10 @@ Checkboxes already become rows in the **Tasks** database. With a Todoist token s
 row also becomes a Todoist task, and ticking it off on either side carries over.
 
 1. In Todoist, open Settings → Integrations → Developer and copy the API token.
-2. Paste it into the app's `todoist_token` option. Optionally set `todoist_project` (created
-   if it doesn't exist); empty sends tasks to the Inbox. Save and restart the app.
+2. Paste it into the app's `todoist_token` option and save. Tasks go to a project called
+   **InkBridge** (created if it doesn't exist), with one section per notebook. Set
+   `todoist_project` for another project ("Inbox" for the Inbox), or turn
+   `todoist_sections` off for no sections.
 3. On the next poll, open checkbox tasks written from now on appear in Todoist. Each task's
    description links to its Tasks row and the page it was written on, and the Tasks row gets a
    **Todoist** link column.
@@ -561,7 +563,10 @@ How it behaves:
   Todoist task (unticking reopens it). Completing a task in Todoist ticks Done in Notion. If
   both sides changed between polls, Notion wins.
 - **Backlog.** Open tasks from before the token was set are skipped. To add them once, run
-  `inkbridge todoist --backlog` (try `--dry-run` first to see the list).
+  `inkbridge todoist --backlog` (try `--dry-run` first to see the list), or
+  `POST /todoist?backlog=true` on the app.
+- A section is named after the notebook when the task is created. Moving a task to another
+  section or project in Todoist is kept; completion still syncs.
 - Tasks already done when first seen aren't added. A task deleted in Todoist stays deleted;
   a row deleted in Notion leaves its Todoist task alone. At most 50 new tasks per poll.
 - `/status` has a `todoist` section; `POST /todoist` runs a pass now.

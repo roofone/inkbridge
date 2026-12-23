@@ -365,14 +365,15 @@ def appointments() -> dict:
 
 
 @app.post("/todoist")
-def todoist() -> dict:
-    """Run one Todoist pass now instead of waiting for the next poll."""
+def todoist(backlog: bool = False) -> dict:
+    """Run one Todoist pass now instead of waiting for the next poll. `?backlog=true` also
+    adds open tasks from before the token was set."""
     from inkbridge.runtime import build_todoist
 
     s = Settings.from_env()
     if not s.todoist_enabled:
         raise HTTPException(400, "set todoist_token first")
-    return asdict(build_todoist(s, _state()).run())
+    return asdict(build_todoist(s, _state()).run(backlog=backlog))
 
 
 @app.post("/weekly")

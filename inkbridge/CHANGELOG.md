@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.25.0
+
+- Todoist: tasks are sorted by notebook. They go to one project (`todoist_project`, now
+  "InkBridge" when empty; "Inbox" still means the Inbox), each in a section named after the
+  notebook it was written in. Turn the sections off with `todoist_sections`.
+- `POST /todoist?backlog=true` adds open tasks written before the token was set, once.
+
 ## 0.24.0
 
 - Weekly review page (option `weekly_day`, off by default; `weekly_hour`). Once a week,

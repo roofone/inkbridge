@@ -3,6 +3,9 @@
 The Notion Tasks database stays the hub: the sync engine writes tablet ticks there, and this
 pass mirrors each row to one Todoist task.
 
+- Tasks go to one project (`todoist_project`, default "InkBridge"), each in a section named
+  after the notebook it was written in (`todoist_sections`, on by default). Sections and the
+  project are created when missing; a task you move elsewhere stays where it was put.
 - A Tasks row first seen after the option was turned on, and not done, becomes a Todoist task
   whose description links back to the row and to the page it was written on. Its Todoist ID is
   stored, so re-syncs never duplicate it. Rows from before (the backlog) are skipped unless
@@ -25,6 +28,8 @@ from inkbridge.adapters.todoist import TodoistError, task_url
 
 log = logging.getLogger(__name__)
 
+DEFAULT_PROJECT = "InkBridge"
+
 
 @dataclass
 class TodoistSummary:
@@ -40,13 +45,18 @@ class TodoistSummary:
 
 
 class TodoistSync:
-    def __init__(self, client, publisher, state, project: str | None = None, limit: int = 50):
+    def __init__(
+        self, client, publisher, state, project: str | None = None, limit: int = 50,
+        sections: bool = True,
+    ):
         self.client = client
         self.publisher = publisher  # NotionPublisher with ensure_schema() done
         self.state = state
-        self.project = project
+        self.project = project or DEFAULT_PROJECT
         self.limit = limit
+        self.sections = sections
         self._project_id: str | None = None
+        self._sections: dict[str, str] = {}
 
     def run(self, backlog: bool = False, dry_run: bool = False) -> TodoistSummary:
         s = TodoistSummary()
@@ -106,7 +116,7 @@ class TodoistSync:
             if not tid:
                 tid = self.client.create(
                     row["title"] or "(task)", _description(row, r["notion_page_id"]),
-                    self._project_id,
+                    self._project_id, self._section(row.get("notebook") or ""),
                 )["id"]
             self.state.set_todoist(r["task_id"], tid, "open")
             self.publisher.set_task_link(r["notion_page_id"], task_url(tid))
@@ -151,6 +161,15 @@ class TodoistSync:
             return
         if not dry_run:
             self.state.set_todoist(r["task_id"], tid, "done" if new else "open")
+
+
+    def _section(self, notebook: str) -> str | None:
+        if not self.sections or not notebook.strip():
+            return None
+        key = notebook.strip().lower()
+        if key not in self._sections:
+            self._sections[key] = self.client.section_id(self._project_id, notebook.strip())
+        return self._sections[key]
 
 
 def _description(row: dict, row_id: str) -> str:
