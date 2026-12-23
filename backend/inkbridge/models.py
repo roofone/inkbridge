@@ -89,6 +89,43 @@ def _plain(text: str) -> str:
     return re.sub(r"\*\*|~~|</?u>|\*|⭐", "", text).strip()
 
 
+_NOT_TEXT = re.compile(  # the transcriber's own remarks: blank pages, margin notes, rules
+    r"<!--.*?-->|^\[\s*(?:this\s+)?(?:blank|empty)\b[^\]]*\]|^>.*|^\|.*|^[-*_\s]+$",
+    re.IGNORECASE)
+_LINE_START = re.compile(  # list marker, checkbox, margin symbol, arrow
+    r"^(?:\s|[-*•◆→↳☐☑]\s*(?=\s|$|[→↳])|[-*•]\s+|\[[ xX]\]|[?]\s|\d+[.)]\s|#+\s*|[◆→↳])+")
+_DATE_ONLY = re.compile(r"^\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?$")
+TITLE_LENGTH = 60
+
+
+def first_line_title(lines) -> str | None:
+    """A name for a page with no heading, from its first written line: markers dropped, cut at
+    a sentence or word end. A line that is only a date takes the next line with it. None when
+    the page is blank."""
+    date = ""
+    for line in lines:
+        s = _plain(_LINE_START.sub("", _NOT_TEXT.sub("", line.strip())))
+        s = re.sub(r"\s*\[\?\]", "", s)
+        if not re.search(r"\w", s.replace("[illegible]", "")):
+            continue
+        if not date and _DATE_ONLY.match(s):
+            date = s
+            continue
+        return _shorten(f"{date} {s}".strip())
+    return date or None
+
+
+def _shorten(text: str) -> str:
+    text = " ".join(text.split())
+    # Whole sentences when enough of the line is left to tell pages apart.
+    ends = [m.end() for m in re.finditer(r"[.?!](?=\s|$)", text[: TITLE_LENGTH + 1])]
+    if ends and ends[-1] >= 20:
+        text = text[: ends[-1]]
+    elif len(text) > TITLE_LENGTH:
+        text = text[:TITLE_LENGTH].rsplit(" ", 1)[0].rstrip(" ,;:.-–—(") + "…"
+    return text if text.endswith("...") else text.rstrip(" ,;:.")
+
+
 # The transcriber ends its answer with this line when the page carries a circled "c" in its
 # bottom-right corner: the owner asking for the page to be rewritten in their font (ADR 0013).
 CLEAN_MARK = "[clean up]"

@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime
 from typing import Protocol
 
-from inkbridge.models import PageRecord, Transcript
+from inkbridge.models import PageRecord, Transcript, first_line_title
 
 from .blocks import markdown_to_blocks, restyle_rich_text
 
@@ -116,8 +116,31 @@ class Publisher(Protocol):
 
 
 def _title(page: PageRecord, transcript: Transcript) -> str:
-    base = transcript.title or f"{page.notebook_name} p{page.page_index + 1}"
+    """The page's heading, else its first line, else (a blank page) notebook and number."""
+    base = (transcript.title or first_line_title(transcript.markdown.splitlines())
+            or f"{page.notebook_name} p{page.page_index + 1}")
     return base[:200]
+
+
+_NUMBERED = re.compile(r" p\d+$")  # the name a page with no heading used to get
+
+
+def _body_title(blocks: list[dict]) -> str | None:
+    """first_line_title for a page already in Notion. None if it has a heading of its own."""
+    kinds = [b["type"] for b in blocks]
+    if "divider" not in kinds:
+        return None
+    if kinds[0] == "heading_3" and _block_text(blocks[0]) in ("Actions", *MARGIN_COLUMNS.values()):
+        blocks = blocks[kinds.index("divider") + 1 :]  # past the summary (summary_blocks)
+    if any(b["type"].startswith("heading_") for b in blocks):
+        return None
+    return first_line_title(_block_text(b) for b in blocks)
+
+
+def _block_text(block: dict) -> str:
+    runs = (block.get(block["type"]) or {}).get("rich_text") or []
+    text = "".join(r.get("plain_text") or r.get("text", {}).get("content", "") for r in runs)
+    return f"> {text}" if block["type"] == "quote" else text
 
 
 def _option(name: str) -> str:
@@ -283,6 +306,22 @@ class NotionPublisher:
             if not res.get("has_more"):
                 return changed
             cursor = res["next_cursor"]
+
+    def name_untitled(self, notion_page_id: str) -> bool:
+        """Name a page still called "<notebook> p<N>" from its first line. True if renamed."""
+        props = self.client.pages.retrieve(page_id=notion_page_id)["properties"]
+        title = "".join(t.get("plain_text", "") for t in props[self.title_prop]["title"])
+        if not _NUMBERED.search(title):
+            return False
+        res = self.client.blocks.children.list(block_id=notion_page_id, page_size=100)
+        name = _body_title(res["results"])
+        if not name:
+            return False  # blank page
+        self.client.pages.update(
+            page_id=notion_page_id,
+            properties={self.title_prop: {"title": [{"type": "text", "text": {"content": name}}]}},
+        )
+        return True
 
     # --- tasks (one row per checkbox) -------------------------------------------------
     def create_task(

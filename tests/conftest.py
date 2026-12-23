@@ -119,6 +119,11 @@ class FakePublisher:
         self.pages[pid]["last_edited"] = self._tick()
         return True
 
+    def name_untitled(self, pid):
+        self.calls.append("name")
+        self.pages[pid]["last_edited"] = self._tick()
+        return True
+
     def trash(self, pid):
         self.calls.append("trash")
         self.pages.pop(pid)

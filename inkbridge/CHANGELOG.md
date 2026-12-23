@@ -11,6 +11,12 @@
 - Sent PDFs: an empty checkbox prints as a line to write on, and a heading no longer sits
   alone at the foot of a page above a checkbox list.
 
+## 0.21.3
+
+- Pages with no heading are named from their first line instead of "<notebook> p<N>". Pages
+  already in Notion are renamed once, on the first check after the update, unless you edited
+  them there. Blank pages keep the notebook name and page number.
+
 ## 0.21.2
 
 - `POST /redo` also retries a page whose clean-up failed (say, one word read as
