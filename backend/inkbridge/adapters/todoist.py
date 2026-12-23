@@ -44,18 +44,25 @@ class TodoistClient:
             if not cursor:
                 return out
 
-    def project_id(self, name: str | None) -> str:
-        """ID of the project with this name (created if missing); the Inbox when empty."""
+    def project_id(self, name: str) -> str:
+        """ID of the project with this name (created if missing). "Inbox" is the Inbox."""
         projects = self._pages("/projects")
-        if not name:
+        if name.strip().lower() == "inbox":
             inbox = next((p for p in projects if p.get("inbox_project")), None)
-            if not inbox:
-                raise TodoistError("Todoist has no Inbox project")
-            return inbox["id"]
+            if inbox:
+                return inbox["id"]
         for p in projects:
             if p["name"].strip().lower() == name.strip().lower():
                 return p["id"]
         return self._call("POST", "/projects", json={"name": name}).json()["id"]
+
+    def section_id(self, project_id: str, name: str) -> str:
+        """ID of the section with this name in the project (created if missing)."""
+        for s in self._pages("/sections", {"project_id": project_id}):
+            if s["name"].strip().lower() == name.strip().lower():
+                return s["id"]
+        body = {"name": name, "project_id": project_id}
+        return self._call("POST", "/sections", json=body).json()["id"]
 
     def open_tasks(self) -> dict[str, dict]:
         """Every open task, in all projects (so a task moved elsewhere isn't seen as done)."""
@@ -69,8 +76,12 @@ class TodoistClient:
         task = r.json()
         return None if task.get("is_deleted") else task
 
-    def create(self, content: str, description: str, project_id: str) -> dict:
+    def create(
+        self, content: str, description: str, project_id: str, section_id: str | None = None
+    ) -> dict:
         body = {"content": content, "description": description, "project_id": project_id}
+        if section_id:
+            body["section_id"] = section_id
         return self._call("POST", "/tasks", json=body).json()
 
     def set_done(self, task_id: str, done: bool) -> bool:

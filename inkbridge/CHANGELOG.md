@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.22.0
+
+- Todoist: tasks are sorted by notebook. They go to one project (`todoist_project`, now
+  "InkBridge" when empty; "Inbox" still means the Inbox), each in a section named after the
+  notebook it was written in. Turn the sections off with `todoist_sections`.
+- `POST /todoist?backlog=true` adds open tasks written before the token was set, once.
+
 ## 0.21.2
 
 - `POST /redo` also retries a page whose clean-up failed (say, one word read as

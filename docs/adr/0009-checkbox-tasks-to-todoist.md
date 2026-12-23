@@ -42,3 +42,10 @@ deleted in Notion leaves its Todoist task alone. Deleting is never automatic.
 - A checkbox whose text is re-transcribed differently becomes a new task (same as its Tasks
   row today); the old one is left as is.
 - Due dates, priorities and labels aren't set; tasks carry only their text and links.
+
+## Addendum (2026-12-23): sorted by notebook
+
+Tasks go to one project (default "InkBridge"; "Inbox" maps to the Inbox) with a section per
+notebook, named from the Tasks row's Notebook column when the task is created. Sections are
+found by name or created. A task the owner moves in Todoist is not moved back. Chosen over one
+project per notebook: fewer projects, and Todoist's free plan caps the number of projects.
