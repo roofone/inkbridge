@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.22.0
+## 0.23.0
 
 - Appointments you write in a notebook ("Dentist Jan 5, 2pm") become Google Calendar events
   that link back to the page. Off until you set the new `calendar_id` option and share that
