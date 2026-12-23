@@ -32,6 +32,8 @@ log = logging.getLogger(__name__)
 
 # Bump to rewrite already-published page bodies once (see _reformat_once).
 FORMAT_VERSION = "1"
+# Bump to name already-published pages that have no heading once (see _name_untitled_once).
+TITLE_VERSION = "1"
 
 
 def _is_section(sync_key: str) -> bool:
@@ -132,28 +134,39 @@ class SyncEngine:
 
     def _reformat_once(self, run_id: int) -> None:
         """Pages published before inline formatting showed "**" and "<u>" as literal text.
-        Rewrite those blocks once, in place (no transcription), skipping pages edited in
-        Notion since our last write."""
-        if self.state.get_meta().get("format_version") == FORMAT_VERSION:
+        Rewrite those blocks once, in place (no transcription)."""
+        self._once(run_id, "format_version", FORMAT_VERSION, "reformat_blocks", "reformatted")
+
+    def _name_untitled_once(self, run_id: int) -> None:
+        """Pages with no heading used to be called "<notebook> p<N>". Name them from their
+        first line once, as new pages are."""
+        self._once(run_id, "title_version", TITLE_VERSION, "name_untitled", "renamed")
+
+    def _once(self, run_id: int, meta: str, version: str, method: str, action: str) -> None:
+        """Run a publisher method on every published page, once per version, skipping pages
+        edited in Notion since our last write."""
+        if self.state.get_meta().get(meta) == version:
             return
-        reformat = getattr(self.publisher, "reformat_blocks", None)
-        if reformat is None:
+        change = getattr(self.publisher, method, None)
+        if change is None:
             return
         failed = False
         for key, notion_id, last in self.state.synced_pages():
             try:
                 if last and self._retry(lambda n=notion_id: self.publisher.last_edited(n)) != last:
                     continue  # edited in Notion: leave it
-                if self._retry(lambda n=notion_id: reformat(n)):
+                if self._retry(lambda n=notion_id: change(n)):
                     edited = self._retry(lambda n=notion_id: self.publisher.last_edited(n))
                     self.state.set_last_edited(key, edited)
-                    self.state.log(run_id, key, "reformatted", notion_id)
+                    self.state.log(run_id, key, action, notion_id)
             except Exception as exc:  # noqa: BLE001 - try again next run
+                if getattr(exc, "status", None) == 404:
+                    continue  # deleted in Notion: nothing to change
                 failed = True
-                self.state.log(run_id, key, "error", f"reformat: {exc}")
-                log.warning("reformat failed for %s: %s", key, exc)
+                self.state.log(run_id, key, "error", f"{action}: {exc}")
+                log.warning("%s failed for %s: %s", method, key, exc)
         if not failed:
-            self.state.set_meta(format_version=FORMAT_VERSION)
+            self.state.set_meta(**{meta: version})
 
     def _file_is_current(self, nb: NotebookFile, now: datetime) -> bool:
         """True when this exact file version was fully synced, or failed and isn't due yet."""
@@ -174,6 +187,7 @@ class SyncEngine:
         run_id = self.state.start_run()
         try:
             self._reformat_once(run_id)
+            self._name_untitled_once(run_id)
             self._run(run_id, summary)
         except Exception as exc:  # source unreachable (e.g. Drive auth): record, then surface
             summary.errors += 1
