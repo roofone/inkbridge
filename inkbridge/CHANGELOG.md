@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.22.0
+## 0.24.0
 
 - Weekly review page (option `weekly_day`, off by default; `weekly_hour`). Once a week,
   InkBridge gathers every open action, question and follow-up, plus the last seven days'
