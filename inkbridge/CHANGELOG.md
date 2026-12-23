@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.0
+
+- Configuration tab: every setting has a plain name and a one-line explanation, and settings are
+  in order by feature. The 14 advanced ones are at the end, hidden behind "Show unused optional
+  configuration options" unless you have set them. No setting was renamed, so saved values and
+  keys carry over.
+- `/status` lists which advanced settings are saved (`advanced_options`, names only).
+
 ## 0.25.0
 
 - Todoist: tasks are sorted by notebook. They go to one project (`todoist_project`, now

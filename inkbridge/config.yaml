@@ -2,7 +2,7 @@
 # (Settings → Apps → App store → ⋮ → Repositories). HA pulls the prebuilt image below; bump
 # `version` in every PR that changes the app, or HA won't offer the update. See docs/DEPLOYMENT.md.
 name: InkBridge
-version: "0.25.0"
+version: "0.26.0"
 slug: inkbridge
 description: Sync Supernote notebooks to Notion, and Notion pages back to the Supernote as PDFs
 url: https://github.com/roofone/inkbridge
@@ -29,37 +29,30 @@ ports:
   8080/tcp: null
 ports_description:
   8080/tcp: Direct web UI (no login). Needs the lan_access option; prefer the sidebar.
+# The Configuration tab shows options in schema order, labelled from translations/en.yaml.
+# Everyday options have a default below. Advanced ones (end of the schema) have none and end in
+# "?", so HA hides them behind "Show unused optional configuration options" until they are set;
+# their defaults live in config.py (ADVANCED_DEFAULTS). Never rename or nest an option: HA
+# drops saved values, tokens included, whose key is no longer in the schema.
 options:
   notion_token: ""
   notion_data_source_id: ""
   anthropic_api_key: ""
   drive_folder_id: ""
-  modified_after: ""
-  keyword: ""
   include: []
-  exclude: []
-  split: []
-  notify_url: ""
   poll_seconds: 1800
-  page_limit: 25
-  transcriber: auto
-  send_databases: []
   send_inbox_page: ""
-  send_notes_page: true
+  send_databases: []
   send_to_notebooks: false
   send_clear_inbox: true
+  send_notes_page: true
   handwriting: false
   handwriting_font: ""
-  clean_up: false
-  clean_quiet_minutes: 10
-  clean_layout: tidy
-  clean_notebooks: []
-  clean_keep_original: false
-  dev_replay: false
-  clean_line_rules: 1
   annotations: true
   auto_apply: all
-  preferences: true
+  clean_up: false
+  clean_layout: tidy
+  clean_notebooks: []
   todoist_token: ""
   todoist_project: ""
   todoist_sections: true
@@ -67,32 +60,21 @@ options:
   calendar_appointments: true
   weekly_day: "off"
   weekly_hour: 5
-  lan_access: false
-  allowed_hosts: []
 schema:
+  # Connections
   notion_token: password?
   notion_data_source_id: str?
   anthropic_api_key: password?
   drive_folder_id: str?
-  modified_after: str?
-  keyword: str?
+  # What syncs
   include:
     - str
-  exclude:
-    - str
-  split:
-    - str
-  # A webhook URL is a secret: anyone who has it can trigger the automation.
-  notify_url: password?
   poll_seconds: int(60,86400)
-  page_limit: int(0,10000)
-  transcriber: list(auto|claude|native|off)
   # Notion -> Supernote: databases whose ticked "Send to Supernote" rows go to the tablet,
   # and/or a page whose linked pages do. See docs/DEPLOYMENT.md.
+  send_inbox_page: str?
   send_databases:
     - str
-  send_inbox_page: str?
-  send_notes_page: bool
   # File each sent page into a matching notebook (new pages at its end) instead of a PDF.
   # Pick one per page in the "Supernote notebook" column, or let Claude match it. Needs Drive
   # connected again with full access (open /drive).
@@ -100,32 +82,26 @@ schema:
   # Delete a page's link from the send inbox once it's on the tablet. Later edits stay in
   # Notion until you link the page again.
   send_clear_inbox: bool?
+  send_notes_page: bool
   # Set sent PDFs in your handwriting font (made with `inkbridge font-build`). The font:
   # a Google Drive link or file ID that InkBridge's service account can read.
   handwriting: bool
   handwriting_font: str?
-  # Rewrite pages you mark with a circled c (bottom right) in your handwriting font, in place.
-  # Needs handwriting_font, and Drive connected again with full access (open /drive).
-  clean_up: bool
-  clean_quiet_minutes: int(1,1440)
-  # tidy: each line redrawn where you wrote it, arrows kept, gaps closed, to-dos gathered under
-  # "Actions". keep: the same without tidying. reflow: top to bottom.
-  clean_layout: list(tidy|keep|reflow)
-  # Only clean these notebooks (names without .note); empty = all. Marks elsewhere are ignored.
-  clean_notebooks:
-    - str
-  # Keep the original page and add the clean one right after it.
-  clean_keep_original: bool
-  dev_replay: bool?
-  clean_line_rules: int(1,2)?
   # Supernote -> Notion: pen marks on sent PDFs become rows in "Proposed edits".
   annotations: bool
   # all = every pen edit goes on the page, unsure ones marked " [?]" (review by exception).
   # high/medium = only edits at that confidence or above; off = every edit waits for Apply.
   # Undo any applied edit with Status = Undo in Proposed edits.
   auto_apply: list(all|high|medium|off)
-  # Add the "Writing preferences" page in Notion (next to Synced pages) to Claude's prompts.
-  preferences: bool
+  # Rewrite pages you mark with a circled c (bottom right) in your handwriting font, in place.
+  # Needs handwriting_font, and Drive connected again with full access (open /drive).
+  clean_up: bool
+  # tidy: each line redrawn where you wrote it, arrows kept, gaps closed, to-dos gathered under
+  # "Actions". keep: the same without tidying. reflow: top to bottom.
+  clean_layout: list(tidy|keep|reflow)
+  # Only clean these notebooks (names without .note); empty = all. Marks elsewhere are ignored.
+  clean_notebooks:
+    - str
   # Checkbox tasks -> Todoist (API token from Todoist Settings -> Integrations -> Developer).
   # Empty token = off. Project: where new tasks go (created if missing); empty = "InkBridge".
   # Sections: one section per notebook in that project.
@@ -140,7 +116,25 @@ schema:
   # the tablet on this day at this hour (local time). Pen marks on it close the originals.
   weekly_day: list(off|monday|tuesday|wednesday|thursday|friday|saturday|sunday)?
   weekly_hour: int(0,23)?
+  # Advanced: no default above, every type ends in "?".
+  exclude:
+    - str?
+  keyword: str?
+  modified_after: str?
+  split:
+    - str?
+  page_limit: int(0,10000)?
+  transcriber: list(auto|claude|native|off)?
+  # Add the "Writing preferences" page in Notion (next to Synced pages) to Claude's prompts.
+  preferences: bool?
+  clean_quiet_minutes: int(1,1440)?
+  clean_line_rules: int(1,2)?
+  # Keep the original page and add the clean one right after it.
+  clean_keep_original: bool?
+  # A webhook URL is a secret: anyone who has it can trigger the automation.
+  notify_url: password?
   # Web UI without HA's login, through the host port (off: sidebar only).
-  lan_access: bool
+  lan_access: bool?
   allowed_hosts:
-    - str
+    - str?
+  dev_replay: bool?

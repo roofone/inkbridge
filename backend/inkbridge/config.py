@@ -20,6 +20,38 @@ DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sun
 HA_OPTIONS_FILE = "/data/options.json"
 
 
+# Options the HA app hides until they are set, and what each does when unset. They have no default
+# in inkbridge/config.yaml, so a saved value equal to one of these can be cleared to hide it.
+ADVANCED_DEFAULTS = {
+    "exclude": [],
+    "keyword": "",
+    "modified_after": "",
+    "split": [],
+    "page_limit": 25,  # set in the Dockerfile
+    "transcriber": "auto",
+    "preferences": True,
+    "clean_quiet_minutes": 10,
+    "clean_line_rules": 1,
+    "clean_keep_original": False,
+    "notify_url": "",
+    "lan_access": False,
+    "allowed_hosts": [],
+    "dev_replay": False,
+}
+
+
+def advanced_options() -> dict[str, list[str]]:
+    """Names (never values) of the advanced HA options that are saved: changed, or at default."""
+    p = Path(os.getenv("INKBRIDGE_OPTIONS_FILE", HA_OPTIONS_FILE))
+    saved = json.loads(p.read_text()) if p.is_file() else {}
+    out: dict[str, list[str]] = {"changed": [], "at_default": []}
+    for name, default in ADVANCED_DEFAULTS.items():
+        if name in saved:
+            same = saved[name] == default or (saved[name] is None and not default)
+            out["at_default" if same else "changed"].append(name)
+    return out
+
+
 def _injected_placeholder() -> str | None:
     return PROXY_PLACEHOLDER if os.getenv("INKBRIDGE_NOTION_AUTH_INJECTED") == "1" else None
 

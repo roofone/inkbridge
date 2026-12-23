@@ -144,7 +144,12 @@ If anything goes wrong, stop the new app and start the old one: it is untouched 
 
 ## 4. Configure and start
 
-On the app's **Configuration** tab:
+On the app's **Configuration** tab, each option shows a plain name and a short explanation. The
+tables here use the option's key, which is what **⋮ → Edit in YAML** shows. Advanced options
+(`exclude`, `keyword`, `modified_after`, `split`, `page_limit`, `transcriber`, `preferences`,
+`clean_quiet_minutes`, `clean_line_rules`, `clean_keep_original`, `notify_url`, `lan_access`,
+`allowed_hosts`, `dev_replay`) stay hidden until set: turn on **Show unused optional configuration
+options** below the form.
 
 | Option | Value |
 | --- | --- |
