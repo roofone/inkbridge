@@ -71,6 +71,10 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   reads their ink (`mark.read_filed`) when the notebook's md5 changes
 - Todoist (opt-in, ADR 0009): `adapters/todoist.py` (REST v1 client), `sync/todoist.py` (Tasks
   rows → Todoist tasks, completion both ways; runs after annotations when `todoist_token` is set)
+- Weekly review (opt-in, ADR 0017, options `weekly_day`, `weekly_hour`): `sync/weekly.py` (make
+  the page before sending; after annotations, carry ticks, strikes, renames and new actions
+  back to the originals), `adapters/notion/weekly.py`; state tables `weekly_pages`,
+  `weekly_items`. The outbox sends it once, always as a PDF (`extra`)
 - `fonts/handwriting.py` handwriting font: tablet writing sheets (one box per character) and
   `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet.
   Options `handwriting` + `handwriting_font` (Drive file, read by the service account) set

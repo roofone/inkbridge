@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.22.0
+
+- Weekly review page (option `weekly_day`, off by default; `weekly_hour`). Once a week,
+  InkBridge gathers every open action, question and follow-up, plus the last seven days'
+  decisions, by notebook, on a page under "Weekly reviews" in Notion and sends it to the
+  tablet as a PDF. Ticking or crossing out a line closes the original; corrected wording of
+  an action renames its task; writing on the blank lines makes new tasks.
+- New "Leave out of weekly review" box in the Notebooks database.
+- Sent PDFs: an empty checkbox prints as a line to write on, and a heading no longer sits
+  alone at the foot of a page above a checkbox list.
+
 ## 0.21.2
 
 - `POST /redo` also retries a page whose clean-up failed (say, one word read as

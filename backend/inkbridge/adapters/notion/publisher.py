@@ -74,6 +74,7 @@ TASK_SCHEMA = {
 }
 
 SPLIT_COLUMN = "Split by heading"
+SKIP_WEEKLY_COLUMN = "Leave out of weekly review"
 
 # Views of a notebook's pages shown in the body of its Notebooks row, so the pages can be
 # browsed like sub-pages: a list in page order, and the scans as a gallery.
@@ -86,6 +87,8 @@ NOTEBOOK_SCHEMA = {
     "Path": {"rich_text": {}},
     # Ticked by the owner: publish this notebook as one record per marked heading.
     SPLIT_COLUMN: {"checkbox": {}},
+    # Ticked by the owner: this notebook's items stay off the weekly review page (ADR 0017).
+    SKIP_WEEKLY_COLUMN: {"checkbox": {}},
 }
 
 
@@ -283,7 +286,7 @@ class NotionPublisher:
 
     # --- tasks (one row per checkbox) -------------------------------------------------
     def create_task(
-        self, task_id: str, text: str, done: bool, source_page: str, notebook_name: str
+        self, task_id: str, text: str, done: bool, source_page: str | None, notebook_name: str
     ) -> str | None:
         """Create the checkbox's row, or find it again by Task ID. None if no Tasks database."""
         if not self.tasks_data_source_id:
@@ -306,13 +309,20 @@ class NotionPublisher:
                 "Done": {"checkbox": done},
                 "Task ID": _text(task_id),
                 "Notebook": {"select": {"name": _option(notebook_name) or "Untitled"}},
-                TASK_SOURCE: {"relation": [{"id": source_page}]},
+                **({TASK_SOURCE: {"relation": [{"id": source_page}]}} if source_page else {}),
             },
         )
         return created["id"]
 
     def set_task_done(self, task_page_id: str, done: bool) -> None:
         self.client.pages.update(page_id=task_page_id, properties={"Done": {"checkbox": done}})
+
+    def set_task_title(self, task_page_id: str, text: str) -> None:
+        self.client.pages.update(
+            page_id=task_page_id,
+            properties={self._tasks_title: {"title": [
+                {"type": "text", "text": {"content": text[:2000] or "(task)"}}]}},
+        )
 
     def set_task_link(self, task_page_id: str, url: str) -> None:
         self.client.pages.update(page_id=task_page_id, properties={"Todoist": {"url": url}})

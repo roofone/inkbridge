@@ -144,6 +144,7 @@ def status() -> dict:
         "send_to_supernote": _send_status(st, meta),
         "annotations": _marks_status(st, meta),
         "todoist": _todoist_status(meta),
+        "weekly_review": _weekly_status(st, meta),
         "clean_up": _clean_status(st, meta),
     }
 
@@ -163,6 +164,23 @@ def _clean_status(st: StateStore, meta: dict) -> dict:
         "last_errors": (meta.get("clean_last_errors") or "").splitlines(),
         "pages": st.cleanup_counts(),
         "undos": st.undo_counts(),
+    }
+
+
+def _weekly_status(st: StateStore, meta: dict) -> dict:
+    s = Settings.from_env()
+    if not s.weekly_enabled:
+        return {"enabled": False}
+    pages = st.weekly_pages(1)
+    sent = st.get_sent(pages[0]["page_id"]) if pages else None
+    return {
+        "enabled": True,
+        "every": f"{s.weekly_day} {s.weekly_hour:02d}:00",
+        "last_made_at": meta.get("weekly_made_at"),
+        "latest": pages[0]["title"] if pages else None,
+        "on_tablet": bool(sent and sent.drive_file_id),
+        "last_errors": [e for k in ("create", "collect")
+                        for e in (meta.get(f"weekly_{k}_errors") or "").splitlines()],
     }
 
 
@@ -309,6 +327,17 @@ def todoist() -> dict:
     if not s.todoist_enabled:
         raise HTTPException(400, "set todoist_token first")
     return asdict(build_todoist(s, _state()).run())
+
+
+@app.post("/weekly")
+def weekly() -> dict:
+    """Make a weekly review page now; the next poll sends it to the tablet."""
+    from inkbridge.runtime import build_weekly
+
+    s = Settings.from_env()
+    if not s.weekly_enabled:
+        raise HTTPException(400, "set weekly_day first")
+    return asdict(build_weekly(s, _state()).create(force=True))
 
 
 # --- connecting Google Drive for writing (one time) ---------------------------------
