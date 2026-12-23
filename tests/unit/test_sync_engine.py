@@ -344,6 +344,18 @@ def test_existing_pages_are_reformatted_once(source_dir, publisher, transcriber)
     assert publisher.calls.count("reformat") == 1
 
 
+def test_existing_untitled_pages_are_named_once(source_dir, publisher, transcriber):
+    engine = _engine(source_dir, publisher, transcriber)
+    engine.run()
+    assert "name" not in publisher.calls
+    engine.state.set_meta(title_version=None)
+    publisher.user_edits(next(iter(publisher.pages)))  # edited in Notion: must be left alone
+
+    engine.run()
+    engine.run()
+    assert publisher.calls.count("name") == 1
+
+
 # --- notebooks split into one record per marked heading ----------------------------
 
 
