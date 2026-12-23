@@ -14,6 +14,15 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
+  tablet-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm test
+        working-directory: tablet-plugin
   version:
     # Home Assistant only offers an update when the app's version changes.
     if: github.event_name == 'pull_request'

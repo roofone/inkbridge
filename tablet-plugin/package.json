@@ -1,0 +1,28 @@
+{
+  "name": "InkBridgeButtons",
+  "version": "0.1.0",
+  "description": "Toolbar buttons that mark a page for InkBridge to clean up or restructure",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "bash buildPlugin.sh"
+  },
+  "dependencies": {
+    "react": "19.0.0",
+    "react-native": "0.79.2",
+    "sn-plugin-lib": "0.2.3"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/preset-env": "^7.25.3",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "18.0.0",
+    "@react-native-community/cli-platform-android": "18.0.0",
+    "@react-native/babel-preset": "0.79.2",
+    "@react-native/metro-config": "0.79.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
