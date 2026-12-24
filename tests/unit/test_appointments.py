@@ -158,6 +158,9 @@ def test_failures_retry_but_a_nonsense_reply_does_not(state):
     assert s.run().errors == 1
     s.run()
     assert len(reader.calls) == 2
+    s.run()
+    assert len(reader.calls) == 2  # failing still: tried less and less often
+    s.backoff.clock = lambda: float("inf")
     reader.found = [Appointment("X", "not a date")]
     assert s.run().errors == 1
     assert s.run().errors == 0

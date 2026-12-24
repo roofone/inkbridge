@@ -7,7 +7,9 @@ requests from anywhere else are refused unless `lan_access` is on. See `gate` be
 
 from __future__ import annotations
 
+import json
 import logging
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 
@@ -16,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from inkbridge.config import Settings, advanced_options
 from inkbridge.storage.state import StateStore
+from inkbridge.sync.lock import PASS
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +94,17 @@ def _base(request: Request) -> str:
     return ""
 
 
+@contextmanager
+def _alone():
+    """Wait for a check that is under way, so two passes never write the same thing."""
+    if not PASS.acquire(timeout=40):
+        raise HTTPException(409, "InkBridge is in the middle of a check: try again in a minute")
+    try:
+        yield
+    finally:
+        PASS.release()
+
+
 def _state() -> StateStore:
     return StateStore(Settings.from_env().db_path)
 
@@ -113,13 +127,17 @@ def index(request: Request):
 
 @app.get("/health")
 def health():
-    """503 when the watcher hasn't completed a poll in 3 intervals (or 10 minutes)."""
-    meta = _state().get_meta()
+    """503 when the watcher has done nothing for 3 intervals (or half an hour): no poll
+    finished and no page read, written or cleaned. Home Assistant restarts the app then, so a
+    long first sync must not look like a hang."""
+    st = _state()
+    meta = st.get_meta()
     if "last_poll_at" not in meta:
         return {"ok": True}  # not running as a watcher
-    limit = max(600, 3 * int(meta.get("poll_seconds") or 1800))
+    limit = max(1800, 3 * int(meta.get("poll_seconds") or 1800))
     age = _age(meta.get("last_ok_at"))
-    if age is None or age > limit:
+    busy = _age(st.last_progress())
+    if (age is None or age > limit) and (busy is None or busy > limit):
         return JSONResponse(
             {"ok": False, "last_ok_at": meta.get("last_ok_at"), "error": meta.get("last_poll_error")},
             status_code=503,
@@ -137,9 +155,10 @@ def status() -> dict:
         "last_poll_error": meta.get("last_poll_error"),
         "pages_synced": st.count_pages(),
         "failing_files": st.failing_files(),
+        "conflict_copies": json.loads(meta.get("conflict_copies") or "[]"),
         "recent_errors": st.recent_errors(10),
         "recent_runs": [
-            r for r in st.recent_runs(50) if r["created"] or r["updated"] or r["errors"]
+            r for r in st.recent_runs(1500) if r["created"] or r["updated"] or r["errors"]
         ][:10],
         "send_to_supernote": _send_status(st, meta),
         "annotations": _marks_status(st, meta),
@@ -185,8 +204,6 @@ def _calendar_status(st: StateStore, meta: dict) -> dict:
 
 
 def _notes_status(st: StateStore, meta: dict) -> dict:
-    import json
-
     if not Settings.from_env().notes_enabled:
         return {"enabled": False}
     return {
@@ -273,7 +290,8 @@ def send() -> dict:
     s = Settings.from_env()
     if not s.send_enabled:
         raise HTTPException(400, "set send_databases or send_inbox_page first")
-    return asdict(build_outbox(s, _state()).run())
+    with _alone():
+        return asdict(build_outbox(s, _state()).run())
 
 
 @app.post("/annotations")
@@ -284,7 +302,8 @@ def annotations() -> dict:
     s = Settings.from_env()
     if not s.annotations_enabled:
         raise HTTPException(400, "annotations need sending set up and the service account key")
-    return asdict(build_annotations(s, _state()).run())
+    with _alone():
+        return asdict(build_annotations(s, _state()).run())
 
 
 async def _replay_appointments(s: Settings, record: str, text: str | None, known) -> dict:
@@ -417,7 +436,8 @@ def appointments() -> dict:
     s = Settings.from_env()
     if not s.appointments_enabled:
         raise HTTPException(400, "set calendar_id and anthropic_api_key first")
-    return asdict(build_appointments(s, _state()).run())
+    with _alone():
+        return asdict(build_appointments(s, _state()).run())
 
 
 @app.post("/notes")
@@ -428,7 +448,8 @@ def notes() -> dict:
     s = Settings.from_env()
     if not s.notes_enabled:
         raise HTTPException(400, "set anthropic_api_key first")
-    return asdict(build_notes(s, _state()).run())
+    with _alone():
+        return asdict(build_notes(s, _state()).run())
 
 
 @app.post("/todoist")
@@ -440,7 +461,8 @@ def todoist(backlog: bool = False) -> dict:
     s = Settings.from_env()
     if not s.todoist_enabled:
         raise HTTPException(400, "set todoist_token first")
-    return asdict(build_todoist(s, _state()).run(backlog=backlog))
+    with _alone():
+        return asdict(build_todoist(s, _state()).run(backlog=backlog))
 
 
 @app.post("/weekly")
@@ -451,7 +473,8 @@ def weekly() -> dict:
     s = Settings.from_env()
     if not s.weekly_enabled:
         raise HTTPException(400, "set weekly_day first")
-    return asdict(build_weekly(s, _state()).create(force=True))
+    with _alone():
+        return asdict(build_weekly(s, _state()).create(force=True))
 
 
 # --- connecting Google Drive for writing (one time) ---------------------------------
@@ -470,7 +493,6 @@ def _html(body: str, status: int = 200, title: str = "Google Drive for sending")
 @app.get("/drive", response_class=HTMLResponse)
 def drive(request: Request, reconnect: bool = False):
     import html
-    import json
 
     from inkbridge.adapters.gdrive.writer import (
         TokenStore,
@@ -547,7 +569,6 @@ async def drive_finish(request: Request):
 
 def _drive_finish(url: str, b: str) -> HTMLResponse:
     import html
-    import json
 
     from inkbridge.adapters.gdrive.writer import (
         TokenStore,
@@ -613,4 +634,5 @@ def sync() -> dict:
     s = Settings.from_env()
     if problems := s.problems():
         raise HTTPException(400, "; ".join(problems))
-    return asdict(build_engine(s).run())
+    with _alone():
+        return asdict(build_engine(s).run())

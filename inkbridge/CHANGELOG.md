@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.28.2
+
+Fixes from a review of the whole app.
+
+Clean up, Restructure and undo:
+- A page whose Clean up or Restructure box you ticked updates in Notion again afterwards. The tick
+  counted as your edit, so InkBridge left the record alone from then on.
+- A request that can't be done is unticked, with the reason in the log. It used to be tried, and
+  paid for, at every check.
+- When Claude or Notion is busy, the request waits and is tried again less and less often.
+- New handwriting on a record you edited in Notion is read before the page is rewritten. Clean up
+  could write the older text over it.
+- A reply from Claude that is cut short never replaces a page, and a garbled one is asked for again.
+- Undo works after a page moves to another notebook, and puts stars back.
+- Clean up works again in a notebook that is no longer split by heading.
+
+Notion and tasks:
+- A checkbox that is read a little differently after a change keeps its Tasks row and Todoist task,
+  instead of getting a second one.
+- An update that fails partway is finished at the next check, not mistaken for your edit.
+- Deleting a Tasks row no longer stops the rest of its page. "Check words" can be any length.
+- Pen edits aren't made twice when Notion fails partway through.
+
+Files and the app:
+- Copies the tablet makes when a sync conflicts (`_CONFLICT_` in the name) aren't synced as a second
+  notebook. They are listed on the status page data as `conflict_copies`.
+- A notebook deleted or replaced on Drive stops being reported as failing.
+- A long check no longer looks like a hang, which made Home Assistant restart the app. Two checks
+  never run at once, and an unexpected error no longer stops the checks.
+- The log leaves out web requests, some of which held private links. Old history is dropped.
+
 ## 0.28.1
 
 - Clean up works on pages with an underlined line. It used to stop with an error, and tried the

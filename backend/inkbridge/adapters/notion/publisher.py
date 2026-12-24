@@ -190,7 +190,38 @@ def notion_url(page_id: str) -> str:
 
 
 def _text(value: str) -> dict:
-    return {"rich_text": [{"type": "text", "text": {"content": value}}]}
+    return {"rich_text": [{"type": "text", "text": {"content": value[:2000]}}]}
+
+
+def _plain_runs(runs: list[dict] | None) -> str:
+    return "".join(r.get("plain_text") or (r.get("text") or {}).get("content", "")
+                   for r in runs or [])
+
+
+def _shown(block: dict) -> tuple | None:
+    """What a block says and how it looks, for telling whether it was edited. None for one that
+    InkBridge doesn't write (a link, a colour, something nested)."""
+    kind = block["type"]
+    if kind in ("divider", "image"):
+        return (kind,)
+    body = block.get(kind) or {}
+    if block.get("has_children") or body.get("color", "default") != "default":
+        return None
+    looks: list[tuple[str, frozenset]] = []
+    for r in body.get("rich_text") or []:
+        marks = r.get("annotations") or {}
+        if (r.get("text") or {}).get("link") or r.get("href") \
+                or marks.get("color", "default") != "default":
+            return None
+        style = frozenset(k for k, v in marks.items() if v is True)
+        looks += [(c, style) for c in _plain_runs([r])]
+    return kind, tuple(looks), bool(body.get("checked"))
+
+
+def _is_gone(exc: Exception) -> bool:
+    """Whether a write failed because the row is deleted or in Notion's trash."""
+    return getattr(exc, "status", None) == 404 or (
+        getattr(exc, "status", None) == 400 and "archived" in str(exc).lower())
 
 
 class NotionPublisher:
@@ -356,15 +387,41 @@ class NotionPublisher:
         )
         return created["id"]
 
+    def _update_task(self, task_page_id: str, properties: dict) -> None:
+        """Change a Tasks row. One the owner deleted stays deleted, and stops nothing else."""
+        try:
+            self.client.pages.update(page_id=task_page_id, properties=properties)
+        except Exception as exc:
+            if not _is_gone(exc):
+                raise
+            log.info("Tasks row %s was deleted in Notion; left alone", task_page_id)
+
     def set_task_done(self, task_page_id: str, done: bool) -> None:
-        self.client.pages.update(page_id=task_page_id, properties={"Done": {"checkbox": done}})
+        self._update_task(task_page_id, {"Done": {"checkbox": done}})
 
     def set_task_title(self, task_page_id: str, text: str) -> None:
-        self.client.pages.update(
-            page_id=task_page_id,
-            properties={self._tasks_title: {"title": [
-                {"type": "text", "text": {"content": text[:2000] or "(task)"}}]}},
-        )
+        self._update_task(task_page_id, {self._tasks_title: {"title": [
+            {"type": "text", "text": {"content": text[:2000] or "(task)"}}]}})
+
+    def task_state(self, task_page_id: str) -> tuple[str, bool] | None:
+        """(words, done) of a Tasks row as it is in Notion, or None when it was deleted."""
+        try:
+            page = self.client.pages.retrieve(page_id=task_page_id)
+        except Exception as exc:
+            if _is_gone(exc):
+                return None
+            raise
+        if page.get("in_trash") or page.get("archived"):
+            return None
+        props = page["properties"]
+        return (_plain_runs(props[self._tasks_title]["title"]),
+                bool((props.get("Done") or {}).get("checkbox")))
+
+    def reword_task(self, task_page_id: str, task_id: str, text: str | None) -> None:
+        """The row's checkbox reads differently now. `text`: its new title, None to keep it."""
+        title = {self._tasks_title: {"title": [
+            {"type": "text", "text": {"content": text[:2000]}}]}} if text else {}
+        self._update_task(task_page_id, {"Task ID": _text(task_id), **title})
 
     def set_task_link(self, task_page_id: str, url: str) -> None:
         self.client.pages.update(page_id=task_page_id, properties={"Todoist": {"url": url}})
@@ -571,6 +628,41 @@ class NotionPublisher:
 
     def last_edited(self, notion_page_id: str) -> str:
         return self.client.pages.retrieve(page_id=notion_page_id)["last_edited_time"]
+
+    def unedited(self, notion_page_id: str, page: PageRecord, markdown: str) -> bool:
+        """Whether a record still reads as InkBridge wrote it from `markdown`, though Notion says
+        it was edited: ticking a box counts as an edit there. `page`: the page as it is now."""
+        from inkbridge.adapters.notion.notes import is_notes
+
+        transcript = Transcript(markdown, "")
+        props = self.client.pages.retrieve(page_id=notion_page_id)["properties"]
+        title = _plain_runs(props[self.title_prop]["title"])
+        named = transcript.title or first_line_title(markdown.splitlines())
+        if title != named[:200] if named else not _NUMBERED.search(title):
+            return False
+        margin = transcript.margin_items
+        columns = {col: "\n".join(margin[kind]) for kind, col in MARGIN_COLUMNS.items()}
+        columns["Highlights"] = "\n".join(transcript.highlights)
+        if any(_plain_runs((props.get(c) or {}).get("rich_text")) != v[:2000]
+               for c, v in columns.items()):
+            return False
+        # A tag the tablet doesn't have was added in Notion: writing the page would drop it.
+        tags = {o["name"] for o in (props.get("Keywords") or {}).get("multi_select") or []}
+        if not tags <= set(map(_option, page.keywords)):
+            return False
+        if (props.get("Starred") or {}).get("checkbox") and not page.starred:
+            return False
+        blocks: list[dict] = []
+        cursor = None
+        while True:
+            more = {"start_cursor": cursor} if cursor else {}
+            res = self.client.blocks.children.list(block_id=notion_page_id, page_size=100, **more)
+            blocks += [b for b in res["results"] if not is_notes(b)]
+            if not res.get("has_more"):
+                break
+            cursor = res["next_cursor"]
+        wrote = [_shown(b) for b in self._children(page, transcript, "scan")]
+        return [_shown(b) for b in blocks] == wrote
 
     # --- clean-up (ADR 0013) ------------------------------------------------------
     def clean_requests(self) -> list[str]:

@@ -729,6 +729,7 @@ view it with `ssh -L 8765:localhost:8765 <host>` and open `http://localhost:8765
 | Notion `401 unauthorized` | Wrong or revoked Notion token. |
 | Notion `404 object_not_found` | The database isn't connected to the integration. |
 | `conflict` events | Someone edited that Notion page after InkBridge wrote it; InkBridge leaves it alone. |
+| `conflict-copy` events | The tablet's sync conflicted and left a `<name>_CONFLICT_<time>.note` beside the notebook. InkBridge skips the copy. Take what you need from it on the tablet, then delete it. |
 | `Send to Supernote: Google Drive isn't connected yet` | Do section 8.4. |
 | `Send to Supernote: Google Drive access was revoked or expired` | The OAuth app is still in Testing (8.1.3), or you removed its access. Publish it, then open InkBridge in the sidebar → Google Drive → **Connect again**. |
 | `Send to Supernote: Notion database …: 404` | Connect the integration to that database (8.2). |

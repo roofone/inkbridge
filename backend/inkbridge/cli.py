@@ -374,6 +374,8 @@ def _drive_connect(args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    # One line per request would bury the rest, and some addresses hold signed file links.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("fontTools").setLevel(logging.WARNING)  # chatty during PDF rendering
     ap = argparse.ArgumentParser(prog="inkbridge")
     sub = ap.add_subparsers(dest="cmd", required=True)
