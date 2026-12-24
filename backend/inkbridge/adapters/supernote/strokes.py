@@ -14,7 +14,9 @@ github.com/philips/supernote-typescript `plans/vector-format-spec.md`):
       0x64  i32 x0, y0, x_mid, y_mid, x1, y1  bounding box in page pixels
       0x7c  u32 26, u32 21632, u32 16224     stroke space (Manta portrait)
       0x88  "superNoteNote" in a 52-byte field
-      0xd4  u32 n, n x (i32 y, i32 x) points in stroke space (y down, x from the right)
+      0xd0  u32 k, k x 24 bytes: areas closed to the pen while it was drawn (toolbars and open
+            menus: x, y, width, height, two zeros). Usually none
+      then  u32 n, n x (i32 y, i32 x) points in stroke space (y down, x from the right)
             u32 n, n x u16 pressure; u32 n, n x u32 tilt; u32 n, n x u8 flags
       then  74 bytes: i32 status at +8 (0 drawn; -99 erased, -16 deleted, -3 moved, ...),
             u32 sequence number at +16
@@ -80,11 +82,21 @@ class Stroke:
         x0, y0, _, _, x1, y1 = struct.unpack_from("<6i", self.raw, 0x64)
         return x0, y0, x1, y1
 
+    @property
+    def _points_at(self) -> int:
+        """Where the point count is: after the list of areas closed to the pen."""
+        areas = struct.unpack_from("<I", self.raw, 0xD0)[0]
+        at = 0xD4 + 24 * areas
+        if at + 4 > len(self.raw):
+            raise StrokeFormatError(f"{areas} closed areas don't fit the stroke record")
+        return at
+
     def _offsets(self) -> tuple[int, int]:
         """(start of the 74-byte block after the per-point arrays, start of the rings)."""
         r = self.raw
-        n = struct.unpack_from("<I", r, 0xD4)[0]
-        p = 0xD8 + 8 * n
+        at = self._points_at
+        n = struct.unpack_from("<I", r, at)[0]
+        p = at + 4 + 8 * n
         for width in (2, 4, 1):  # pressure, tilt, flags
             count = struct.unpack_from("<I", r, p)[0]
             if count != n:
@@ -101,10 +113,11 @@ class Stroke:
     def moved(self, dx: float, dy: float) -> Stroke:
         """The same stroke shifted by (dx, dy) page pixels: points, box and outline."""
         r = bytearray(self.raw)
-        n = struct.unpack_from("<I", r, 0xD4)[0]
+        at = self._points_at
+        n = struct.unpack_from("<I", r, at)[0]
         for i in range(n):
-            y, x = struct.unpack_from("<2i", r, 0xD8 + 8 * i)
-            struct.pack_into("<2i", r, 0xD8 + 8 * i, round(y + dy * SCALE), round(x - dx * SCALE))
+            y, x = struct.unpack_from("<2i", r, at + 4 + 8 * i)
+            struct.pack_into("<2i", r, at + 4 + 8 * i, round(y + dy * SCALE), round(x - dx * SCALE))
         box = list(struct.unpack_from("<6i", r, 0x64))
         struct.pack_into("<6i", r, 0x64,
                          *[round(v + (dx if k % 2 == 0 else dy)) for k, v in enumerate(box)])
@@ -133,10 +146,11 @@ class Stroke:
     @property
     def points(self) -> list[tuple[float, float]]:
         """Centre line in page pixels."""
-        n = struct.unpack_from("<I", self.raw, 0xD4)[0]
+        at = self._points_at
+        n = struct.unpack_from("<I", self.raw, at)[0]
         out = []
         for i in range(n):
-            y, x = struct.unpack_from("<2i", self.raw, 0xD8 + 8 * i)
+            y, x = struct.unpack_from("<2i", self.raw, at + 4 + 8 * i)
             out.append(((SPACE_W - x) / SCALE, y / SCALE))
         return out
 

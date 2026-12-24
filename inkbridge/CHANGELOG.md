@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.27.2
+
+- Clean up works on pages with ink written while a toolbar or menu was open on the tablet. It
+  used to refuse them ("ink in a form InkBridge can't read yet").
+
 ## 0.27.1
 
 - Claude's notes: a question of public fact is looked up on the web wherever it stands, also in

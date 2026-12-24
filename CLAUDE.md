@@ -108,6 +108,9 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   Development: option `dev_replay` turns on `POST /replay` (`sync/replay.py`), which re-runs a record's clean-up on its archived original in memory and writes nothing.
   Trigger: circled c bottom-right (transcriber ends with `[clean up]`) or the record's
   "Clean up" box; original zipped into the "Original" column first. Needs full `drive` OAuth (asked for on /drive only while `clean_up` is on)
+- `tablet-plugin/` Supernote plugin (React Native, JS only, trial): toolbar buttons that draw the
+  circled c / r on the open page. Not part of the app image, so no version bump. Tests:
+  `npm test` there
 - `config.py` settings from env, overridden by HA options in `/data/options.json`
 
 Page identity is the tablet's `FILE_ID` + `PAGEID`. A page is re-transcribed only when its

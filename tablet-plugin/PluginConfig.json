@@ -1,0 +1,11 @@
+{
+  "name": "InkBridge buttons",
+  "desc": "Marks the open page for InkBridge to clean up or restructure",
+  "iconPath": "assets/clean.png",
+  "versionName": "0.1.0",
+  "versionCode": "1",
+  "pluginID": "inkbridgebuttons",
+  "pluginKey": "InkBridgeButtons",
+  "jsMainPath": "index",
+  "uses-permissions": ["plugin.permission.FILE:WRITE"]
+}
