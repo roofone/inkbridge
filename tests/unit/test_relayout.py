@@ -4,6 +4,7 @@ writing each line where it was. Synthetic strokes and a stock font only."""
 import io
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from inkbridge.adapters.supernote import strokes as S
@@ -287,7 +288,8 @@ def _flat(x0, x1, y, seq):
     return S.make_stroke(pts, ring, 4, seq)
 
 
-def test_an_underline_is_redrawn_under_the_new_words():
+@pytest.mark.parametrize("tidy", [False, True])
+def test_an_underline_is_redrawn_under_the_new_words(tidy):
     words = _word_strokes("Title", 300, 300, 120)
     line = [_flat(290, 1000, 430, 300)]  # far wider than the redrawn word will be
     strokes = words + line
@@ -299,7 +301,7 @@ def test_an_underline_is_redrawn_under_the_new_words():
         {"ids": [under], "kind": "drawing"},
     ])
     items = R.read_layout(strokes, scan, "Title", lab)
-    new, page = R.relayout(strokes, items, FONT, scan, tidy=False)
+    new, page = R.relayout(strokes, items, FONT, scan, tidy=tidy)
     assert line[0].raw not in {s.raw for s in new}  # the hand-drawn line is replaced
     ink = np.array(page) < 128
     cols = np.nonzero(ink.any(axis=0))[0]

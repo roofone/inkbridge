@@ -467,6 +467,20 @@ def test_undo_puts_an_in_place_page_back_from_the_archive(publisher):
     assert after.pages[1].totalpath == before.pages[1].totalpath
 
 
+def test_a_crash_fails_the_page_once(publisher, monkeypatch):
+    drive = DriveNotebooks(_notebook(1))
+    state, _ = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+
+    def crash(*a, **k):
+        raise TypeError("boom")
+
+    monkeypatch.setattr(p, "_write", crash)
+    out = p.run()
+    assert out.failed == 1 and "boom" in out.messages[0]
+    assert state.pending_cleanups() == [] and not drive.writes  # not tried at every poll
+
+
 def test_undo_without_a_clean_up_fails_cleanly(publisher):
     drive = DriveNotebooks(_notebook(1))
     state, _ = _setup(publisher, drive)

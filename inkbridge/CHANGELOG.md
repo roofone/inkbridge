@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.29.0
+## 0.30.0
 
 - Claude's notes on the tablet too: a page with the circled ? gets them in its empty space, in
   your handwriting font, under a "Claude's notes" heading. Pages that already asked get theirs
@@ -8,6 +8,11 @@
   when it reads the page. No room on the page: they stay in Notion. Needs Clean-up on, with its
   font and full Drive access. Notebooks you ticked keep their notes in Notion only, so InkBridge
   doesn't write to a notebook you may be writing in.
+
+## 0.28.1
+
+- Clean up works on pages with an underlined line. It used to stop with an error, and tried the
+  page again at every check. An unexpected error now fails that page alone, once, with a note.
 
 ## 0.28.0
 
