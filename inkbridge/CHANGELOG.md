@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.28.1
+
+- Clean up works on pages with an underlined line. It used to stop with an error, and tried the
+  page again at every check. An unexpected error now fails that page alone, once, with a note.
+
 ## 0.28.0
 
 - Clean up and Restructure write " [?]" after the words Claude wasn't sure of, as in Notion.
