@@ -12,10 +12,13 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
 - **Never modify a native `.note` notebook**, except pages the owner marks for clean-up
   (ADR 0013). Sources are read-only: Drive uses the `drive.readonly` scope, local files are
   opened `rb`, and a test asserts bytes and mtime are unchanged after a sync. Keep it that way.
-  Only `sync/cleanup.py` writes a notebook, only with `clean_up` on, only marked pages, and
+  Only `sync/cleanup.py` (and the additions below) writes a notebook, only with `clean_up` on, only marked pages, and
   only after archiving the original in Notion and passing its freshness and rewrite checks. Phase 3 writes to Drive only through OAuth
   `drive.file` (InkBridge's own folder and PDFs), and never replaces a PDF that has a `.mark`
   annotation file (ADR 0007).
+  Claude's notes (ADR 0018) are added as extra ink to pages with the circled ?, through
+  `adapters/supernote/notes_ink.py` (verifies the owner's ink is unchanged) and
+  `sync/tablet_notes.py` (quiet file, md5 recheck, Drive revision pinned first).
   Filing into notebooks (ADR 0014, option `send_to_notebooks`) only appends pages at the end
   of a notebook, through `adapters/supernote/append.py` (verifies every existing page is
   unchanged) and `sync/filing.py` (quiet file, md5 recheck, Drive revision pinned first).
@@ -27,7 +30,8 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
   owner finds exceptions by reading, not in the database (ADR 0015). Every change stores how
   to revert it; Undo reverts only if the block still reads as InkBridge left it (ADR 0012).
 - **On conflict, propose, don't overwrite.** If a Notion page was edited after InkBridge wrote
-  it (`last_edited_time` check in the publisher), leave it alone and log a `conflict` event.
+  it (`last_edited_time`, then `publisher.unedited`, since ticking a box moves that time too),
+  leave it alone and log a `conflict` event.
 - **No secrets in source.** Config comes from env vars (`.env`, git-ignored) or the HA app's
   options. `.env.example` lists names only.
 - **No personal data in the repo.** The repo is public. Never commit the owner's real notebook,
@@ -54,7 +58,7 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
 - `rendering/png.py` page → PNG (uploaded as the original image)
 - `storage/state.py` SQLite state. Bump `META_VERSION` to backfill tag/link columns without re-transcribing
 - `sync/engine.py` change detection and publish; `watcher.py` poll loop + webhook alerts;
-  `retry.py` backoff; `selection.py` include/exclude/keyword rules
+  `retry.py` backoff; `lock.py` one pass at a time (watcher and POST routes); `selection.py` include/exclude/keyword rules
 - `api/app.py` FastAPI `/health`, `/status`; `cli.py` entry point (`inkbridge inspect|render|sample|notion-setup|sync|list|watch|pdf|send|annotations|todoist|drive-connect|font-sheet|font-build`)
 - Phase 3 (Notion → Supernote): `adapters/notion/reader.py` (chosen pages, block tree),
   `rendering/pdf.py` (WeasyPrint e-ink PDF + block page map), `adapters/gdrive/writer.py`
@@ -77,14 +81,18 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   (each becomes an event once; run by the watcher after the sync, before clean-up). Replay:
   `POST /replay` with `"style": "appointments"`
 - Weekly review (opt-in, ADR 0017, options `weekly_day`, `weekly_hour`): `sync/weekly.py` (make
-  the page before sending; after annotations, carry ticks, strikes, renames and new actions
-  back to the originals), `adapters/notion/weekly.py`; state tables `weekly_pages`,
-  `weekly_items`. The outbox sends it once, always as a PDF (`extra`)
+  the page before sending; the outbox sends it once, as a new notebook in the Note folder
+  (`filing.create`, never an existing one; a PDF without `send_to_notebooks`); after
+  annotations, carry ticks, strikes, renames and new actions back to the originals),
+  `adapters/notion/weekly.py`; state tables `weekly_pages`, `weekly_items`
 - Claude's notes (ADR 0018, box "Claude's notes" on a Notebooks row, or a circled ? on the page):
   `ai/notes.py` (which lines earn a note; a separate web search that sees only the question),
   `sync/notes.py` (the pass, after clean-up and before sending), `adapters/notion/notes.py` (the
   callout above the scan; `is_notes` keeps it out of everything read back from Notion); state
-  tables `note_pages`, `record_texts`. Never put notes in the saved transcript. Replay:
+  tables `note_pages`, `record_texts`. Never put notes in the saved transcript.
+  On the tablet (circled ? only, needs `clean_up`): `sync/tablet_notes.py`, `rendering/notestrokes.py`;
+  note strokes carry the pen pressure `NOTE_PRESSURE`, and `hide_notes` takes them off in
+  `parse_notebook`; `page_aliases` maps the page's new hash to its old one. Replay:
   `POST /replay` with `"style": "notes"`
 - `fonts/handwriting.py` handwriting font: tablet writing sheets (one box per character) and
   `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet.

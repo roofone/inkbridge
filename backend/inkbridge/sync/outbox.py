@@ -28,6 +28,7 @@ from inkbridge.storage.state import SentPage, StateStore
 log = logging.getLogger(__name__)
 
 FOLDER_META = "send_folder_id"
+KEPT_PDF = "PDF"  # target of a weekly review that couldn't become a notebook: don't try again
 
 
 @dataclass
@@ -88,7 +89,8 @@ class Outbox:
     ) -> None:
         """`writer` is a DriveWriter. `sa_names(folder_id)` lists the folder as the service
         account sees it (None when it can't); without it, updates always get a new file.
-        `extra()` lists more pages to send, always as PDFs (the weekly review page)."""
+        `extra()` lists more pages to send: the weekly review page, which gets a notebook of
+        its own in the Note folder when `filer` is set (else a PDF)."""
         self.reader = reader
         self.writer = writer
         self.state = state
@@ -255,11 +257,13 @@ class Outbox:
             notebook = self.filer.choose(doc, getattr(c, "notebook", None), previous,
                                          summary.messages)
         dest = notebook["rel_path"] if notebook else ""
-        notes_page = self.notes_page and not notebook  # a notebook has room to write already
+        # The weekly review goes out once, as a new notebook (ADR 0017).
+        own = self.filer is not None and c.via == "weekly"
+        notes_page = self.notes_page and not notebook and not own  # a notebook has room already
         from inkbridge.rendering.pdf import content_hash, page_html
 
         new_hash = content_hash(page_html(doc, notes_page)[0])
-        same_place = row is not None and (row.target or "") == dest and (
+        same_place = not own and row is not None and (row.target or "") == dest and (
             was_filed if dest else on_drive is not None)
         if same_place and new_hash == row.content_hash:
             self.state.save_sent(
@@ -271,11 +275,24 @@ class Outbox:
 
         pdf = self._render(doc, notes_page)
         version = (row.version if row else 0) + 1
+        if own:
+            from inkbridge.sync.filing import FilingError
+
+            try:
+                return self._file(c, doc, None, pdf, version, summary, ctx)
+            except FilingError as exc:
+                summary.messages.append(f"{doc.title}: no notebook made ({exc}); sent as a PDF")
+                dest = KEPT_PDF
+                if on_drive:  # it's on the tablet as a PDF already
+                    self.state.save_sent(replace(row, target=dest))
+                    return 1
+                if self.notes_page:
+                    pdf = self._render(doc, True)
         if notebook:
             from inkbridge.sync.filing import FilingError, Wait
 
             try:
-                return self._file(c, doc, row, notebook, pdf, version, summary, ctx)
+                return self._file(c, doc, notebook, pdf, version, summary, ctx)
             except Wait as exc:
                 summary.waiting += 1
                 summary.messages.append(f"{doc.title}: waits to go into "
@@ -317,14 +334,20 @@ class Outbox:
         log.info("sent %s as %s (v%d, %d pages)", doc.title, file_name, version, pdf.pages)
         return 1
 
-    def _file(self, c, doc, row, notebook: dict, pdf, version: int,
+    def _file(self, c, doc, notebook: dict | None, pdf, version: int,
               summary: SendSummary, ctx=None) -> int:
-        """Add the printed pages at the end of the notebook (ADR 0014)."""
+        """Add the printed pages at the end of the notebook (ADR 0014), or put them in a new
+        one when `notebook` is None."""
         from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W
 
         images = [self._render_page(pdf.pdf, n, (PAGE_W, PAGE_H))
                   for n in range(1, pdf.pages + 1)]
-        filed = self.filer.file(notebook, images)
+        if notebook:
+            filed = self.filer.file(notebook, images)
+        else:
+            filed = self.filer.create(file_stem(doc.title), images,
+                                      {"inkbridge_page": doc.page_id,
+                                       "inkbridge_version": str(version)})
         self.state.record_file(
             filed.key, doc.page_id, filed.file_name, version, pdf.content_hash,
             doc.last_edited, pdf.pages, pdf.page_map, pdf.snapshot,

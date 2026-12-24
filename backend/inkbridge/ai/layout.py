@@ -150,11 +150,29 @@ def missing_points(notes: str, restructured: str, sketched: list[str] = ()) -> l
     return out
 
 
-def _json(text: str, open_: str, close: str):
-    start, end = text.find(open_), text.rfind(close)
-    if start < 0 or end < start:
-        raise ValueError("no JSON in the reply")
-    return json.loads(text[start : end + 1])
+def _json_list(text: str) -> list:
+    """The JSON list in a reply: the longest one, when Claude wrote more than one (a first try
+    it then corrected) or brackets in the words around it."""
+    best, size, at = None, 0, 0
+    while (at := text.find("[", at)) >= 0:
+        try:
+            found, end = json.JSONDecoder().raw_decode(text, at)
+        except ValueError:
+            at += 1
+            continue
+        if end - at > size:
+            best, size = found, end - at
+        at = end
+    if best is None:
+        raise ValueError("no list in the reply")
+    return best
+
+
+def _items(text: str) -> list[dict]:
+    out = _json_list(text)
+    if not out or not all(isinstance(it, dict) for it in out):  # a list cut off inside, say
+        raise ValueError("no list of items in the reply")
+    return out
 
 
 class ClaudeLayout:
@@ -179,10 +197,14 @@ class ClaudeLayout:
         return "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
 
     def label(self, image_png: bytes, transcript: str) -> list[dict]:
-        return _json(self._ask(image_png, ITEM_PROMPT.format(transcript=transcript)), "[", "]")
+        prompt = ITEM_PROMPT.format(transcript=transcript)
+        try:
+            return _items(self._ask(image_png, prompt))
+        except ValueError:  # a garbled reply: once more
+            return _items(self._ask(image_png, prompt))
 
     def drawn(self, image_png: bytes) -> list[int]:
-        out = _json(self._ask(image_png, DRAWN_PROMPT), "[", "]")
+        out = _json_list(self._ask(image_png, DRAWN_PROMPT))
         return [n for n in out if isinstance(n, int)]
 
     def restructure(self, markdown: str, max_lines: int = 30,
@@ -205,8 +227,10 @@ class ClaudeLayout:
 
     def _restructure_once(self, prompt: str) -> str:
         response = self.client.messages.create(
-            model=self.model, max_tokens=4000,
+            model=self.model, max_tokens=8000,
             messages=[{"role": "user", "content": prompt}])
+        if getattr(response, "stop_reason", None) == "max_tokens":
+            raise ValueError("the reply was cut short")  # writing it would lose the rest
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
         text = text.strip().removeprefix("```markdown").removeprefix("```").removesuffix("```")
         if not text.strip():
@@ -222,7 +246,7 @@ class ClaudeLayout:
         )
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
         try:
-            out = _json(text, "[", "]")
+            out = _json_list(text)
         except ValueError:
             return lines
         if len(out) != len(lines) or not all(isinstance(x, str) and x.strip() for x in out):

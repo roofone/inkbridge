@@ -219,6 +219,7 @@ def build_filer(s: Settings, state):
         has_full_access=lambda: has_full_access(TokenStore(s.oauth_token_path).load()),
         matcher=matcher,
         quiet_seconds=s.clean_quiet_minutes * 60,
+        notes_folder=s.drive_folder_id if s.source == "gdrive" else None,
     )
 
 
@@ -316,7 +317,8 @@ def build_weekly(s: Settings, state):
 
     publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
     publisher.ensure_schema()
-    return Weekly(WeeklyBoard(publisher), state, s.weekly_day, s.weekly_hour, build_calendar(s))
+    return Weekly(WeeklyBoard(publisher), state, s.weekly_day, s.weekly_hour, build_calendar(s),
+                  notebooks=s.send_to_notebooks)
 
 
 def build_todoist(s: Settings, state):
@@ -367,7 +369,22 @@ def build_notes(s: Settings, state):
     reader = ClaudeNoteReader(
         api_key=s.anthropic_api_key, model=s.claude_model, preferences=build_preferences(s, state)
     )
-    return NotesPass(NotesBoard(publisher), reader, state)
+    return NotesPass(NotesBoard(publisher), reader, state, tablet=_tablet_notes(s, state))
+
+
+def _tablet_notes(s: Settings, state):
+    """Writes the notes a page asked for onto the page; None without clean-up, whose Drive
+    access it uses."""
+    if not s.clean_up:
+        return None
+    from inkbridge.adapters.gdrive.writer import TokenStore, has_full_access
+    from inkbridge.sync.tablet_notes import TabletNotes
+
+    return TabletNotes(
+        state, lambda: build_drive_writer(s),
+        lambda: has_full_access(TokenStore(s.oauth_token_path).load()),
+        s.clean_quiet_minutes * 60,
+    )
 
 
 def run_notes_replay(s: Settings, state, record_id: str, notebooks: list[str] | None = None,

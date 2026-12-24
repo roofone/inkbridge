@@ -70,6 +70,9 @@ Rules:
   A question mark in the left margin or in the writing, circled or not, is not this.
 - A word you can't read with confidence (it may be transcribed wrong): write your best reading
   followed by " [?]", e.g. "Callum [?]". Use [illegible] only when you can't guess at all.
+- A "[?]" (a question mark in square brackets) already written after a word is that same mark, from
+  an earlier reading: write it as " [?]" after the word, once. It is not a checkbox, an open
+  question or a request for notes.
 Return only the Markdown."""
 
 
@@ -189,6 +192,8 @@ class ClaudeTranscriber:
         if response.stop_reason == "refusal":
             return None
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
+        if response.stop_reason == "max_tokens":  # keep what there is, but never rewrite from it
+            text = text.rstrip() + "\n\n[illegible]"
         markdown, marks = split_marks(text.strip())
         return Transcript(markdown=markdown, source="claude", model=response.model,
                           clean_up=CLEAN_MARK in marks, undo_clean=UNDO_MARK in marks,

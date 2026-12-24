@@ -212,6 +212,11 @@ CREATE TABLE IF NOT EXISTS note_pages (
   text_hash TEXT,
   notes TEXT NOT NULL DEFAULT '[]'
 );
+-- A page's hash once Claude's notes were added to it on the tablet, and the hash it had.
+CREATE TABLE IF NOT EXISTS page_aliases (
+  page_hash TEXT PRIMARY KEY,
+  same_as TEXT NOT NULL
+);
 -- Record texts read back from Notion, for records whose transcript isn't kept here.
 CREATE TABLE IF NOT EXISTS record_texts (
   sync_key TEXT PRIMARY KEY,
@@ -226,6 +231,9 @@ CREATE TABLE IF NOT EXISTS meta (
 
 # Columns added after the first release, applied to existing state DBs on open.
 MIGRATIONS = {
+    # Claude's notes on the tablet (ADR 0018): NULL (to do) | done | failed: <why>, and the PAGEID
+    # of the page with the circled ? (a section record can span pages).
+    "note_pages": {"tablet": "TEXT", "tablet_page": "TEXT"},
     # Clean-up style (ADR 0013): layout (keep the page's layout) | restructure (reorganise).
     "cleanups": {"style": "TEXT NOT NULL DEFAULT 'layout'",
                  "retranscribe": "INTEGER NOT NULL DEFAULT 0"},
@@ -236,6 +244,7 @@ MIGRATIONS = {
     # Todoist (see sync/todoist.py). created_at is NULL for rows saved before it existed.
     "tasks": {
         "created_at": "TEXT",
+        "text": "TEXT",  # the checkbox's words, to know it again when they are read differently
         "todoist_id": "TEXT",
         "todoist_status": "TEXT",  # open | done (last state both sides agreed) | skipped | gone
     },
@@ -365,6 +374,8 @@ class StateStore:
                 tag_hash or page.meta_hash,
             ),
         )
+        # A page with a record of its own isn't kept on a section's (its notebook was split).
+        self.db.execute("DELETE FROM split_pages WHERE sync_key = ?", (page.sync_key,))
         self.db.commit()
 
     def tags_updated(
@@ -453,6 +464,7 @@ class StateStore:
 
     def delete_page(self, sync_key: str) -> None:
         self.db.execute("DELETE FROM pages WHERE sync_key = ?", (sync_key,))
+        self.db.execute("DELETE FROM split_pages WHERE section_key = ?", (sync_key,))
         self.db.commit()
 
     def moved_page(self, page) -> dict | None:
@@ -472,20 +484,24 @@ class StateStore:
         """Hand a record (and its stored transcript and task rows) to the page's new notebook.
         The tag hash is cleared so the next step rewrites the Notion columns."""
         new_key = page.sync_key
-        self.db.execute(
-            "UPDATE pages SET sync_key=?, notebook_file_id=?, notebook_rel_path=?, page_index=?,"
-            " meta_hash='' WHERE sync_key=?",
-            (new_key, page.notebook_file_id, page.notebook_rel_path, page.page_index, old_key),
-        )
-        self.db.execute("UPDATE transcripts SET sync_key=? WHERE sync_key=?", (new_key, old_key))
-        for table in ("cleanups", "page_texts", "undos", "calendar_pages", "calendar_events",
-                      "note_pages", "record_texts"):
-            self.db.execute(f"UPDATE {table} SET sync_key=? WHERE sync_key=?", (new_key, old_key))
-        self.db.execute(
-            "UPDATE tasks SET task_id = ? || substr(task_id, ?), sync_key = ? WHERE sync_key = ?",
-            (new_key, len(old_key) + 1, new_key, old_key),
-        )
-        self.db.commit()
+        with self.db:  # all of it or nothing
+            self.db.execute(
+                "UPDATE pages SET sync_key=?, notebook_file_id=?, notebook_rel_path=?,"
+                " page_index=?, meta_hash='' WHERE sync_key=?",
+                (new_key, page.notebook_file_id, page.notebook_rel_path, page.page_index, old_key),
+            )
+            for table in ("transcripts", "cleanups", "page_texts", "undos", "calendar_pages",
+                          "calendar_events", "note_pages", "record_texts"):
+                self.db.execute(f"UPDATE OR REPLACE {table} SET sync_key=? WHERE sync_key=?",
+                                (new_key, old_key))
+            for column in ("out_key", "original_key"):  # so its clean-up can still be undone
+                self.db.execute(f"UPDATE OR REPLACE cleaned SET {column}=? WHERE {column}=?",
+                                (new_key, old_key))
+            self.db.execute(
+                "UPDATE tasks SET task_id = ? || substr(task_id, ?), sync_key = ?"
+                " WHERE sync_key = ?",
+                (new_key, len(old_key) + 1, new_key, old_key),
+            )
 
     def page_files(self) -> list[tuple[str, str, str]]:
         """(sync key, notebook FILE_ID, notebook path) of every record."""
@@ -510,6 +526,7 @@ class StateStore:
         for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts", "undos",
                       "split_pages", "calendar_pages", "note_pages", "record_texts"):
             self.db.execute(f"DELETE FROM {table} WHERE sync_key = ?", (sync_key,))
+        self.db.execute("DELETE FROM split_pages WHERE section_key = ?", (sync_key,))
         self.db.commit()
 
     def keys_for_file(self, file_id: str) -> list[str]:
@@ -519,6 +536,17 @@ class StateStore:
         return [r[0] for r in rows]
 
     # --- tasks (rows in the Notion Tasks database) ------------------------------------
+    def task_texts(self, sync_key: str) -> dict[str, str | None]:
+        """task_id -> its words (None for rows from before they were kept)."""
+        return {r["task_id"]: r["text"] for r in self.db.execute(
+            "SELECT task_id, text FROM tasks WHERE sync_key = ?", (sync_key,))}
+
+    def reword_task(self, old_id: str, new_id: str, text: str) -> None:
+        """The same checkbox, read with other words: it keeps its row and Todoist task."""
+        self.db.execute("UPDATE tasks SET task_id = ?, text = ? WHERE task_id = ?",
+                        (new_id, text, old_id))
+        self.db.commit()
+
     def get_tasks(self, sync_key: str) -> dict[str, tuple[str, bool]]:
         """task_id -> (notion_page_id, done as last written from the tablet)."""
         rows = self.db.execute(
@@ -526,14 +554,17 @@ class StateStore:
         ).fetchall()
         return {r["task_id"]: (r["notion_page_id"], bool(r["done"])) for r in rows}
 
-    def save_task(self, task_id: str, sync_key: str, notion_page_id: str, done: bool) -> None:
+    def save_task(self, task_id: str, sync_key: str, notion_page_id: str, done: bool,
+                  text: str | None = None) -> None:
         now = _now()
         self.db.execute(
-            """INSERT INTO tasks (task_id, sync_key, notion_page_id, done, updated_at, created_at)
-               VALUES (?,?,?,?,?,?)
+            """INSERT INTO tasks (task_id, sync_key, notion_page_id, done, updated_at, created_at,
+                                  text)
+               VALUES (?,?,?,?,?,?,?)
                ON CONFLICT(task_id) DO UPDATE SET notion_page_id=excluded.notion_page_id,
-                 done=excluded.done, updated_at=excluded.updated_at""",
-            (task_id, sync_key, notion_page_id, int(done), now, now),
+                 done=excluded.done, updated_at=excluded.updated_at,
+                 text=COALESCE(excluded.text, text)""",
+            (task_id, sync_key, notion_page_id, int(done), now, now, text),
         )
         self.db.commit()
 
@@ -557,7 +588,7 @@ class StateStore:
         ).fetchall()
         return [(r[0], r[1], r[2]) for r in rows]
 
-    def set_last_edited(self, sync_key: str, notion_last_edited: str) -> None:
+    def set_last_edited(self, sync_key: str, notion_last_edited: str | None) -> None:
         self.db.execute(
             "UPDATE pages SET notion_last_edited=? WHERE sync_key=?", (notion_last_edited, sync_key)
         )
@@ -569,6 +600,8 @@ class StateStore:
     def start_run(self) -> int:
         cur = self.db.execute("INSERT INTO runs (started_at) VALUES (?)", (_now(),))
         self.db.commit()
+        if cur.lastrowid % 500 == 0:
+            self.prune()
         return cur.lastrowid
 
     def log(self, run_id: int, sync_key: str, action: str, detail: str | None = None) -> None:
@@ -593,6 +626,20 @@ class StateStore:
             ),
         )
         self.db.commit()
+
+    def prune(self, now: datetime | None = None) -> None:
+        """Drop old history: runs after a month, events after half a year."""
+        now = now or datetime.now(UTC)
+        for table, column, days in (("runs", "started_at", 30), ("events", "at", 180)):
+            self.db.execute(f"DELETE FROM {table} WHERE {column} < ?",
+                            ((now - timedelta(days=days)).isoformat(),))
+        self.db.commit()
+
+    def last_progress(self) -> str | None:
+        """When InkBridge last got something done (each page read, written or cleaned counts)."""
+        row = self.db.execute(
+            "SELECT at FROM events WHERE action != 'error' ORDER BY id DESC LIMIT 1").fetchone()
+        return row[0] if row else None
 
     def recent_runs(self, limit: int = 20) -> list[dict]:
         rows = self.db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
@@ -646,6 +693,14 @@ class StateStore:
             (nb.key, nb.rel_path, nb.fingerprint, attempts, retry_at, error[:1000], _now()),
         )
         self.db.commit()
+
+    def keep_files(self, source_ids: set[str]) -> None:
+        """Forget files no longer on Drive (deleted, or replaced by another of the same name)."""
+        gone = [(r[0],) for r in self.db.execute("SELECT source_id FROM files")
+                if r[0] not in source_ids]
+        if gone:
+            self.db.executemany("DELETE FROM files WHERE source_id = ?", gone)
+            self.db.commit()
 
     def failing_files(self) -> list[dict]:
         rows = self.db.execute(
@@ -745,6 +800,13 @@ class StateStore:
         ):
             out.setdefault(r["notebook_source_id"], []).append(r["file_key"])
         return out
+
+    def weekly_notebooks(self) -> set[str]:
+        """Drive file IDs of the notebooks made for weekly review pages."""
+        return {r["notebook_source_id"] for r in self.db.execute(
+            "SELECT DISTINCT f.notebook_source_id FROM filed_pages f"
+            " JOIN sent_files s ON s.drive_file_id = f.file_key"
+            " JOIN weekly_pages w ON w.page_id = s.notion_page_id")}
 
     # --- annotations (Phase 4) -----------------------------------------------------
     def mark_fingerprint(self, drive_file_id: str) -> str | None:
@@ -939,6 +1001,9 @@ class StateStore:
                FROM cleanups c
                JOIN pg p ON p.sync_key = c.sync_key
                LEFT JOIN files f ON f.rel_path = p.notebook_rel_path
+                 AND f.source_id = (SELECT source_id FROM files
+                                    WHERE rel_path = p.notebook_rel_path
+                                    ORDER BY updated_at DESC LIMIT 1)
                WHERE c.status = 'pending'
                ORDER BY p.notebook_rel_path, p.page_index"""
         ).fetchall()
@@ -1071,6 +1136,9 @@ class StateStore:
                FROM undos u
                JOIN pg p ON p.sync_key = u.sync_key
                LEFT JOIN files f ON f.rel_path = p.notebook_rel_path
+                 AND f.source_id = (SELECT source_id FROM files
+                                    WHERE rel_path = p.notebook_rel_path
+                                    ORDER BY updated_at DESC LIMIT 1)
                WHERE u.status = 'pending'
                ORDER BY p.notebook_rel_path, p.page_index"""
         ).fetchall()
@@ -1151,15 +1219,21 @@ class StateStore:
             "SELECT status, COUNT(*) FROM calendar_events GROUP BY status").fetchall())
 
     # --- Claude's notes (ADR 0018) --------------------------------------------------
-    def ask_notes(self, sync_key: str, on: bool) -> bool:
-        """The record's page has (or no longer has) the circled ?. True when that is new."""
+    def ask_notes(self, sync_key: str, on: bool, page_id: str | None = None) -> bool:
+        """The record's page (PAGEID `page_id`) has, or no longer has, the circled ?. True when
+        that is new."""
+        if page_id:
+            self.db.execute("UPDATE note_pages SET tablet_page = ? WHERE sync_key = ?",
+                            (page_id, sync_key))
+            self.db.commit()
         row = self.db.execute(
             "SELECT asked FROM note_pages WHERE sync_key = ?", (sync_key,)).fetchone()
         if bool(row and row["asked"]) == on:
             return False
         self.db.execute(
-            "INSERT INTO note_pages (sync_key, asked) VALUES (?,?)"
-            " ON CONFLICT(sync_key) DO UPDATE SET asked=excluded.asked", (sync_key, int(on)))
+            "INSERT INTO note_pages (sync_key, asked, tablet_page) VALUES (?,?,?)"
+            " ON CONFLICT(sync_key) DO UPDATE SET asked=excluded.asked, tablet=NULL,"
+            " tablet_page=excluded.tablet_page", (sync_key, int(on), page_id))
         self.db.commit()
         return True
 
@@ -1218,15 +1292,69 @@ class StateStore:
     def notes_seen(self, sync_key: str, content_hash: str) -> None:
         self.db.execute(
             "INSERT INTO note_pages (sync_key, seen_hash) VALUES (?,?)"
-            " ON CONFLICT(sync_key) DO UPDATE SET seen_hash=excluded.seen_hash",
+            " ON CONFLICT(sync_key) DO UPDATE SET seen_hash=excluded.seen_hash,"
+            # the page changed: one the notes couldn't be put on gets another try
+            " tablet=CASE WHEN tablet='done' THEN 'done' END",
             (sync_key, content_hash))
         self.db.commit()
+
+    def tablet_notes_pending(self) -> list[dict]:
+        """Pages that asked for notes with the circled ? and have some, but not yet on the
+        tablet, with their notebook's Drive file. Not while the page waits for a clean-up."""
+        rows = self.db.execute(
+            """SELECT p.sync_key, p.notebook_rel_path, n.notes, f.source_id, f.fingerprint,
+                      COALESCE(n.tablet_page, p.page_id) AS page_id
+                 FROM note_pages n JOIN pages p ON p.sync_key = n.sync_key
+                 JOIN files f ON f.rel_path = p.notebook_rel_path AND f.complete = 1
+                WHERE n.asked = 1 AND n.tablet IS NULL AND n.notes != '[]'
+                  AND n.seen_hash = p.content_hash
+                  AND NOT EXISTS (
+                    SELECT 1 FROM cleanups c LEFT JOIN split_pages s ON s.sync_key = c.sync_key
+                     WHERE COALESCE(s.section_key, c.sync_key) = p.sync_key
+                       AND c.status = 'pending')
+                ORDER BY p.notebook_rel_path, p.page_index""").fetchall()
+        return [dict(r) for r in rows]
+
+    def set_tablet_notes(self, sync_key: str, status: str, page_id: str) -> None:
+        self.db.execute("UPDATE note_pages SET tablet=?, tablet_page=? WHERE sync_key=?",
+                        (status, page_id, sync_key))
+        self.db.commit()
+
+    def forget_fingerprint(self, source_id: str) -> None:
+        """Read this notebook at the next sync, whichever version Drive holds."""
+        self.db.execute("UPDATE files SET fingerprint = '' WHERE source_id = ?", (source_id,))
+        self.db.commit()
+
+    def tablet_notes_seen(self, file_id: str, page_ids) -> None:
+        """A notebook was read, with notes on these pages: ones written elsewhere in it are
+        gone (rubbed out, cleaned up, or the tablet's older copy won), so they are due again."""
+        for r in self.db.execute(
+            """SELECT n.sync_key, n.tablet_page FROM note_pages n JOIN pages p USING (sync_key)
+                WHERE p.notebook_file_id = ? AND n.tablet = 'done'""", (file_id,)).fetchall():
+            if r["tablet_page"] not in page_ids:
+                self.db.execute("UPDATE note_pages SET tablet=NULL WHERE sync_key=?",
+                                (r["sync_key"],))
+        self.db.commit()
+
+    def save_page_alias(self, page_hash: str, same_as: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO page_aliases VALUES (?,?)", (page_hash, same_as))
+        self.db.commit()
+
+    def page_alias(self, page_hash: str) -> str:
+        """The hash a page is known by: the one it had before Claude's notes were added."""
+        row = self.db.execute("SELECT same_as FROM page_aliases WHERE page_hash = ?",
+                              (page_hash,)).fetchone()
+        return row[0] if row else page_hash
 
     def note_counts(self) -> dict[str, int]:
         notes = [len(json.loads(r[0])) for r in self.db.execute("SELECT notes FROM note_pages")]
         asked = self.db.execute("SELECT COUNT(*) FROM note_pages WHERE asked = 1").fetchone()[0]
         return {"pages_with_notes": sum(map(bool, notes)), "notes": sum(notes),
-                "asked_on_the_page": asked}
+                "asked_on_the_page": asked,
+                "on_the_tablet": self.db.execute(
+                    "SELECT COUNT(*) FROM note_pages WHERE tablet = 'done'").fetchone()[0],
+                "not_on_the_tablet": [r[0] for r in self.db.execute(
+                    "SELECT tablet FROM note_pages WHERE asked = 1 AND tablet LIKE 'failed%'")]}
 
     def record_text(self, sync_key: str, content_hash: str) -> str | None:
         """The record's text at this version: its transcript, else a copy read from Notion."""

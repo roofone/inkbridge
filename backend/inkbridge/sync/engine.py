@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import logging
@@ -87,6 +88,29 @@ def _sections(pages, transcripts):
             stars=(),
         )
         yield record, members, markdown
+
+
+_CONFLICT_COPY = re.compile(r"^(?P<name>.+?)_CONFLICT_[^/]*\.note$", re.IGNORECASE)
+
+
+def conflict_copies(paths) -> set[str]:
+    """Notebooks the tablet set aside after a sync conflict ("<name>_CONFLICT_<time>.note")
+    while the notebook itself is there. They hold the same pages under the same IDs, so syncing
+    both would switch each record back and forth."""
+    have = {p.lower() for p in paths}
+    return {p for p in paths if (m := _CONFLICT_COPY.match(p))
+            and f"{m['name']}.note".lower() in have}
+
+
+def _same_task(old: str, new: str) -> bool:
+    """Whether two checkbox texts are one task read twice: nearly the same words in any order,
+    and the same numbers. A different name or date makes it another task."""
+    a, b = (re.sub(r"[^\w\s]", "", t.lower()).split() for t in (old, new))
+    if not a or not b or re.findall(r"\d+", " ".join(sorted(a))) != re.findall(
+            r"\d+", " ".join(sorted(b))):
+        return False
+    return max(difflib.SequenceMatcher(None, " ".join(x), " ".join(y)).ratio()
+               for x, y in ((a, b), (sorted(a), sorted(b)))) >= 0.85
 
 
 def _tag_hash(page, notebook: str | None) -> str:
@@ -257,7 +281,12 @@ class SyncEngine:
         complete = True
         now = datetime.now(UTC)
         notebooks = self._retry(lambda: list(self.source.list_notebooks()))
+        aside = conflict_copies([n.rel_path for n in notebooks])
+        self._note_conflict_copies(run_id, aside)
+        notebooks = [n for n in notebooks if n.rel_path not in aside]
         self._listing = notebooks
+        if notebooks and not getattr(self.source, "modified_after", None):
+            self.state.keep_files({n.key for n in notebooks})
         self._page_ids: dict[str, set[str]] = {}  # FILE_ID -> PAGEIDs, for files read this run
         for nb_file in notebooks:
             if not self.selection.wants(nb_file.rel_path):
@@ -280,6 +309,10 @@ class SyncEngine:
                 log.exception("failed to read %s", nb_file.rel_path)
                 continue
 
+            # A page Claude's notes were added to still counts as the page it was.
+            parsed.pages = [replace(p, content_hash=self.state.page_alias(p.content_hash))
+                            for p in parsed.pages]
+            self.state.tablet_notes_seen(parsed.file_id, parsed.noted)
             self._page_ids[parsed.file_id] = {p.page_id for p in parsed.pages}
             self.state.set_file_path(parsed.file_id, parsed.rel_path)
             file_errors: list[str] = []
@@ -374,6 +407,38 @@ class SyncEngine:
                 self.state.file_done(nb_file)
         return complete
 
+    def _note_conflict_copies(self, run_id: int, aside: set[str]) -> None:
+        now = json.dumps(sorted(aside)) if aside else None
+        before = self.state.get_meta().get("conflict_copies")
+        if now == before:
+            return
+        self.state.set_meta(conflict_copies=now)
+        for path in sorted(aside - set(json.loads(before or "[]"))):
+            self.state.log(run_id, path, "conflict-copy", "set aside by the tablet: not synced")
+            log.warning("%s is a sync conflict copy made by the tablet: not synced", path)
+
+    def _edited_in_notion(self, key: str, notion_id: str, last: str | None, page) -> str | None:
+        """When the owner edited the record since InkBridge wrote it, else None. Ticking a box
+        moves Notion's edit time too, so then the page itself is compared."""
+        current = self._retry(lambda: self.publisher.last_edited(notion_id))
+        if not last or current == last or untouched(
+                self.state, self.publisher, key, notion_id, page):
+            return None
+        return current
+
+    def _write(self, key: str, notion_id: str, write):
+        """Rewrite a record. One left half-written by a failure is InkBridge's own doing, not an
+        edit by the owner, so the next try may write over it."""
+        self.state.set_last_edited(key, None)  # in case the app stops midway
+        try:
+            return self._retry(write)
+        except Exception:
+            try:
+                self.state.set_last_edited(key, self.publisher.last_edited(notion_id))
+            except Exception as exc:  # noqa: BLE001 - it stays free to be written over
+                log.info("couldn't read %s after a failed write: %s", notion_id, exc)
+            raise
+
     # --- pages moved between notebooks, or deleted, on the tablet -----------------------
     def _add_gone(self, keys) -> None:
         if not keys:
@@ -408,8 +473,7 @@ class SyncEngine:
         if self._still_has(old["notebook_file_id"], old["notebook_rel_path"], page.page_id):
             return None  # copied, not moved: both notebooks get a record
         notion_id = old["notion_page_id"]
-        current = self._retry(lambda: self.publisher.last_edited(notion_id))
-        if old["notion_last_edited"] and current != old["notion_last_edited"]:
+        if self._edited_in_notion(old["sync_key"], notion_id, old["notion_last_edited"], page):
             self.state.log(run_id, page.sync_key, "kept", f"moved, but {notion_id} edited in Notion")
             return None
         self.state.rekey(old["sync_key"], page)
@@ -494,12 +558,11 @@ class SyncEngine:
                 notion_id = prev.notion_page_id if prev else self._retry(
                     lambda k=key: self.publisher.find(k)
                 )
-                if prev and notion_id:
-                    current = self._retry(lambda n=notion_id: self.publisher.last_edited(n))
-                    if prev.notion_last_edited and current != prev.notion_last_edited:
-                        summary.conflicts += 1
-                        self.state.log(run_id, key, "conflict", f"notion edited at {current}")
-                        continue
+                if prev and notion_id and (current := self._edited_in_notion(
+                        key, notion_id, prev.notion_last_edited, section)):
+                    summary.conflicts += 1
+                    self.state.log(run_id, key, "conflict", f"notion edited at {current}")
+                    continue
                 images = []
                 for m in members:
                     if m.sync_key not in pngs:
@@ -507,7 +570,8 @@ class SyncEngine:
                     images.append(pngs[m.sync_key])
                 transcript = Transcript(markdown=markdown, source="sections")
                 if notion_id:
-                    edited = self._retry(
+                    edited = self._write(
+                        key, notion_id,
                         lambda n=notion_id, sec=section, t=transcript, im=images: (
                             self.publisher.update(n, sec, t, im, notebook)
                         )
@@ -521,8 +585,9 @@ class SyncEngine:
                     else:
                         summary.updated += 1
                 self.state.upsert(section, notion_id, edited, "sections", tag_hash)
-                self._notes_request(run_id, key, [m.sync_key for m in members],
-                                    any(NOTES_MARK in marks.get(m.sync_key, ()) for m in members))
+                asking = [m.page_id for m in members if NOTES_MARK in marks.get(m.sync_key, ())]
+                self._notes_request(run_id, key, [m.sync_key for m in members], bool(asking),
+                                    asking[0] if asking else None)
                 self.state.log(run_id, key, action, notion_id)
                 summary.details.append(f"{action} {section.notebook_name}: {transcript.title}")
                 self._sync_tasks(section, notion_id, transcript, summary)
@@ -627,20 +692,19 @@ class SyncEngine:
             notion_id = prev.notion_page_id
         else:
             notion_id = self._retry(lambda: self.publisher.find(key))
-        if prev and notion_id:
+        if prev and notion_id and (current := self._edited_in_notion(
+                key, notion_id, prev.notion_last_edited, page)):
             # Someone edited the Notion page since our last write: don't overwrite.
-            current = self._retry(lambda: self.publisher.last_edited(notion_id))
-            if prev.notion_last_edited and current != prev.notion_last_edited:
-                summary.conflicts += 1
-                self.state.log(run_id, key, "conflict", f"notion edited at {current}")
-                return None
+            summary.conflicts += 1
+            self.state.log(run_id, key, "conflict", f"notion edited at {current}")
+            return None
 
         png = render_page_png(parsed.notebook, page.page_index)
         transcript = self._retry(lambda: self.transcriber.transcribe(page, png))
 
         if notion_id:
-            edited = self._retry(
-                lambda: self.publisher.update(notion_id, page, transcript, png, notebook)
+            edited = self._write(
+                key, notion_id, lambda: self.publisher.update(notion_id, page, transcript, png, notebook)
             )
             action = "updated"
         else:
@@ -654,7 +718,7 @@ class SyncEngine:
         # Kept for the clean-up pass, which writes this text back in the owner's font.
         self.state.save_page_text(key, page.content_hash, transcript.markdown)
         self._clean_request(run_id, key, page.content_hash, transcript)
-        self._notes_request(run_id, key, [key], transcript.ask_notes)
+        self._notes_request(run_id, key, [key], transcript.ask_notes, page.page_id)
         try:
             self._sync_tasks(page, notion_id, transcript, summary)
         except Exception as exc:  # the page itself is saved; don't fail or redo it for this
@@ -686,12 +750,13 @@ class SyncEngine:
         if getattr(transcript, "undo_clean", False) and self.state.request_undo(key, "mark"):
             self.state.log(run_id, key, "undo-requested", "circled u on the page")
 
-    def _notes_request(self, run_id, key: str, pages: list[str], marked: bool) -> None:
+    def _notes_request(self, run_id, key: str, pages: list[str], marked: bool,
+                       page_id: str | None) -> None:
         """The page carries the circled-? mark: notes are wanted on this record for as long as
         it does (ADR 0018). A clean-up takes the mark off the page, which isn't the owner
         changing their mind."""
         if marked:
-            if self.state.ask_notes(key, True):
+            if self.state.ask_notes(key, True, page_id):
                 self.state.log(run_id, key, "notes-requested", "circled ? on the page")
         elif not any(self.state.cleaned_for(p) for p in pages):
             self.state.ask_notes(key, False)
@@ -700,7 +765,6 @@ class SyncEngine:
         """One Tasks row per checkbox. New checkboxes get a row; a box ticked or unticked on the
         tablet updates Done, and crossing out its line closes it. Ticking it in Notion is never undone, and rows for checkboxes
         removed from the page are left alone."""
-        known = self.state.get_tasks(page.sync_key)
         seen: dict[str, int] = {}
 
         def id_of(text: str) -> str:
@@ -709,13 +773,16 @@ class SyncEngine:
             seen[base] = seen.get(base, 0) + 1
             return f"{page.sync_key}#{base}" + (f"-{seen[base]}" if seen[base] > 1 else "")
 
-        for text, done in transcript.tasks:
-            task_id = id_of(text)
+        tasks = [(id_of(text), text, done) for text, done in transcript.tasks]
+        crossed = [id_of(text) for text in transcript.crossed_tasks]
+        self._reworded_tasks(page.sync_key, tasks, crossed)
+        known = self.state.get_tasks(page.sync_key)
+        for task_id, text, done in tasks:
             if task_id in known:
                 task_page, last_done = known[task_id]
                 if last_done != done:
                     self._retry(lambda t=task_page, d=done: self.publisher.set_task_done(t, d))
-                    self.state.save_task(task_id, page.sync_key, task_page, done)
+                self.state.save_task(task_id, page.sync_key, task_page, done, text)
                 continue
             task_page = self._retry(
                 lambda tid=task_id, t=text, d=done: self.publisher.create_task(
@@ -724,25 +791,51 @@ class SyncEngine:
             )
             if not task_page:
                 return  # no Tasks database: checkboxes stay as to-dos on the page only
-            self.state.save_task(task_id, page.sync_key, task_page, done)
+            self.state.save_task(task_id, page.sync_key, task_page, done, text)
             summary.tasks += 1
-        for text in transcript.crossed_tasks:  # crossed out since it was added: closed
-            task_id = id_of(text)
+        for task_id in crossed:  # crossed out since it was added: closed
             if task_id in known and not known[task_id][1]:
                 task_page = known[task_id][0]
                 self._retry(lambda t=task_page: self.publisher.set_task_done(t, True))
                 self.state.save_task(task_id, page.sync_key, task_page, True)
 
+    def _reworded_tasks(self, key: str, tasks, crossed) -> None:
+        """A checkbox read with slightly other words (a fresh reading, a restructured page) is
+        still the same task: its row is kept, not left behind beside a new one."""
+        look = getattr(self.publisher, "task_state", None)
+        known = self.state.get_tasks(key)
+        here = {t[0] for t in tasks} | set(crossed)
+        new = [t for t in tasks if t[0] not in known]
+        left = [k for k in known if k not in here]
+        if look is None or not new or not left:
+            return
+        texts = self.state.task_texts(key)
+        rows = {}
+        for old_id in left:
+            row = self._retry(lambda p=known[old_id][0]: look(p))
+            if row and not row[1]:  # deleted or done: a new checkbox is a new task
+                rows[old_id] = row[0]
+        for task_id, text, _ in new:
+            old_id = next((k for k in rows if _same_task(texts.get(k) or rows[k], text)), None)
+            if old_id is None:
+                continue
+            title = rows.pop(old_id)
+            # A title changed in Notion since is the owner's: it stays.
+            renamed = texts.get(old_id) is not None and title != texts[old_id]
+            self._retry(lambda p=known[old_id][0], i=task_id, t=None if renamed else text:
+                        self.publisher.reword_task(p, i, t))
+            self.state.reword_task(old_id, task_id, text)
+
     def _retag(self, run_id, page, prev, summary: RunSummary, notebook=None, tag_hash=None):
         key = page.sync_key
         notion_id = prev.notion_page_id
-        current = self._retry(lambda: self.publisher.last_edited(notion_id))
-        if prev.notion_last_edited and current != prev.notion_last_edited:
+        if current := self._edited_in_notion(key, notion_id, prev.notion_last_edited, page):
             # Same rule as content: a page edited in Notion is left alone.
             summary.conflicts += 1
             self.state.log(run_id, key, "conflict", f"notion edited at {current}")
             return
-        edited = self._retry(lambda: self.publisher.update_tags(notion_id, page, notebook))
+        edited = self._write(
+            key, notion_id, lambda: self.publisher.update_tags(notion_id, page, notebook))
         self.state.tags_updated(page, edited, tag_hash)
         self.state.log(run_id, key, "retagged", notion_id)
         summary.retagged += 1
@@ -766,6 +859,22 @@ class SyncEngine:
             retried = True
 
         return self._retry(attempt, on_retry=mark)
+
+
+def untouched(state, publisher, key: str, notion_id: str, page) -> bool:
+    """Whether a record Notion calls edited still reads as InkBridge wrote it. False when that
+    can't be told (no saved text, or a publisher that can't compare)."""
+    compare = getattr(publisher, "unedited", None)
+    text = state.last_page_text(key)
+    if compare is None or text is None:
+        return False
+    try:
+        closed = {line for kind in ("questions", "follow_ups")
+                  for rec, line in state.weekly_seen(kind, done=True) if rec == notion_id}
+        return compare(notion_id, page, text, **({"closed": closed} if closed else {}))
+    except Exception as exc:  # noqa: BLE001 - leave the page alone when unsure
+        log.warning("couldn't compare %s with its last version: %s", notion_id, exc)
+        return False
 
 
 class _NoMarks:

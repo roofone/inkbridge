@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import secrets
 
 from PIL import Image
 from supernote.notebook.author import NotebookAuthor
@@ -48,6 +49,25 @@ def append_pages(data: bytes, images: list[Image.Image]) -> tuple[bytes, list[st
     out = _to_bytes(author)
     verify_appended(nb, load_notebook(out), ids)
     return out, ids
+
+
+def new_notebook(images: list[Image.Image]) -> tuple[bytes, str, list[str]]:
+    """A Manta notebook of its own with one page per image, the image as its background.
+    Returns its bytes, FILE_ID and PAGEIDs."""
+    if not images:
+        raise RewriteError("nothing to print")
+    if any(img.size != (PAGE_W, PAGE_H) for img in images):
+        raise RewriteError("page picture has the wrong size")
+    author = NotebookAuthor(equipment="N5", seed=secrets.randbits(64))
+    ids = [
+        author.add_page(custom_background=img.convert("RGB"), custom_style_name=style_name(img))
+        for img in images
+    ]
+    out = _to_bytes(author)
+    nb = load_notebook(out)
+    if [p.page_id for p in nb.pages] != ids or any(page_background(p) is None for p in nb.pages):
+        raise RewriteError("the new notebook doesn't read back as written")
+    return out, nb.metadata.header.file_id, ids
 
 
 def verify_appended(before, after, added: list[str]) -> None:

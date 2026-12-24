@@ -607,8 +607,13 @@ How it behaves:
 
 Set `weekly_day` (and `weekly_hour`, default 5, local time) and restart the app. Sending must be
 set up (section 8), and reading pen marks needs section 9. On that day InkBridge writes a page
-under **Weekly reviews** in Notion and sends it to the tablet as a PDF. If you turn it on
-midweek, the first page is made at once.
+under **Weekly reviews** in Notion and puts it in the tablet's Note folder as a new notebook,
+"Weekly review <date>". If you turn it on midweek, the first page is made at once.
+
+The notebook needs `send_to_notebooks: true` and full Drive access (section 8); otherwise the page
+goes to Document/InkBridge as a PDF. Each week gets a new file, so nothing you have open on the
+tablet is rewritten. Move or delete old ones as you like: ticks still count after a move. A page
+you add to the notebook syncs like any note.
 
 | On the page | What it does |
 | --- | --- |
@@ -616,7 +621,7 @@ midweek, the first page is made at once.
 | Tick, or cross out, a question or follow-up | "✓ " before the line in the record's column |
 | Correct an action's wording | Renames its row in Tasks |
 | Write on a blank line under New actions | New row in Tasks, notebook "Weekly review" |
-| Anything else (margin notes, the Notes page) | Stays on the weekly page in Notion |
+| Anything else (margin notes) | Stays on the weekly page in Notion |
 
 Ticking the page in Notion works the same way; unticking, or Undo in Proposed edits, reopens.
 Deleting the page or a line by hand in Notion closes nothing. The last five pages are read.
@@ -640,15 +645,20 @@ source. Most pages get none. It needs `anthropic_api_key`, and is off until you 
 
 Good to know:
 
-- Your words aren't touched. The notes are in a grey "Claude's notes" box, only in Notion: they
-  aren't sent to the tablet, and don't reach Tasks, the weekly review or the calendar.
+- **On the tablet:** a page with the circled ? also gets its notes in its empty space, in
+  small type. This needs Clean-up on (with full Drive access; see below) and happens
+  once the notebook has been quiet for as long as Clean-up waits. As after a clean-up, sync the
+  tablet before writing more in that notebook. Rub the notes out to be rid of them, and the ?
+  too, or they come back. A page with no room keeps them in Notion only.
+- Your words aren't touched. The notes are in a grey "Claude's notes" box in Notion.
+  They aren't printed on pages you send to the tablet, and don't reach Tasks, the weekly review or the calendar.
 - To compare pages, Claude is shown the newest pages of the ticked notebooks and of the page's
   own notebook, never those of others. For a web search only the question is sent, worded without
   private names.
 - Rewriting the page replaces its notes. If you edit the page in Notion, InkBridge leaves it
   alone from then on, notes included.
 - Untick the box to stop. Notes already written stay until the page changes.
-- Cost: roughly 3 to 6 cents per page read, plus 1 to 3 cents when it searches the web.
+- Cost: roughly 3 cents per page read, about 10 when it searches the web.
 - `/status` has a `claude_notes` section; `POST /notes` runs a pass now.
 
 ## Clean up handwritten pages
@@ -729,6 +739,7 @@ view it with `ssh -L 8765:localhost:8765 <host>` and open `http://localhost:8765
 | Notion `401 unauthorized` | Wrong or revoked Notion token. |
 | Notion `404 object_not_found` | The database isn't connected to the integration. |
 | `conflict` events | Someone edited that Notion page after InkBridge wrote it; InkBridge leaves it alone. |
+| `conflict-copy` events | The tablet's sync conflicted and left a `<name>_CONFLICT_<time>.note` beside the notebook. InkBridge skips the copy. Take what you need from it on the tablet, then delete it. |
 | `Send to Supernote: Google Drive isn't connected yet` | Do section 8.4. |
 | `Send to Supernote: Google Drive access was revoked or expired` | The OAuth app is still in Testing (8.1.3), or you removed its access. Publish it, then open InkBridge in the sidebar → Google Drive → **Connect again**. |
 | `Send to Supernote: Notion database …: 404` | Connect the integration to that database (8.2). |

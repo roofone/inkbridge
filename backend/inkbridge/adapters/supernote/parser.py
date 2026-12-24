@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 from supernote.notebook import Notebook, TextConverter
 
 from inkbridge.adapters.supernote.loading import load_notebook
+from inkbridge.adapters.supernote.notes_ink import hide_notes
 from inkbridge.models import Heading, PageRecord
 
 
@@ -19,18 +20,28 @@ class ParsedNotebook:
     name: str
     rel_path: str
     pages: list[PageRecord]
+    noted: frozenset[str] = frozenset()  # PAGEIDs with Claude's notes, which are left out here
 
 
-def _page_hash(page, recognized: str | None) -> str:
-    """Hash of everything that changes when the user edits the page."""
+def _page_hash(page, recognized: str | None, own_ink: str | None = None) -> str:
+    """Hash of everything that changes when the user edits the page. `own_ink` stands for the
+    main layer on a page with Claude's notes (see `hide_notes`)."""
     h = hashlib.sha256()
-    for layer in page.layers:
+    if own_ink:
+        h.update(own_ink.encode())
+    for layer in page.layers[1 if own_ink else 0:]:
         content = getattr(layer, "content", None)
         h.update(content or b"")
         h.update(b"\x00")
     h.update((page.style or "").encode())
     h.update((recognized or "").encode())
     return h.hexdigest()
+
+
+def page_hash(nb: Notebook, index: int, own_ink: str | None = None) -> str:
+    """The content hash of one page, as `parse_notebook` gives it. `own_ink`: what `hide_notes`
+    returned for it, on a notebook it was run on."""
+    return _page_hash(nb.page(index), _recognized_text(TextConverter(nb), index), own_ink)
 
 
 def _has_star(page) -> bool:
@@ -69,6 +80,7 @@ def _recognized_text(conv: TextConverter, index: int) -> str | None:
 
 def parse_notebook(data: bytes, rel_path: str) -> ParsedNotebook:
     nb = load_notebook(data)
+    noted = hide_notes(nb)
     # FILE_ID survives renames and moves. Very old firmware lacks it: fall back to content.
     file_id = nb.file_id or "sha256-" + hashlib.sha256(data).hexdigest()[:24]
     name = PurePosixPath(rel_path).stem
@@ -89,9 +101,10 @@ def parse_notebook(data: bytes, rel_path: str) -> ParsedNotebook:
                 ),
                 keywords=tuple(dict.fromkeys(k.keyword.strip() for k in page.keywords if k.keyword and k.keyword.strip())),
                 recognized_text=recognized,
-                content_hash=_page_hash(page, recognized),
+                content_hash=_page_hash(page, recognized, noted.get(i)),
                 starred=_has_star(page),
                 stars=_star_boxes(page),
             )
         )
-    return ParsedNotebook(notebook=nb, file_id=file_id, name=name, rel_path=rel_path, pages=pages)
+    return ParsedNotebook(notebook=nb, file_id=file_id, name=name, rel_path=rel_path, pages=pages,
+                          noted=frozenset(pages[i].page_id for i in noted))

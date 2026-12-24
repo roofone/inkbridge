@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 
 from inkbridge.adapters.notion.publisher import notion_url
 from inkbridge.ai.appointments import Appointment, may_have_appointment
-from inkbridge.sync.retry import retry
+from inkbridge.sync.retry import Backoff, retry
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ class AppointmentSync:
         self.reader = reader  # ClaudeAppointmentReader
         self.state = state
         self.retry_delay = retry_delay
+        self.backoff = Backoff()  # pages that keep failing (each try is a Claude call)
         self._now = now or (lambda zone: datetime.now(zone))
 
     def _retry(self, fn):
@@ -62,6 +63,9 @@ class AppointmentSync:
     def run(self) -> AppointmentSummary:
         s = AppointmentSummary()
         for page in self.state.unread_for_calendar():
+            job = (page["sync_key"], page["markdown"])
+            if self.backoff.waiting(job):
+                continue
             if may_have_appointment(page["markdown"]):
                 # Before asking Claude: a calendar that isn't shared yet fails here, once,
                 # instead of paying for every page on every poll.
@@ -73,9 +77,11 @@ class AppointmentSync:
                     s.messages.append(f"{page['notebook_rel_path'] or page['sync_key']}: {exc}")
                     self.state.event(page["sync_key"], "error", f"calendar: {exc}")
                     log.exception("appointments failed for %s", page["sync_key"])
+                    self.backoff.failed(job)
                     if not isinstance(exc, ValueError):
                         continue  # try again next poll
                     # An answer that makes no sense won't get better: wait for the page to change.
+            self.backoff.ok(job)
             self.state.read_for_calendar(page["sync_key"], page["markdown"])
         return s
 

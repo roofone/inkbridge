@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.30.0
+
+- Claude's notes on the tablet too: a page with the circled ? gets them in its empty space, in
+  small type that stands apart from your handwriting, under a "Claude's notes" heading. Pages that already asked get theirs
+  after the update. They are ordinary ink you can move or rub out, and InkBridge leaves them out
+  when it reads the page. No room on the page: they stay in Notion. Needs Clean-up on, with
+  full Drive access. Notebooks you ticked keep their notes in Notion only, so InkBridge
+  doesn't write to a notebook you may be writing in.
+
+## 0.29.0
+
+- The weekly review is now a notebook of its own in the Note folder, "Weekly review <date>",
+  instead of a PDF in Document/InkBridge. Ticks, corrections and new actions work as before, and
+  a page you add to it syncs like any note. Needs `send_to_notebooks` and full Drive access;
+  without them it stays a PDF. The latest review moves over at the next check. Its PDF goes to
+  the Drive trash, unless you wrote on it.
+
+## 0.28.2
+
+Fixes from a review of the whole app.
+
+Clean up, Restructure and undo:
+- A page whose Clean up or Restructure box you ticked updates in Notion again afterwards. The tick
+  counted as your edit, so InkBridge left the record alone from then on.
+- A request that can't be done is unticked, with the reason in the log. It used to be tried, and
+  paid for, at every check.
+- When Claude or Notion is busy, the request waits and is tried again less and less often.
+- New handwriting on a record you edited in Notion is read before the page is rewritten. Clean up
+  could write the older text over it.
+- A reply from Claude that is cut short never replaces a page, and a garbled one is asked for again.
+- Undo works after a page moves to another notebook, and puts stars back.
+- Clean up works again in a notebook that is no longer split by heading.
+
+Notion and tasks:
+- A checkbox that is read a little differently after a change keeps its Tasks row and Todoist task,
+  instead of getting a second one.
+- An update that fails partway is finished at the next check, not mistaken for your edit.
+- Deleting a Tasks row no longer stops the rest of its page. "Check words" can be any length.
+- Pen edits aren't made twice when Notion fails partway through.
+
+Files and the app:
+- Copies the tablet makes when a sync conflicts (`_CONFLICT_` in the name) aren't synced as a second
+  notebook. They are listed on the status page data as `conflict_copies`.
+- A notebook deleted or replaced on Drive stops being reported as failing.
+- A long check no longer looks like a hang, which made Home Assistant restart the app. Two checks
+  never run at once, and an unexpected error no longer stops the checks.
+- The log leaves out web requests, some of which held private links. Old history is dropped.
+
+## 0.28.1
+
+- Clean up works on pages with an underlined line. It used to stop with an error, and tried the
+  page again at every check. An unexpected error now fails that page alone, once, with a note.
+
+## 0.28.0
+
+- Clean up and Restructure write " [?]" after the words Claude wasn't sure of, as in Notion.
+  Before, clean pages left the marks out. Rub one out on the tablet and it goes from Notion with
+  the next sync. A line kept in your own writing gets no mark. Pages cleaned earlier don't change.
+
 ## 0.27.2
 
 - Clean up works on pages with ink written while a toolbar or menu was open on the tablet. It

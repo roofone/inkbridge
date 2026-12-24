@@ -142,3 +142,11 @@ the writing lines. A line whose ink has clearly more inked columns than its text
 page's own letters-per-column rate) is kept as written: the reading left words out. A re-clean
 while the clean-up is live keeps the first archived original and, with `clean_keep_original`,
 rewrites the existing clean copy.
+
+## Amendment (2026-12-24): unsure words are marked on the clean page
+
+A clean page shows " [?]" after each word the transcriber was unsure of; it used to leave the
+marks to the record's "Check words" column. `models.keep_unsure` holds Claude's rewrite to the
+transcript's own marks: none on other words, none lost while the word stands. The next sync reads
+the marks back as the same marks, so rubbing one out clears it in Notion. Pages that aren't
+marked for clean-up are never written on, so they show no marks.

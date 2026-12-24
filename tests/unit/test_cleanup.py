@@ -467,6 +467,20 @@ def test_undo_puts_an_in_place_page_back_from_the_archive(publisher):
     assert after.pages[1].totalpath == before.pages[1].totalpath
 
 
+def test_a_crash_fails_the_page_once(publisher, monkeypatch):
+    drive = DriveNotebooks(_notebook(1))
+    state, _ = _setup(publisher, drive)
+    p = _pass(state, publisher, drive)
+
+    def crash(*a, **k):
+        raise TypeError("boom")
+
+    monkeypatch.setattr(p, "_write", crash)
+    out = p.run()
+    assert out.failed == 1 and "boom" in out.messages[0]
+    assert state.pending_cleanups() == [] and not drive.writes  # not tried at every poll
+
+
 def test_undo_without_a_clean_up_fails_cleanly(publisher):
     drive = DriveNotebooks(_notebook(1))
     state, _ = _setup(publisher, drive)
@@ -1065,7 +1079,49 @@ def test_a_sketch_keeps_its_words_and_links_as_drawn(monkeypatch):
     shapes = {tuple(round(x - s.points[0][0]) for x, _ in s.points) for s in strokes}
     for kept in st[1:]:  # the drawing, its word and the link, as the writer drew them
         assert tuple(round(x - kept.points[0][0]) for x, _ in kept.points) in shapes
-    assert written and "[?]" not in written[0] and "(?)" not in written[0]  # unsure words go to "Check words" instead
+    # the mark goes on the word the reading was unsure of, not the one Claude added it to
+    assert written == ["# The plan [?]\n- one point"]
+
+
+def test_restructured_page_shows_the_unsure_marks(monkeypatch):
+    from inkbridge.sync import cleanup
+
+    written = []
+    real = cleanup.text_to_strokes
+    monkeypatch.setattr(cleanup, "text_to_strokes",
+                        lambda text, *a, **k: written.append(text) or real(text, *a, **k))
+    nb = load(io.BytesIO(_notebook(1)))
+    p = CleanupPass.__new__(CleanupPass)
+    p.labeller = RestructureLabeller("# Notes [?]\n- [ ] Rumel: send the deck\nKeywords: Rumel [?]")
+    p.line_rules, p.tidy = 1, True
+    _, _, marks = p._write(nb, 0, "Notes\nRumel [?] sends the deck", FONT, style="restructure")
+    # kept on the word the reading was unsure of (put back when lost), nowhere else
+    assert [w.strip() for w in written] == ["# Notes\n- [ ] Rumel [?]: send the deck"]
+    assert "Rumel" in [k for k, _ in marks.keywords]
+
+
+def test_keep_unsure():
+    from inkbridge.models import keep_unsure
+
+    assert keep_unsure("met Callum (?)", "met Callum") == "met Callum [?]"
+    assert keep_unsure("met Calum [?]", "met **Callum** [?].") == "met **Callum** [?]."
+    assert keep_unsure("met Callum", "met Callum [?]") == "met Callum"
+    assert keep_unsure("the lkae [?]", "the river") == "the river"  # corrected: no mark
+    assert keep_unsure("go on [?] now", "on and on") == "on and on"  # which "on"?
+    text = "- [ ] call Pat [?]\n- ? open [?]"
+    assert keep_unsure(text, text) == text
+
+
+def test_an_unsure_mark_never_starts_a_line():
+    from inkbridge.rendering.handstrokes import _wrap, lines_from_markdown
+
+    text = "word " * 12 + "Callum [?] " * 12
+    for width in range(500, 1500, 90):
+        rows = _wrap(lines_from_markdown(text), FONT, 76, width)
+        assert len(rows) > 1 and not any(r[1].startswith("[?]") for r in rows)
+    (line,) = lines_from_markdown("# Phil [?] | 12/17/26 [?]")
+    assert (line.text, line.date) == ("Phil [?]", "12/17/26 [?]")
+
 
 
 
