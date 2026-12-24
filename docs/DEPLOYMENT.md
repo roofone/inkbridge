@@ -640,15 +640,20 @@ source. Most pages get none. It needs `anthropic_api_key`, and is off until you 
 
 Good to know:
 
-- Your words aren't touched. The notes are in a grey "Claude's notes" box, only in Notion: they
-  aren't sent to the tablet, and don't reach Tasks, the weekly review or the calendar.
+- **On the tablet:** a page with the circled ? also gets its notes in its empty space, in your
+  handwriting font. This needs Clean-up on (its font and full Drive access; see below) and happens
+  once the notebook has been quiet for as long as Clean-up waits. As after a clean-up, sync the
+  tablet before writing more in that notebook. Rub the notes out to be rid of them, and the ?
+  too, or they come back. A page with no room keeps them in Notion only.
+- Your words aren't touched. The notes are in a grey "Claude's notes" box in Notion.
+  They aren't printed on pages you send to the tablet, and don't reach Tasks, the weekly review or the calendar.
 - To compare pages, Claude is shown the newest pages of the ticked notebooks and of the page's
   own notebook, never those of others. For a web search only the question is sent, worded without
   private names.
 - Rewriting the page replaces its notes. If you edit the page in Notion, InkBridge leaves it
   alone from then on, notes included.
 - Untick the box to stop. Notes already written stay until the page changes.
-- Cost: roughly 3 to 6 cents per page read, plus 1 to 3 cents when it searches the web.
+- Cost: roughly 3 cents per page read, about 10 when it searches the web.
 - `/status` has a `claude_notes` section; `POST /notes` runs a pass now.
 
 ## Clean up handwritten pages

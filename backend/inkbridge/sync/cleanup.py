@@ -34,6 +34,7 @@ from datetime import datetime
 from PIL import Image
 
 from inkbridge.adapters.supernote.loading import load_notebook
+from inkbridge.adapters.supernote.notes_ink import hide_notes
 from inkbridge.adapters.supernote.rewrite import (
     PageMarks,
     RewriteError,
@@ -451,6 +452,7 @@ class CleanupPass:
             out.waiting += 1
             return
         nb = load_notebook(data)
+        hide_notes(nb)  # Claude's notes aren't the owner's writing: not redrawn
 
         pages: dict[str, tuple] = {}
         marks: dict[str, PageMarks] = {}

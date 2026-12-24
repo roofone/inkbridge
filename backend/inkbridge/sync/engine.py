@@ -280,6 +280,10 @@ class SyncEngine:
                 log.exception("failed to read %s", nb_file.rel_path)
                 continue
 
+            # A page Claude's notes were added to still counts as the page it was.
+            parsed.pages = [replace(p, content_hash=self.state.page_alias(p.content_hash))
+                            for p in parsed.pages]
+            self.state.tablet_notes_seen(parsed.file_id, parsed.noted)
             self._page_ids[parsed.file_id] = {p.page_id for p in parsed.pages}
             self.state.set_file_path(parsed.file_id, parsed.rel_path)
             file_errors: list[str] = []
@@ -521,8 +525,9 @@ class SyncEngine:
                     else:
                         summary.updated += 1
                 self.state.upsert(section, notion_id, edited, "sections", tag_hash)
-                self._notes_request(run_id, key, [m.sync_key for m in members],
-                                    any(NOTES_MARK in marks.get(m.sync_key, ()) for m in members))
+                asking = [m.page_id for m in members if NOTES_MARK in marks.get(m.sync_key, ())]
+                self._notes_request(run_id, key, [m.sync_key for m in members], bool(asking),
+                                    asking[0] if asking else None)
                 self.state.log(run_id, key, action, notion_id)
                 summary.details.append(f"{action} {section.notebook_name}: {transcript.title}")
                 self._sync_tasks(section, notion_id, transcript, summary)
@@ -654,7 +659,7 @@ class SyncEngine:
         # Kept for the clean-up pass, which writes this text back in the owner's font.
         self.state.save_page_text(key, page.content_hash, transcript.markdown)
         self._clean_request(run_id, key, page.content_hash, transcript)
-        self._notes_request(run_id, key, [key], transcript.ask_notes)
+        self._notes_request(run_id, key, [key], transcript.ask_notes, page.page_id)
         try:
             self._sync_tasks(page, notion_id, transcript, summary)
         except Exception as exc:  # the page itself is saved; don't fail or redo it for this
@@ -686,12 +691,13 @@ class SyncEngine:
         if getattr(transcript, "undo_clean", False) and self.state.request_undo(key, "mark"):
             self.state.log(run_id, key, "undo-requested", "circled u on the page")
 
-    def _notes_request(self, run_id, key: str, pages: list[str], marked: bool) -> None:
+    def _notes_request(self, run_id, key: str, pages: list[str], marked: bool,
+                       page_id: str | None) -> None:
         """The page carries the circled-? mark: notes are wanted on this record for as long as
         it does (ADR 0018). A clean-up takes the mark off the page, which isn't the owner
         changing their mind."""
         if marked:
-            if self.state.ask_notes(key, True):
+            if self.state.ask_notes(key, True, page_id):
                 self.state.log(run_id, key, "notes-requested", "circled ? on the page")
         elif not any(self.state.cleaned_for(p) for p in pages):
             self.state.ask_notes(key, False)

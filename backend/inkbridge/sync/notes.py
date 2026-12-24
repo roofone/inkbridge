@@ -7,9 +7,10 @@ carries a circled ? in its bottom-right corner. Most pages earn none.
 - A page is read half an hour after it last changed, so writing on it all day costs one reading.
   One with the circled ? is read at once.
 - Claude is shown the page and the other pages of ticked notebooks (and of the page's own).
-- The notes live only in the page's body in Notion. The saved transcript, which Tasks, the
-  weekly review and the calendar read, never holds them, and pages sent to the tablet leave
-  them out (adapters/notion/reader.py).
+- The notes live in the page's body in Notion, and on the tablet page when the page itself
+  asked (sync/tablet_notes.py). The saved transcript, which Tasks, the weekly review and the
+  calendar read, never holds them, and pages sent to the tablet leave them out
+  (adapters/notion/reader.py).
 - A page edited in Notion since InkBridge wrote it isn't touched.
 - A page rewritten with the same words gets its notes back without asking Claude again.
 """
@@ -44,17 +45,19 @@ class NotesSummary:
     notes: int = 0
     waiting: int = 0  # edited in Notion: left alone
     errors: int = 0
+    on_tablet: int = 0  # pages that got theirs on the tablet too
     messages: list[str] = field(default_factory=list)
 
 
 class NotesPass:
     def __init__(self, board, reader, state, retry_delay: float = 2.0, now=None,
-                 quiet: timedelta = QUIET) -> None:
+                 quiet: timedelta = QUIET, tablet=None) -> None:
         self.board = board  # NotesBoard
         self.reader = reader  # ClaudeNoteReader
         self.state = state
         self.retry_delay = retry_delay
         self.quiet = quiet
+        self.tablet = tablet  # TabletNotes: the asked-for notes on the tablet page too
         self._now = now or (lambda: datetime.now(UTC))
 
     def _retry(self, fn):
@@ -83,6 +86,10 @@ class NotesPass:
         s.messages += self.reader.problems
         s.errors += len(self.reader.problems)
         self.reader.problems.clear()
+        if self.tablet is not None:
+            t = self.tablet.run()
+            s.on_tablet = t.written
+            s.messages += t.messages
         return s
 
     def _ticked(self, meta: dict, since: str) -> set[str]:
