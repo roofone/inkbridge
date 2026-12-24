@@ -288,6 +288,18 @@ async def _replay_appointments(s: Settings, record: str, text: str | None, known
     return {"record": record, "appointments": found}
 
 
+async def _replay_transcript(s: Settings, record: str) -> dict:
+    import asyncio
+
+    from inkbridge.runtime import run_transcript_replay
+    from inkbridge.sync.replay import ReplayError
+
+    try:
+        return await asyncio.to_thread(run_transcript_replay, s, _state(), record)
+    except ReplayError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.post("/replay")
 async def replay(request: Request) -> dict:
     """Development only (option dev_replay): run a record's clean-up again on its archived
@@ -296,7 +308,8 @@ async def replay(request: Request) -> dict:
     "post_to": "<scratch Notion page id>" (optional: the result goes there, not in the reply),
     "archive": "p14 " (optional: the archived page whose name holds this; else the first)}.
     Style "appointments" instead reads the record's saved transcript and returns what it would
-    put on the calendar; "text" (optional) replaces the transcript, "known" (optional) lists events already added."""
+    put on the calendar; "text" (optional) replaces the transcript, "known" (optional) lists events already added.
+    Style "transcript" reads the record's scan again with the current prompt."""
     from inkbridge.runtime import run_replay
     from inkbridge.sync.replay import ReplayError
 
@@ -310,6 +323,8 @@ async def replay(request: Request) -> dict:
     archive = str(body.get("archive") or "") or None
     if record and style == "appointments":
         return await _replay_appointments(s, record, body.get("text"), body.get("known"))
+    if record and style == "transcript":
+        return await _replay_transcript(s, record)
     if not record or style not in (None, "restructure", "layout"):
         raise HTTPException(400, 'give {"record": "<Notion page id>"} and optionally a style')
     import asyncio

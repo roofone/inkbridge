@@ -683,15 +683,19 @@ class SyncEngine:
 
     def _sync_tasks(self, page, notion_id: str, transcript, summary: RunSummary) -> None:
         """One Tasks row per checkbox. New checkboxes get a row; a box ticked or unticked on the
-        tablet updates Done. Ticking it in Notion is never undone, and rows for checkboxes
+        tablet updates Done, and crossing out its line closes it. Ticking it in Notion is never undone, and rows for checkboxes
         removed from the page are left alone."""
         known = self.state.get_tasks(page.sync_key)
         seen: dict[str, int] = {}
-        for text, done in transcript.tasks:
+
+        def id_of(text: str) -> str:
             norm = " ".join(re.sub(r"[^\w\s]", "", text.lower()).split())
             base = hashlib.sha256(norm.encode()).hexdigest()[:16]
             seen[base] = seen.get(base, 0) + 1
-            task_id = f"{page.sync_key}#{base}" + (f"-{seen[base]}" if seen[base] > 1 else "")
+            return f"{page.sync_key}#{base}" + (f"-{seen[base]}" if seen[base] > 1 else "")
+
+        for text, done in transcript.tasks:
+            task_id = id_of(text)
             if task_id in known:
                 task_page, last_done = known[task_id]
                 if last_done != done:
@@ -707,6 +711,12 @@ class SyncEngine:
                 return  # no Tasks database: checkboxes stay as to-dos on the page only
             self.state.save_task(task_id, page.sync_key, task_page, done)
             summary.tasks += 1
+        for text in transcript.crossed_tasks:  # crossed out since it was added: closed
+            task_id = id_of(text)
+            if task_id in known and not known[task_id][1]:
+                task_page = known[task_id][0]
+                self._retry(lambda t=task_page: self.publisher.set_task_done(t, True))
+                self.state.save_task(task_id, page.sync_key, task_page, True)
 
     def _retag(self, run_id, page, prev, summary: RunSummary, notebook=None, tag_hash=None):
         key = page.sync_key

@@ -102,3 +102,17 @@ def test_prompt_covers_margin_symbols():
 
     for marker in ('"- ◆ text"', '"- ? text"', '"- → text"', "left margin"):
         assert marker in PROMPT
+
+
+def test_crossed_out_writing_stays_out_of_lists_and_titles():
+    from inkbridge.models import Transcript, drop_crossed, first_line_title
+
+    t = Transcript(
+        "- [ ] ~~Call Sam~~\n- [ ] Call ~~Sam~~ Alex\n- → ~~ask Kim~~\n- ? when\n"
+        "- ◆ ~~go~~ wait\n⭐ ~~old~~\nplain ~~one~~ two\n1. ~~gone~~", "test")
+    assert t.tasks == [("Call Alex", False)]
+    assert t.crossed_tasks == ["Call Sam"]
+    assert t.margin_items == {"decisions": ["wait"], "questions": ["when"], "follow_ups": []}
+    assert t.highlights == []
+    assert drop_crossed("  - a  b\n\n~~x~~\nend") == "  - a  b\n\nend"  # the rest untouched
+    assert first_line_title(["~~Old name~~", "New name"]) == "New name"

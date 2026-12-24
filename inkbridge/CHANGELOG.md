@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.1
+
+- Writing you crossed out shows struck through in Notion instead of as normal text, and stays
+  out of Tasks, Decisions, Open questions, Follow-ups and Highlights. Crossing out a checkbox
+  line that already has a Tasks row closes it. A restructured page leaves crossed-out writing
+  out. Pages already in Notion change the next time you write on them.
+- Development: `POST /replay` with style "transcript" reads a record's scan again.
+
 ## 0.26.0
 
 - Configuration tab: every setting has a plain name and a one-line explanation, and settings are

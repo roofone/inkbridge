@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime
 from typing import Protocol
 
-from inkbridge.models import PageRecord, Transcript, first_line_title
+from inkbridge.models import PageRecord, Transcript, drop_crossed, first_line_title
 
 from .blocks import markdown_to_blocks, restyle_rich_text
 
@@ -51,7 +51,7 @@ _UNSURE = re.compile(r"([\w'’-]+(?:\s[\w'’-]+)?)\s(?:\[\?\]|\(\?\))")
 
 def unsure_words(markdown: str) -> list[str]:
     """Each word the transcriber marked " [?]" (older pages: " (?)"), once, in page order."""
-    return list(dict.fromkeys(m.group(1).split()[-1] for m in _UNSURE.finditer(markdown or "")))
+    return list(dict.fromkeys(m.group(1).split()[-1] for m in _UNSURE.finditer(drop_crossed(markdown or ""))))
 
 
 MARGIN_COLUMNS = {"decisions": "Decisions", "questions": "Open questions", "follow_ups": "Follow-ups"}

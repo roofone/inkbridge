@@ -40,6 +40,11 @@ Rules:
   margin symbol are plain notes: transcribe them as usual.
 - A line that starts with a hooked, L-shaped arrow ("↳") is a sub-item of the list item just
   above it: write "  - ↳ text". It is not a follow-up arrow.
+- Crossed-out writing (a line, or several, drawn through the words): write what was crossed out
+  between ~~ marks and never as normal text. For a whole line, keep its list mark or checkbox in
+  front: "- ~~text~~", "- [ ] ~~text~~". Leave crossed-out words you can't read out altogether,
+  and a word crossed out only to write it again. A line under the words is an underline, not
+  this, and so is a "t" bar or a ruled line of the paper that touches them.
 - Keep emphasis: underlined words as <u>text</u>, and words the writer boxed, circled, or wrote
   heavier as **text**.
 - A hand-drawn five-pointed star (an outlined star shape, not an asterisk in the margin column)

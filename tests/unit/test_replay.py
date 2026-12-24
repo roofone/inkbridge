@@ -81,3 +81,27 @@ def test_a_posted_replay_puts_its_picture_on_the_scratch_page():
     assert "png_base64" not in out and out["image_block"] == "img"
     block_id, children = pub.client.blocks.sent
     assert block_id == "scratch" and children[1]["image"]["file_upload"]["id"] == "up1"
+
+
+def test_transcript_replay_reads_the_records_scan_again(monkeypatch):
+    from types import SimpleNamespace
+
+    import httpx
+
+    from inkbridge.sync.replay import replay_transcript
+
+    got = []
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: got.append(url) or SimpleNamespace(
+        content=b"png", raise_for_status=lambda: None))
+    blocks = [{"id": "b0", "type": "paragraph", "paragraph": {}},
+              {"id": "b1", "type": "image", "image": {"type": "external",
+                                                      "external": {"url": "https://x.test/a"}}},
+              {"id": "b2", "type": "image", "image": {"type": "file",
+                                                      "file": {"url": "https://n.test/scan"}}}]
+    client = SimpleNamespace(
+        pages=SimpleNamespace(retrieve=lambda page_id: {"id": page_id}),
+        blocks=SimpleNamespace(children=SimpleNamespace(
+            list=lambda **kw: {"results": blocks, "has_more": False})))
+    out = replay_transcript(SimpleNamespace(client=client), "rec", Writes())
+    assert got == ["https://n.test/scan"]
+    assert out == {"record": "rec", "transcripts": ["# My page\n\nclean me\n[restructure]"]}

@@ -584,3 +584,17 @@ def test_a_recent_split_transcript_without_its_marks_is_read_again_once(tmp_path
     engine.state.db.execute("UPDATE files SET meta_version = 0")
     engine.run()
     assert engine.transcriber.calls == 3  # read once only
+
+
+def test_a_crossed_out_checkbox_closes_its_task_and_makes_no_new_one(
+    source_dir, publisher, notebook_v2
+):
+    tr = ScriptedTranscriber("- [ ] Email Dana\n- [ ] Ship parser")
+    engine = _engine(source_dir, publisher, tr)
+    engine.run()
+    tr.markdown = "- [ ] ~~Email Dana~~\n- [ ] Ship parser\n- [ ] ~~Never mind~~"
+    notebook_v2.write_to(source_dir / "Work" / "Meetings.note")
+    summary = engine.run()
+    assert summary.tasks == 0
+    assert {t["text"]: t["done"] for t in publisher.tasks.values()} == {
+        "Email Dana": True, "Ship parser": False}
