@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import re
 from dataclasses import dataclass, field
@@ -104,6 +105,51 @@ def drop_crossed(markdown: str) -> str:
             kept = re.sub(r"(?<=\S)[ \t]{2,}", " ", kept).rstrip()
         out.append(kept)
     return "\n".join(out)
+
+
+# --- unsure words ------------------------------------------------------------------------
+# The transcriber writes " [?]" after a word it may have misread (older pages: " (?)").
+_UNSURE_MARK = re.compile(r"[ \t]*(?:\[\?\]|\(\?\))")
+_UNSURE_WORD = re.compile(r"([\w'’-]+)([^\w\s\[]*(?:</u>)?[^\w\s\[]*)[ \t]*\[\?\]")
+
+
+def drop_unsure(text: str) -> str:
+    """The text without its " [?]" marks."""
+    return _UNSURE_MARK.sub("", text)
+
+
+def words_with_marks(text: str) -> list[str]:
+    """The text's words, each " [?]" kept with the word it is about (it never starts a line)."""
+    return re.findall(r"\S+(?:\s+\[\?\])*", text)
+
+
+def keep_unsure(source: str, text: str) -> str:
+    """`text` (`source` rewritten by Claude) with " [?]" after the words `source` marks and
+    nowhere else: a mark on another word is dropped, a lost one is put back where its word
+    still stands. A word that was corrected loses its mark unless the rewrite kept it."""
+    def norm(s: str) -> str:
+        return _UNSURE_MARK.sub(" [?]", s)
+
+    unsure = list(dict.fromkeys(m.group(1).lower() for m in _UNSURE_WORD.finditer(norm(source))))
+    seen: set[str] = set()
+
+    def check(m: re.Match) -> str:
+        word = m.group(1).lower()
+        near = max(unsure, default="",
+                   key=lambda u: difflib.SequenceMatcher(None, u, word).ratio())
+        if near and difflib.SequenceMatcher(None, near, word).ratio() >= 0.6:
+            seen.add(near)
+            return f"{m.group(1)}{m.group(2)}\0"
+        return m.group(1) + m.group(2)
+
+    out = _UNSURE_MARK.sub("", _UNSURE_WORD.sub(check, norm(text)))
+    for word in unsure:
+        if word in seen:
+            continue
+        at = list(re.finditer(rf"(?<![\w'’-]){re.escape(word)}(?![\w'’-])", out, re.IGNORECASE))
+        if at and (len(at) == 1 or len(word) >= 4):  # a short common word: which one?
+            out = out[:at[0].end()] + "\0" + out[at[0].end():]
+    return out.replace("\0", " [?]")
 
 
 _NOT_TEXT = re.compile(  # the transcriber's own remarks: blank pages, margin notes, rules

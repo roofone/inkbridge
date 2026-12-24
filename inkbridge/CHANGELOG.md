@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.0
+
+- Clean up and Restructure write " [?]" after the words Claude wasn't sure of, as in Notion.
+  Before, clean pages left the marks out. Rub one out on the tablet and it goes from Notion with
+  the next sync. A line kept in your own writing gets no mark. Pages cleaned earlier don't change.
+
 ## 0.27.2
 
 - Clean up works on pages with ink written while a toolbar or menu was open on the tablet. It

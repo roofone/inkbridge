@@ -32,5 +32,6 @@ the mark is not an edit that blocks undo.
 
 ## Consequences
 
-The owner finds exceptions by reading pages (and on the tablet, since a changed page is
-re-sent). The [?] is plain text, so search finds them. Clearing it is a manual edit.
+The owner finds exceptions by reading pages (and on the tablet for a page that is
+still chosen to be sent). A page that left the send inbox is not sent again for a " [?]": the owner
+chose that on 2026-12-24. The [?] is plain text, so search finds them. Clearing it is a manual edit.
