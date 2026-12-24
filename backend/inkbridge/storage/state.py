@@ -723,24 +723,6 @@ class StateStore:
         )
         self.db.commit()
 
-    # Pages to send once more though no longer chosen: an unsure pen edit put a " [?]" on
-    # them that the tablet's copy doesn't show (ADR 0015). Page ID -> failed tries so far.
-    def resends(self) -> dict[str, int]:
-        return json.loads(self.get_meta().get("resend_pages") or "{}")
-
-    def queue_resend(self, notion_page_id: str) -> None:
-        self.set_meta(resend_pages=json.dumps({**self.resends(), notion_page_id: 0}))
-
-    def resend_done(self, notion_page_id: str, failed: bool = False, tries: int = 5) -> None:
-        """Take a page off the list; when sending it failed, only after `tries` times."""
-        left = self.resends()
-        n = left.pop(notion_page_id, None)
-        if n is None:
-            return
-        if failed and n + 1 < tries:
-            left[notion_page_id] = n + 1
-        self.set_meta(resend_pages=json.dumps(left))
-
     def filed_page_ids(self, file_id: str) -> set[str]:
         """PAGEIDs InkBridge filed into this notebook (by FILE_ID): not synced as notes."""
         rows = self.db.execute(

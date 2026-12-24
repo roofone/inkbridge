@@ -51,9 +51,6 @@ note with text describing the mark (e.g. "underlined: next Friday"), confidence 
 - summary: under 12 words, e.g. "Replace “lake” with “river”".
 - confidence: high when the mark and its meaning are clear, medium if the handwriting or \
 target is a guess, low if unsure.
-- A printed "[?]" marks a word an earlier reading was unsure of. When the reader crosses out \
-just the "[?]", the word is right: replace_text with the "[?]" left out. When they correct the \
-word before it, leave the "[?]" out too.
 - Transcribe handwriting verbatim; write [illegible] for words you cannot read.
 - If there is no red ink that means anything (a stray dot), return no edits."""
 

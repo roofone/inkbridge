@@ -355,7 +355,6 @@ class Annotations:
                     note += " " + self.board.add_tablet_line(
                         prop["notion_page_id"], prop["block_id"], rv.tablet_line(action, printed, text))
                     s.flagged += 1
-                    self._show_on_tablet(prop["notion_page_id"])
                 except Exception as line_exc:  # noqa: BLE001 - the row still records it
                     log.warning("couldn't add the tablet's version to the page: %s", line_exc)
             self._conflict(row_id, prop, note, s)
@@ -374,20 +373,11 @@ class Annotations:
         self.state.set_applied(row_id, status, result, undo, text)
         if flag:
             s.flagged += 1
-            self._show_on_tablet(prop["notion_page_id"])
         if status == rv.AUTO_APPLIED:
             s.auto_applied += 1
         else:
             s.applied += 1
         return True
-
-    def _show_on_tablet(self, notion_page_id: str) -> None:
-        """Have the page sent once more, so its new " [?]" is on the tablet too, also when it
-        is no longer chosen (sent from the inbox). A weekly page is only ever sent once
-        (ADR 0017)."""
-        sent = self.state.get_sent(notion_page_id)
-        if sent is None or sent.via != "weekly":
-            self.state.queue_resend(notion_page_id)
 
     def _conflict(self, row_id, prop, note: str, s: AnnotationSummary) -> None:
         self.board.set_status(row_id, rv.CONFLICT, note)

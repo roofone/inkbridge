@@ -5,9 +5,6 @@
 - Clean up and Restructure write " [?]" after the words Claude wasn't sure of, as in Notion.
   Before, clean pages left the marks out. Rub one out on the tablet and it goes from Notion with
   the next sync. A line kept in your own writing gets no mark. Pages cleaned earlier don't change.
-- When a pen edit on a sent page is marked " [?]" in Notion, the page is sent to the tablet once
-  more, so the mark shows there too, also when its link has left the send inbox. The copy you
-  wrote on stays. Weekly review pages are still sent only once.
 
 ## 0.27.2
 

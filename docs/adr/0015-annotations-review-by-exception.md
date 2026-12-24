@@ -32,6 +32,6 @@ the mark is not an edit that blocks undo.
 
 ## Consequences
 
-The owner finds exceptions by reading pages, in Notion and on the tablet: a page that gets a
-" [?]" is sent once more even when it is no longer chosen, as pages sent from the inbox aren't
-(`resend_pages` in the state; amended 2026-12-24). Weekly pages are the exception (ADR 0017). The [?] is plain text, so search finds them. Clearing it is a manual edit.
+The owner finds exceptions by reading pages (and on the tablet for a page that is
+still chosen to be sent). A page that left the send inbox is not sent again for a " [?]": the owner
+chose that on 2026-12-24. The [?] is plain text, so search finds them. Clearing it is a manual edit.

@@ -579,7 +579,6 @@ def test_all_mode_applies_unsure_edits_flagged_and_flags_conflicts(tmp_path):
     s = ann.run()
     assert (s.auto_applied, s.flagged) == (1, 1) and board.flags == [True]
     assert board.statuses["row1"][0] == rv.AUTO_APPLIED
-    assert len(ann.state.resends()) == 1  # the tablet gets the [?] too
 
     _, board2, _, ann2 = _auto_setup(tmp_path / "b", "all")
     board2.conflict_on = {"blk-1"}
@@ -587,4 +586,3 @@ def test_all_mode_applies_unsure_edits_flagged_and_flags_conflicts(tmp_path):
     assert s.conflicts == 1 and s.flagged == 1
     assert board2.lines == [("blk-1", "✍️ From the tablet: hiking at the river [?]")]
     assert board2.statuses["row1"][0] == rv.CONFLICT
-    assert len(ann2.state.resends()) == 1
