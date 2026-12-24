@@ -2,7 +2,8 @@
 
 Once a week (option `weekly_day`) InkBridge writes a Notion page with the week's calendar,
 the open actions, questions and follow-ups of every notebook, and the decisions of the last
-seven days. The outbox sends it as a PDF, and pen marks on it come back like on any sent page
+seven days. The outbox puts it in the Note folder as a notebook of its own (a PDF when
+`send_to_notebooks` is off), and pen marks on it come back like on any sent page
 (sync/annotations.py). `collect` then carries what changed on the weekly page to where each
 item was written:
 
@@ -104,12 +105,13 @@ def event_line(e) -> str:
 
 class Weekly:
     def __init__(self, board, state, day: str, hour: int = 5, calendar=None,
-                 now: Callable[[], datetime] | None = None) -> None:
+                 now: Callable[[], datetime] | None = None, notebooks: bool = False) -> None:
         self.board = board
         self.state = state
         self.day = day
         self.hour = hour
         self.calendar = calendar
+        self.notebooks = notebooks  # send as a notebook, not a PDF
         self._now = now or (lambda: datetime.now().astimezone())
 
     # --- making the page ----------------------------------------------------------------
@@ -221,7 +223,10 @@ class Weekly:
             return []
         sent = self.state.get_sent(pages[0]["page_id"])
         if sent and sent.drive_file_id:
-            return []
+            # A page that went out as a PDF before notebooks were on moves over, once.
+            as_pdf = not sent.drive_file_id.startswith("filed:")
+            if not (self.notebooks and as_pdf and not sent.target) or sent.status == "removed":
+                return []
         return [Candidate(pages[0]["page_id"], pages[0]["title"], "", "weekly")]
 
     # --- carrying changes back ------------------------------------------------------------

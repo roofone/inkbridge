@@ -32,7 +32,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 from inkbridge.adapters.notion.reader import KEEP_PDF
-from inkbridge.adapters.supernote.append import append_pages
+from inkbridge.adapters.supernote.append import append_pages, new_notebook
 from inkbridge.adapters.supernote.loading import load_notebook
 from inkbridge.adapters.supernote.rewrite import RewriteError
 
@@ -114,6 +114,7 @@ class NotebookFiler:
         has_full_access: Callable[[], bool],
         matcher=None,
         quiet_seconds: int = 600,
+        notes_folder: str | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.state = state
@@ -122,12 +123,16 @@ class NotebookFiler:
         self.matcher = matcher  # ClaudeNotebookMatcher, or None to file only by choice
         self.quiet_seconds = quiet_seconds
         self.clock = clock
+        self.notes_folder = notes_folder  # Drive ID of the tablet's Note folder
 
     # --- which notebook -------------------------------------------------------------
     def notebooks(self) -> dict[str, dict]:
         """Name -> {source_id, rel_path}. Two notebooks with one name: the first by path."""
         out: dict[str, dict] = {}
+        weekly = self.state.weekly_notebooks()  # one week each: nothing else belongs in them
         for nb in self.state.notebook_files():
+            if nb["source_id"] in weekly:
+                continue
             out.setdefault(notebook_name(nb["rel_path"]), nb)
         return out
 
@@ -165,6 +170,26 @@ class NotebookFiler:
         return books.get(name) if name else None
 
     # --- writing ----------------------------------------------------------------------
+    def create(self, title: str, images, props: dict[str, str]) -> Filed:
+        """Put the pages in the Note folder as a new notebook of their own (the weekly review,
+        ADR 0017). No existing file is touched, so the tablet has nothing to conflict with."""
+        if not self.notes_folder:
+            raise FilingError("the Note folder isn't on Google Drive")
+        if not self.has_full_access():
+            raise FilingError("connect Google Drive again with full access (status page, /drive)")
+        try:
+            data, file_id, page_ids = new_notebook(list(images))
+        except RewriteError as exc:
+            raise FilingError(str(exc)) from exc
+        writer = self.writer_factory()
+        # Two files with one name make the tablet's sync fail.
+        taken, name, n = writer.names_in(self.notes_folder), f"{title}.note", 2
+        while name in taken:
+            name, n = f"{title} ({n}).note", n + 1
+        up = writer.upload(self.notes_folder, name, data, props, "application/octet-stream")
+        log.info("made notebook %s (%d page(s))", name, len(page_ids))
+        return Filed(name, up["id"], file_id, page_ids, "")
+
     def file(self, notebook: dict, images) -> Filed:
         if not self.has_full_access():
             raise Wait("connect Google Drive again with full access (status page, /drive) to "

@@ -1,6 +1,6 @@
 # ADR 0017: A weekly review page whose pen marks close the originals
 
-Status: accepted (2026-12-23)
+Status: accepted (2026-12-23), amended 2026-12-24 (a notebook, not a PDF)
 
 ## Context
 
@@ -10,8 +10,14 @@ one page on the tablet each week, to mark up by pen, with the marks reaching the
 ## Decisions
 
 **It is an ordinary Notion page, sent and read like any other.** The PDF, the pen reading, the
-log and Undo (ADR 0007, 0008, 0012, 0015) need no second path. It is sent once and always as a
-PDF: marks coming back edit the page, and re-sending it for that would only add copies.
+log and Undo (ADR 0007, 0008, 0012, 0015) need no second path. It is sent once: marks coming back edit the page, and re-sending it for that would only add copies.
+
+**It arrives as a new notebook in the Note folder** (0.29.0), where the owner looks, not in
+Document/InkBridge. The pages are made as filed pages are (ADR 0014): the printed page is the
+background, and the ink on it is read the same way. A new file each week, rather than pages added
+to one "Weekly review" notebook, because rewriting a notebook the owner has unsynced writing in
+makes the tablet keep two conflicting copies. It uses the switch and Drive access of ADR 0014;
+without them the page is a PDF. These notebooks aren't offered as places to file other pages.
 
 **Changes are found by comparing the page with how it last read.** Each line's block ID is
 stored with what it stands for. That covers pen marks, ticks made in Notion and Undo with one

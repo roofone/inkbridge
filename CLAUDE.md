@@ -81,9 +81,10 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   (each becomes an event once; run by the watcher after the sync, before clean-up). Replay:
   `POST /replay` with `"style": "appointments"`
 - Weekly review (opt-in, ADR 0017, options `weekly_day`, `weekly_hour`): `sync/weekly.py` (make
-  the page before sending; after annotations, carry ticks, strikes, renames and new actions
-  back to the originals), `adapters/notion/weekly.py`; state tables `weekly_pages`,
-  `weekly_items`. The outbox sends it once, always as a PDF (`extra`)
+  the page before sending; the outbox sends it once, as a new notebook in the Note folder
+  (`filing.create`, never an existing one; a PDF without `send_to_notebooks`); after
+  annotations, carry ticks, strikes, renames and new actions back to the originals),
+  `adapters/notion/weekly.py`; state tables `weekly_pages`, `weekly_items`
 - Claude's notes (ADR 0018, box "Claude's notes" on a Notebooks row, or a circled ? on the page):
   `ai/notes.py` (which lines earn a note; a separate web search that sees only the question),
   `sync/notes.py` (the pass, after clean-up and before sending), `adapters/notion/notes.py` (the

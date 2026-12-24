@@ -9,6 +9,14 @@
   font and full Drive access. Notebooks you ticked keep their notes in Notion only, so InkBridge
   doesn't write to a notebook you may be writing in.
 
+## 0.29.0
+
+- The weekly review is now a notebook of its own in the Note folder, "Weekly review <date>",
+  instead of a PDF in Document/InkBridge. Ticks, corrections and new actions work as before, and
+  a page you add to it syncs like any note. Needs `send_to_notebooks` and full Drive access;
+  without them it stays a PDF. The latest review moves over at the next check. Its PDF goes to
+  the Drive trash, unless you wrote on it.
+
 ## 0.28.2
 
 Fixes from a review of the whole app.

@@ -629,10 +629,18 @@ class NotionPublisher:
     def last_edited(self, notion_page_id: str) -> str:
         return self.client.pages.retrieve(page_id=notion_page_id)["last_edited_time"]
 
-    def unedited(self, notion_page_id: str, page: PageRecord, markdown: str) -> bool:
+    def unedited(self, notion_page_id: str, page: PageRecord, markdown: str,
+                 closed: set[str] = frozenset()) -> bool:
         """Whether a record still reads as InkBridge wrote it from `markdown`, though Notion says
-        it was edited: ticking a box counts as an edit there. `page`: the page as it is now."""
+        it was edited: ticking a box counts as an edit there. `page`: the page as it is now.
+        `closed`: lines closed on a weekly review page, whose "✓ " InkBridge put there."""
         from inkbridge.adapters.notion.notes import is_notes
+        from inkbridge.adapters.notion.weekly import CLOSED
+        from inkbridge.sync.weekly import same
+
+        def column(name: str) -> str:
+            lines = _plain_runs((props.get(name) or {}).get("rich_text")).split("\n")
+            return "\n".join(x.removeprefix(CLOSED) if same(x) in closed else x for x in lines)
 
         transcript = Transcript(markdown, "")
         props = self.client.pages.retrieve(page_id=notion_page_id)["properties"]
@@ -643,8 +651,7 @@ class NotionPublisher:
         margin = transcript.margin_items
         columns = {col: "\n".join(margin[kind]) for kind, col in MARGIN_COLUMNS.items()}
         columns["Highlights"] = "\n".join(transcript.highlights)
-        if any(_plain_runs((props.get(c) or {}).get("rich_text")) != v[:2000]
-               for c, v in columns.items()):
+        if any(column(c) != v[:2000] for c, v in columns.items()):
             return False
         # A tag the tablet doesn't have was added in Notion: writing the page would drop it.
         tags = {o["name"] for o in (props.get("Keywords") or {}).get("multi_select") or []}

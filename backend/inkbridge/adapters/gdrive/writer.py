@@ -322,20 +322,21 @@ class DriveWriter:
             if not token:
                 return names
 
-    def upload(self, folder_id: str, name: str, pdf: bytes, props: dict[str, str]) -> dict:
-        meta = {"name": name, "parents": [folder_id], "mimeType": "application/pdf",
-                "appProperties": props}
-        return self._multipart("POST", f"{UPLOAD}/files", meta, pdf)
+    def upload(self, folder_id: str, name: str, data: bytes, props: dict[str, str],
+               mime: str = "application/pdf") -> dict:
+        meta = {"name": name, "parents": [folder_id], "mimeType": mime, "appProperties": props}
+        return self._multipart("POST", f"{UPLOAD}/files", meta, data, mime)
 
     def replace(self, file_id: str, pdf: bytes, props: dict[str, str]) -> dict:
         """New contents, same file (same name and ID, so the tablet sees an update)."""
         return self._multipart("PATCH", f"{UPLOAD}/files/{file_id}", {"appProperties": props}, pdf)
 
-    def _multipart(self, method: str, url: str, meta: dict, data: bytes) -> dict:
+    def _multipart(self, method: str, url: str, meta: dict, data: bytes,
+                   mime: str = "application/pdf") -> dict:
         boundary = "inkbridge" + secrets.token_hex(8)
         body = (
             f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
-            f"{json.dumps(meta)}\r\n--{boundary}\r\nContent-Type: application/pdf\r\n\r\n"
+            f"{json.dumps(meta)}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n"
         ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
         return self._ok(
             self._call(

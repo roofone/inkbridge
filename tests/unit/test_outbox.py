@@ -83,7 +83,7 @@ class FakeWriter:
     def names_in(self, folder):
         return {f["name"] for f in self.files.values() if f["parent"] == folder}
 
-    def upload(self, folder, name, data, props):
+    def upload(self, folder, name, data, props, mime="application/pdf"):
         self.calls.append("upload")
         fid = f"file-{next(self._ids)}"
         self.files[fid] = {"name": name, "parent": folder, "data": data, "props": props}

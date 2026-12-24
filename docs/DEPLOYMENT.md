@@ -607,8 +607,13 @@ How it behaves:
 
 Set `weekly_day` (and `weekly_hour`, default 5, local time) and restart the app. Sending must be
 set up (section 8), and reading pen marks needs section 9. On that day InkBridge writes a page
-under **Weekly reviews** in Notion and sends it to the tablet as a PDF. If you turn it on
-midweek, the first page is made at once.
+under **Weekly reviews** in Notion and puts it in the tablet's Note folder as a new notebook,
+"Weekly review <date>". If you turn it on midweek, the first page is made at once.
+
+The notebook needs `send_to_notebooks: true` and full Drive access (section 8); otherwise the page
+goes to Document/InkBridge as a PDF. Each week gets a new file, so nothing you have open on the
+tablet is rewritten. Move or delete old ones as you like: ticks still count after a move. A page
+you add to the notebook syncs like any note.
 
 | On the page | What it does |
 | --- | --- |
@@ -616,7 +621,7 @@ midweek, the first page is made at once.
 | Tick, or cross out, a question or follow-up | "✓ " before the line in the record's column |
 | Correct an action's wording | Renames its row in Tasks |
 | Write on a blank line under New actions | New row in Tasks, notebook "Weekly review" |
-| Anything else (margin notes, the Notes page) | Stays on the weekly page in Notion |
+| Anything else (margin notes) | Stays on the weekly page in Notion |
 
 Ticking the page in Notion works the same way; unticking, or Undo in Proposed edits, reopens.
 Deleting the page or a line by hand in Notion closes nothing. The last five pages are read.
