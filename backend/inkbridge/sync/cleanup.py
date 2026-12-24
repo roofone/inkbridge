@@ -481,6 +481,11 @@ class CleanupPass:
             except (RewriteError, TooLong, LayoutError) as exc:
                 self._fail(r, str(exc), out)
                 continue
+            except Exception as exc:  # a bug: fail this page, or every poll would pay again
+                log.exception("clean-up of %s p%d crashed", r["notebook_rel_path"],
+                              r["page_index"] + 1)
+                self._fail(r, f"unexpected error: {exc}", out)
+                continue
             # cleaned again while its clean copy is still there: that copy is rewritten
             live = self.state.cleaned_for(r["sync_key"]) if hasattr(self.state, "cleaned_for") \
                 else None

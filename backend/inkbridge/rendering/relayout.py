@@ -797,7 +797,7 @@ def _sentence_lefts(plan) -> None:
             continue
         b["right"] += a["left"] - b["left"]
         b["left"] = a["left"]
-        b["under"] = a  # _hang_lefts keeps it there once lefts are evened
+        b["carries"] = a  # _hang_lefts keeps it there once lefts are evened
 
 
 _LIST_MARK = re.compile(r"^(\d{1,2}[.)]|[a-z][.)]|[-*•□◆?→↳]|\[[ x]\])\s+")
@@ -807,7 +807,7 @@ def _hang_lefts(plan, width) -> None:
     """A carried-on line starts where the line above does, or under its text when that line
     starts with a list mark ("3. Orig page ...": the next line starts under "Orig")."""
     for b in sorted(plan, key=lambda p: p["lo"]):
-        a = b.pop("under", None)
+        a = b.pop("carries", None)
         if a is None:
             continue
         m = _LIST_MARK.match(a["it"].text.strip())
