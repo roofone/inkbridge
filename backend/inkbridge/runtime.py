@@ -371,12 +371,15 @@ def build_notes(s: Settings, state):
 
 
 def run_notes_replay(s: Settings, state, record_id: str, notebooks: list[str] | None = None,
-                     post_to: str | None = None) -> dict:
+                     post_to: str | None = None, prompt: str | None = None) -> dict:
     """Development: the notes a record would get. The record isn't touched; with `post_to`
-    they are added to that scratch page, as they would look."""
+    they are added to that scratch page, as they would look; `prompt` is tried in place of
+    ai.notes.PROMPT."""
     from inkbridge.ai.notes import Note
 
     notes = build_notes(s, state)
+    if prompt:
+        notes.reader.prompt = prompt
     out = notes.preview(record_id, notebooks)
     if post_to and out["notes"]:
         notes.board.append(post_to, [Note.from_dict(n) for n in out["notes"]])

@@ -41,9 +41,14 @@ Write a note only for a line that one of these fits:
 - conflict: another page above states a different date, number, name or decision for the same
   thing. Say both. Not when the later page is plainly an update the writer made on purpose.
 - lookup: the writer wrote a question of fact, or a reminder to look something up, that public
-  sources answer in a sentence. Give the question to search for, complete on its own, and leave
-  out the names of private people and anything else private from the notebooks. Not for questions
-  about the writer's own work, plans, people or life, which only they can answer.
+  sources answer in a sentence. It counts in the middle of work notes too: when the answer is the
+  same for anyone who asks, about an industry, a market, a public company, a product, a place, a
+  rule or a term ("When is tax season?", "How long do heat pumps last?"), look it up. Use the
+  page's title and the lines around it to see what a short question is about, and put that into
+  the question to search for, so that it is complete on its own. Leave out the names of private
+  people and anything else private from the notebooks. Not for questions only the writer or
+  their colleagues can answer: who does what, how much effort, what it costs them, what to
+  decide or do.
 
 Most pages need no note: return an empty list then. At most {most} notes, the most useful ones.
 Never write advice, opinions, encouragement, summaries, definitions, corrections of spelling, or
@@ -129,6 +134,7 @@ class ClaudeNoteReader:
         client=None,
         preferences: Callable[[], str] | None = None,
         retry_delay: float = 2.0,
+        prompt: str = PROMPT,
     ):
         if client is None:
             import anthropic
@@ -138,6 +144,7 @@ class ClaudeNoteReader:
         self.model = model
         self.preferences = preferences
         self.retry_delay = retry_delay
+        self.prompt = prompt
         self.usage: dict[str, int] = {}  # tokens and searches so far, for the replay
         self.problems: list[str] = []  # lookups that failed; their notes are left out
 
@@ -151,7 +158,7 @@ class ClaudeNoteReader:
             f"{p.text}\n</page>"
             for n, p in enumerate(pages, 1)
         ) or "(none)")
-        prompt = PROMPT.format(
+        prompt = self.prompt.format(
             today=f"{today:%A} {today}", most=MAX_NOTES, text=text,
             which=f"number {own + 1} above" if own is not None else "not among those above",
         )

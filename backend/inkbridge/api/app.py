@@ -315,7 +315,8 @@ async def _replay_transcript(s: Settings, record: str) -> dict:
         raise HTTPException(400, str(exc)) from exc
 
 
-async def _replay_notes(s: Settings, record: str, notebooks, post_to: str | None) -> dict:
+async def _replay_notes(s: Settings, record: str, notebooks, post_to: str | None,
+                        prompt: str | None) -> dict:
     import asyncio
 
     from inkbridge.runtime import run_notes_replay
@@ -327,8 +328,9 @@ async def _replay_notes(s: Settings, record: str, notebooks, post_to: str | None
     ):
         raise HTTPException(400, "notebooks is a list of names")
     try:
-        return await asyncio.to_thread(run_notes_replay, s, _state(), record, notebooks, post_to)
-    except ValueError as exc:
+        return await asyncio.to_thread(run_notes_replay, s, _state(), record, notebooks, post_to,
+                                       prompt)
+    except (ValueError, KeyError, IndexError) as exc:  # the last two: a prompt that is off
         raise HTTPException(400, str(exc)) from exc
 
 
@@ -343,7 +345,8 @@ async def replay(request: Request) -> dict:
     put on the calendar; "text" (optional) replaces the transcript, "known" (optional) lists events already added.
     Style "transcript" reads the record's scan again with the current prompt.
     Style "notes" returns the notes Claude would add to the record; "notebooks" (optional) names
-    others to show Claude, as if ticked, and "post_to" also gets the notes as a block."""
+    others to show Claude, as if ticked, and "post_to" also gets the notes as a block and
+    "prompt" is tried in place of the one in ai/notes.py."""
     from inkbridge.runtime import run_replay
     from inkbridge.sync.replay import ReplayError
 
@@ -360,7 +363,8 @@ async def replay(request: Request) -> dict:
     if record and style == "transcript":
         return await _replay_transcript(s, record)
     if record and style == "notes":
-        return await _replay_notes(s, record, body.get("notebooks"), post_to)
+        return await _replay_notes(s, record, body.get("notebooks"), post_to,
+                                   str(body.get("prompt") or "") or None)
     if not record or style not in (None, "restructure", "layout"):
         raise HTTPException(400, 'give {"record": "<Notion page id>"} and optionally a style')
     import asyncio

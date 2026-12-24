@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.27.1
+
+- Claude's notes: a question of public fact is looked up on the web wherever it stands, also in
+  the middle of work notes. Questions only you or your colleagues can answer still get nothing.
+- Development: `POST /replay` with style "notes" can try another prompt (`prompt`).
+
 ## 0.27.0
 
 - Claude's notes: tick the new "Claude's notes" box on a notebook's row in Notebooks, and Claude
