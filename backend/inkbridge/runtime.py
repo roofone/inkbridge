@@ -199,6 +199,7 @@ def build_outbox(s: Settings, state):
         render=_render_with(handwriting_font_loader(s)),
         filer=build_filer(s, state) if s.send_to_notebooks else None,
         clear_inbox=s.send_clear_inbox,
+        extra=build_weekly(s, state).to_send if s.weekly_enabled else None,
     )
 
 
@@ -286,6 +287,18 @@ def run_replay(s: Settings, state, record_id: str, style: str | None = None,
     return post_result(publisher, post_to, out) if post_to else out
 
 
+def run_transcript_replay(s: Settings, state, record_id: str) -> dict:
+    """Development: a record's scan read again with the current prompt. Writes nothing."""
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.sync.replay import ReplayError, replay_transcript
+
+    reader = _cleanup_transcriber(s, state)
+    if reader is None:
+        raise ReplayError("set anthropic_api_key first")
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    return replay_transcript(publisher, record_id, reader)
+
+
 def _layout_reader(s: Settings):
     """Claude reading a page's layout, when clean-up should keep it."""
     if s.clean_layout == "reflow" or not s.anthropic_api_key:
@@ -293,6 +306,17 @@ def _layout_reader(s: Settings):
     from inkbridge.ai.layout import ClaudeLayout
 
     return ClaudeLayout(api_key=s.anthropic_api_key, model=s.claude_model)
+
+
+def build_weekly(s: Settings, state):
+    """The weekly review page (ADR 0017)."""
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.adapters.notion.weekly import WeeklyBoard
+    from inkbridge.sync.weekly import Weekly
+
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    publisher.ensure_schema()
+    return Weekly(WeeklyBoard(publisher), state, s.weekly_day, s.weekly_hour, build_calendar(s))
 
 
 def build_todoist(s: Settings, state):
@@ -303,4 +327,60 @@ def build_todoist(s: Settings, state):
 
     publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
     publisher.ensure_schema()
-    return TodoistSync(TodoistClient(s.todoist_token), publisher, state, s.todoist_project)
+    return TodoistSync(
+        TodoistClient(s.todoist_token), publisher, state, s.todoist_project,
+        sections=s.todoist_sections,
+    )
+
+
+def build_calendar(s: Settings):
+    """The owner's Google calendar (CalendarClient), or None when calendar_id is empty."""
+    if not s.calendar_id:
+        return None
+    from inkbridge.adapters.gcalendar import CalendarClient
+
+    return CalendarClient.from_service_account(
+        s.calendar_id, s.google_credentials, s.google_credentials_json
+    )
+
+
+def build_appointments(s: Settings, state):
+    """Appointments written in the notebooks -> the calendar (ADR 0016)."""
+    from inkbridge.ai.appointments import ClaudeAppointmentReader
+    from inkbridge.sync.appointments import AppointmentSync
+
+    reader = ClaudeAppointmentReader(
+        api_key=s.anthropic_api_key, model=s.claude_model, preferences=build_preferences(s, state)
+    )
+    return AppointmentSync(build_calendar(s), reader, state)
+
+
+def build_notes(s: Settings, state):
+    """Claude's notes at the bottom of pages (ADR 0018)."""
+    from inkbridge.adapters.notion.notes import NotesBoard
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.ai.notes import ClaudeNoteReader
+    from inkbridge.sync.notes import NotesPass
+
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    publisher.ensure_schema()
+    reader = ClaudeNoteReader(
+        api_key=s.anthropic_api_key, model=s.claude_model, preferences=build_preferences(s, state)
+    )
+    return NotesPass(NotesBoard(publisher), reader, state)
+
+
+def run_notes_replay(s: Settings, state, record_id: str, notebooks: list[str] | None = None,
+                     post_to: str | None = None, prompt: str | None = None) -> dict:
+    """Development: the notes a record would get. The record isn't touched; with `post_to`
+    they are added to that scratch page, as they would look; `prompt` is tried in place of
+    ai.notes.PROMPT."""
+    from inkbridge.ai.notes import Note
+
+    notes = build_notes(s, state)
+    if prompt:
+        notes.reader.prompt = prompt
+    out = notes.preview(record_id, notebooks)
+    if post_to and out["notes"]:
+        notes.board.append(post_to, [Note.from_dict(n) for n in out["notes"]])
+    return out

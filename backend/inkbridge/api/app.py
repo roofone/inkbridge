@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
-from inkbridge.config import Settings
+from inkbridge.config import Settings, advanced_options
 from inkbridge.storage.state import StateStore
 
 log = logging.getLogger(__name__)
@@ -144,7 +144,11 @@ def status() -> dict:
         "send_to_supernote": _send_status(st, meta),
         "annotations": _marks_status(st, meta),
         "todoist": _todoist_status(meta),
+        "calendar": _calendar_status(st, meta),
+        "weekly_review": _weekly_status(st, meta),
+        "claude_notes": _notes_status(st, meta),
         "clean_up": _clean_status(st, meta),
+        "advanced_options": advanced_options(),
     }
 
 
@@ -163,6 +167,51 @@ def _clean_status(st: StateStore, meta: dict) -> dict:
         "last_errors": (meta.get("clean_last_errors") or "").splitlines(),
         "pages": st.cleanup_counts(),
         "undos": st.undo_counts(),
+    }
+
+
+def _calendar_status(st: StateStore, meta: dict) -> dict:
+    s = Settings.from_env()
+    if not s.calendar_id:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "appointments": "on" if s.appointments_enabled else (
+            "off" if s.anthropic_api_key else "missing anthropic_api_key"),
+        "last_run_at": meta.get("calendar_last_at"),
+        "last_errors": (meta.get("calendar_last_errors") or "").splitlines(),
+        "events": st.calendar_counts(),
+    }
+
+
+def _notes_status(st: StateStore, meta: dict) -> dict:
+    import json
+
+    if not Settings.from_env().notes_enabled:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "notebooks_ticked": len(json.loads(meta.get("notes_notebooks") or "[]")),
+        "last_run_at": meta.get("notes_last_at"),
+        "last_errors": (meta.get("notes_last_errors") or "").splitlines(),
+        **st.note_counts(),
+    }
+
+
+def _weekly_status(st: StateStore, meta: dict) -> dict:
+    s = Settings.from_env()
+    if not s.weekly_enabled:
+        return {"enabled": False}
+    pages = st.weekly_pages(1)
+    sent = st.get_sent(pages[0]["page_id"]) if pages else None
+    return {
+        "enabled": True,
+        "every": f"{s.weekly_day} {s.weekly_hour:02d}:00",
+        "last_made_at": meta.get("weekly_made_at"),
+        "latest": pages[0]["title"] if pages else None,
+        "on_tablet": bool(sent and sent.drive_file_id),
+        "last_errors": [e for k in ("create", "collect")
+                        for e in (meta.get(f"weekly_{k}_errors") or "").splitlines()],
     }
 
 
@@ -238,13 +287,66 @@ def annotations() -> dict:
     return asdict(build_annotations(s, _state()).run())
 
 
+async def _replay_appointments(s: Settings, record: str, text: str | None, known) -> dict:
+    import asyncio
+
+    from inkbridge.runtime import build_appointments
+
+    if not s.anthropic_api_key:
+        raise HTTPException(400, "set anthropic_api_key first")
+    st = _state()
+    key = st.sync_key_for(record)
+    text = text or (st.last_page_text(key) if key else None)
+    if not key or not text:
+        raise HTTPException(400, "no saved transcript for that record")
+    found = await asyncio.to_thread(build_appointments(s, st).preview, key, str(text), known)
+    return {"record": record, "appointments": found}
+
+
+async def _replay_transcript(s: Settings, record: str) -> dict:
+    import asyncio
+
+    from inkbridge.runtime import run_transcript_replay
+    from inkbridge.sync.replay import ReplayError
+
+    try:
+        return await asyncio.to_thread(run_transcript_replay, s, _state(), record)
+    except ReplayError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+async def _replay_notes(s: Settings, record: str, notebooks, post_to: str | None,
+                        prompt: str | None) -> dict:
+    import asyncio
+
+    from inkbridge.runtime import run_notes_replay
+
+    if not s.notes_enabled:
+        raise HTTPException(400, "set anthropic_api_key first")
+    if notebooks is not None and not (
+        isinstance(notebooks, list) and all(isinstance(n, str) for n in notebooks)
+    ):
+        raise HTTPException(400, "notebooks is a list of names")
+    try:
+        return await asyncio.to_thread(run_notes_replay, s, _state(), record, notebooks, post_to,
+                                       prompt)
+    except (ValueError, KeyError, IndexError) as exc:  # the last two: a prompt that is off
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.post("/replay")
 async def replay(request: Request) -> dict:
     """Development only (option dev_replay): run a record's clean-up again on its archived
     original, in memory, and return the result. Writes nothing. Body: {"record": "<Notion
     page id>", "style": "restructure" | "layout" (optional; the page's own mark otherwise),
     "post_to": "<scratch Notion page id>" (optional: the result goes there, not in the reply),
-    "archive": "p14 " (optional: the archived page whose name holds this; else the first)}."""
+    "archive": "p14 " (optional: the archived page whose name holds this; else the first)}.
+    Style "appointments" instead reads the record's saved transcript and returns what it would
+    put on the calendar; "text" (optional) replaces the transcript, "known" (optional) lists events already added.
+    Style "transcript" reads the record's scan again with the current prompt.
+    Style "notes" returns the notes Claude would add to the record; "notebooks" (optional) names
+    others to show Claude, as if ticked, and "post_to" also gets the notes as a block and
+    "prompt" is tried in place of the one in ai/notes.py."""
     from inkbridge.runtime import run_replay
     from inkbridge.sync.replay import ReplayError
 
@@ -256,6 +358,13 @@ async def replay(request: Request) -> dict:
     style = body.get("style")
     post_to = str(body.get("post_to") or "").strip() or None
     archive = str(body.get("archive") or "") or None
+    if record and style == "appointments":
+        return await _replay_appointments(s, record, body.get("text"), body.get("known"))
+    if record and style == "transcript":
+        return await _replay_transcript(s, record)
+    if record and style == "notes":
+        return await _replay_notes(s, record, body.get("notebooks"), post_to,
+                                   str(body.get("prompt") or "") or None)
     if not record or style not in (None, "restructure", "layout"):
         raise HTTPException(400, 'give {"record": "<Notion page id>"} and optionally a style')
     import asyncio
@@ -300,15 +409,49 @@ async def redo(request: Request) -> dict:
     return {"page": key, "queued": queued}
 
 
+@app.post("/appointments")
+def appointments() -> dict:
+    """Put new appointments from the notebooks on the calendar now."""
+    from inkbridge.runtime import build_appointments
+
+    s = Settings.from_env()
+    if not s.appointments_enabled:
+        raise HTTPException(400, "set calendar_id and anthropic_api_key first")
+    return asdict(build_appointments(s, _state()).run())
+
+
+@app.post("/notes")
+def notes() -> dict:
+    """Write Claude's notes on new and changed pages now."""
+    from inkbridge.runtime import build_notes
+
+    s = Settings.from_env()
+    if not s.notes_enabled:
+        raise HTTPException(400, "set anthropic_api_key first")
+    return asdict(build_notes(s, _state()).run())
+
+
 @app.post("/todoist")
-def todoist() -> dict:
-    """Run one Todoist pass now instead of waiting for the next poll."""
+def todoist(backlog: bool = False) -> dict:
+    """Run one Todoist pass now instead of waiting for the next poll. `?backlog=true` also
+    adds open tasks from before the token was set."""
     from inkbridge.runtime import build_todoist
 
     s = Settings.from_env()
     if not s.todoist_enabled:
         raise HTTPException(400, "set todoist_token first")
-    return asdict(build_todoist(s, _state()).run())
+    return asdict(build_todoist(s, _state()).run(backlog=backlog))
+
+
+@app.post("/weekly")
+def weekly() -> dict:
+    """Make a weekly review page now; the next poll sends it to the tablet."""
+    from inkbridge.runtime import build_weekly
+
+    s = Settings.from_env()
+    if not s.weekly_enabled:
+        raise HTTPException(400, "set weekly_day first")
+    return asdict(build_weekly(s, _state()).create(force=True))
 
 
 # --- connecting Google Drive for writing (one time) ---------------------------------

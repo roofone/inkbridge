@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime
 from typing import Protocol
 
-from inkbridge.models import PageRecord, Transcript
+from inkbridge.models import PageRecord, Transcript, drop_crossed, first_line_title
 
 from .blocks import markdown_to_blocks, restyle_rich_text
 
@@ -51,7 +51,7 @@ _UNSURE = re.compile(r"([\w'’-]+(?:\s[\w'’-]+)?)\s(?:\[\?\]|\(\?\))")
 
 def unsure_words(markdown: str) -> list[str]:
     """Each word the transcriber marked " [?]" (older pages: " (?)"), once, in page order."""
-    return list(dict.fromkeys(m.group(1).split()[-1] for m in _UNSURE.finditer(markdown or "")))
+    return list(dict.fromkeys(m.group(1).split()[-1] for m in _UNSURE.finditer(drop_crossed(markdown or ""))))
 
 
 MARGIN_COLUMNS = {"decisions": "Decisions", "questions": "Open questions", "follow_ups": "Follow-ups"}
@@ -74,6 +74,8 @@ TASK_SCHEMA = {
 }
 
 SPLIT_COLUMN = "Split by heading"
+SKIP_WEEKLY_COLUMN = "Leave out of weekly review"
+NOTES_COLUMN = "Claude's notes"
 
 # Views of a notebook's pages shown in the body of its Notebooks row, so the pages can be
 # browsed like sub-pages: a list in page order, and the scans as a gallery.
@@ -86,6 +88,10 @@ NOTEBOOK_SCHEMA = {
     "Path": {"rich_text": {}},
     # Ticked by the owner: publish this notebook as one record per marked heading.
     SPLIT_COLUMN: {"checkbox": {}},
+    # Ticked by the owner: this notebook's items stay off the weekly review page (ADR 0017).
+    SKIP_WEEKLY_COLUMN: {"checkbox": {}},
+    # Ticked by the owner: Claude adds short notes under this notebook's new pages (ADR 0018).
+    NOTES_COLUMN: {"checkbox": {}},
 }
 
 
@@ -113,8 +119,31 @@ class Publisher(Protocol):
 
 
 def _title(page: PageRecord, transcript: Transcript) -> str:
-    base = transcript.title or f"{page.notebook_name} p{page.page_index + 1}"
+    """The page's heading, else its first line, else (a blank page) notebook and number."""
+    base = (transcript.title or first_line_title(transcript.markdown.splitlines())
+            or f"{page.notebook_name} p{page.page_index + 1}")
     return base[:200]
+
+
+_NUMBERED = re.compile(r" p\d+$")  # the name a page with no heading used to get
+
+
+def _body_title(blocks: list[dict]) -> str | None:
+    """first_line_title for a page already in Notion. None if it has a heading of its own."""
+    kinds = [b["type"] for b in blocks]
+    if "divider" not in kinds:
+        return None
+    if kinds[0] == "heading_3" and _block_text(blocks[0]) in ("Actions", *MARGIN_COLUMNS.values()):
+        blocks = blocks[kinds.index("divider") + 1 :]  # past the summary (summary_blocks)
+    if any(b["type"].startswith("heading_") for b in blocks):
+        return None
+    return first_line_title(_block_text(b) for b in blocks)
+
+
+def _block_text(block: dict) -> str:
+    runs = (block.get(block["type"]) or {}).get("rich_text") or []
+    text = "".join(r.get("plain_text") or r.get("text", {}).get("content", "") for r in runs)
+    return f"> {text}" if block["type"] == "quote" else text
 
 
 def _option(name: str) -> str:
@@ -281,9 +310,25 @@ class NotionPublisher:
                 return changed
             cursor = res["next_cursor"]
 
+    def name_untitled(self, notion_page_id: str) -> bool:
+        """Name a page still called "<notebook> p<N>" from its first line. True if renamed."""
+        props = self.client.pages.retrieve(page_id=notion_page_id)["properties"]
+        title = "".join(t.get("plain_text", "") for t in props[self.title_prop]["title"])
+        if not _NUMBERED.search(title):
+            return False
+        res = self.client.blocks.children.list(block_id=notion_page_id, page_size=100)
+        name = _body_title(res["results"])
+        if not name:
+            return False  # blank page
+        self.client.pages.update(
+            page_id=notion_page_id,
+            properties={self.title_prop: {"title": [{"type": "text", "text": {"content": name}}]}},
+        )
+        return True
+
     # --- tasks (one row per checkbox) -------------------------------------------------
     def create_task(
-        self, task_id: str, text: str, done: bool, source_page: str, notebook_name: str
+        self, task_id: str, text: str, done: bool, source_page: str | None, notebook_name: str
     ) -> str | None:
         """Create the checkbox's row, or find it again by Task ID. None if no Tasks database."""
         if not self.tasks_data_source_id:
@@ -306,13 +351,20 @@ class NotionPublisher:
                 "Done": {"checkbox": done},
                 "Task ID": _text(task_id),
                 "Notebook": {"select": {"name": _option(notebook_name) or "Untitled"}},
-                TASK_SOURCE: {"relation": [{"id": source_page}]},
+                **({TASK_SOURCE: {"relation": [{"id": source_page}]}} if source_page else {}),
             },
         )
         return created["id"]
 
     def set_task_done(self, task_page_id: str, done: bool) -> None:
         self.client.pages.update(page_id=task_page_id, properties={"Done": {"checkbox": done}})
+
+    def set_task_title(self, task_page_id: str, text: str) -> None:
+        self.client.pages.update(
+            page_id=task_page_id,
+            properties={self._tasks_title: {"title": [
+                {"type": "text", "text": {"content": text[:2000] or "(task)"}}]}},
+        )
 
     def set_task_link(self, task_page_id: str, url: str) -> None:
         self.client.pages.update(page_id=task_page_id, properties={"Todoist": {"url": url}})
@@ -459,8 +511,16 @@ class NotionPublisher:
             cursor = res["next_cursor"]
 
     def split_notebooks(self) -> set[str] | None:
-        """Notebook IDs (the tablet's FILE_ID) whose "Split by heading" box is ticked.
-        None when there is no Notebooks database."""
+        """Notebook IDs whose "Split by heading" box is ticked."""
+        return self._ticked_notebooks(SPLIT_COLUMN)
+
+    def notes_notebooks(self) -> set[str] | None:
+        """Notebook IDs whose "Claude's notes" box is ticked."""
+        return self._ticked_notebooks(NOTES_COLUMN)
+
+    def _ticked_notebooks(self, column: str) -> set[str] | None:
+        """Notebook IDs (the tablet's FILE_ID) whose box is ticked in this column. None when
+        there is no Notebooks database."""
         if not self.notebooks_data_source_id:
             return None
         ids: set[str] = set()
@@ -469,7 +529,7 @@ class NotionPublisher:
             kwargs = {"start_cursor": cursor} if cursor else {}
             res = self.client.data_sources.query(
                 data_source_id=self.notebooks_data_source_id,
-                filter={"property": SPLIT_COLUMN, "checkbox": {"equals": True}},
+                filter={"property": column, "checkbox": {"equals": True}},
                 page_size=100,
                 **kwargs,
             )

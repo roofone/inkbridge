@@ -14,8 +14,42 @@ from dotenv import load_dotenv
 # network secrets), the token never reaches this process. The client still needs a value.
 PROXY_PLACEHOLDER = "injected-by-proxy"
 
+DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
 # Home Assistant apps (add-ons) receive their settings as JSON here.
 HA_OPTIONS_FILE = "/data/options.json"
+
+
+# Options the HA app hides until they are set, and what each does when unset. They have no default
+# in inkbridge/config.yaml, so a saved value equal to one of these can be cleared to hide it.
+ADVANCED_DEFAULTS = {
+    "exclude": [],
+    "keyword": "",
+    "modified_after": "",
+    "split": [],
+    "page_limit": 25,  # set in the Dockerfile
+    "transcriber": "auto",
+    "preferences": True,
+    "clean_quiet_minutes": 10,
+    "clean_line_rules": 1,
+    "clean_keep_original": False,
+    "notify_url": "",
+    "lan_access": False,
+    "allowed_hosts": [],
+    "dev_replay": False,
+}
+
+
+def advanced_options() -> dict[str, list[str]]:
+    """Names (never values) of the advanced HA options that are saved: changed, or at default."""
+    p = Path(os.getenv("INKBRIDGE_OPTIONS_FILE", HA_OPTIONS_FILE))
+    saved = json.loads(p.read_text()) if p.is_file() else {}
+    out: dict[str, list[str]] = {"changed": [], "at_default": []}
+    for name, default in ADVANCED_DEFAULTS.items():
+        if name in saved:
+            same = saved[name] == default or (saved[name] is None and not default)
+            out["at_default" if same else "changed"].append(name)
+    return out
 
 
 def _injected_placeholder() -> str | None:
@@ -131,8 +165,18 @@ class Settings:
     preferences: bool = True
     # Checkbox tasks -> Todoist, completion both ways. Off until a token is set.
     todoist_token: str | None = None
-    # Project for new tasks (created if missing); empty = Inbox.
+    # Project for new tasks (created if missing); empty = "InkBridge". "Inbox" = the Inbox.
     todoist_project: str | None = None
+    # One section per notebook inside that project.
+    todoist_sections: bool = True
+    # Google calendar shared with the service account (its ID; for a main calendar, the owner's
+    # address). Empty = no calendar.
+    calendar_id: str | None = None
+    # Put appointments written in the notebooks on that calendar (ADR 0016).
+    calendar_appointments: bool = True
+    # Weekly review page (ADR 0017): the day it is made and sent, or "off".
+    weekly_day: str = "off"
+    weekly_hour: int = 5  # local time, 0-23
     # Web UI: answer requests that don't come through Home Assistant ingress (direct port).
     # On by default for docker-compose; the HA app defaults it to off.
     lan_access: bool = True
@@ -151,8 +195,21 @@ class Settings:
         return bool(self.todoist_token)
 
     @property
+    def appointments_enabled(self) -> bool:
+        return bool(self.calendar_id and self.calendar_appointments and self.anthropic_api_key)
+
+    @property
+    def notes_enabled(self) -> bool:
+        """Claude's notes can run; the "Claude's notes" boxes in Notion choose the notebooks."""
+        return bool(self.anthropic_api_key)
+
+    @property
     def send_enabled(self) -> bool:
-        return bool(self.send_databases or self.send_inbox_page)
+        return bool(self.send_databases or self.send_inbox_page or self.weekly_enabled)
+
+    @property
+    def weekly_enabled(self) -> bool:
+        return self.weekly_day in DAYS
 
     @property
     def oauth_token_path(self) -> Path:
@@ -217,6 +274,11 @@ class Settings:
             preferences=_bool(os.getenv("INKBRIDGE_PREFERENCES"), True),
             todoist_token=os.getenv("INKBRIDGE_TODOIST_TOKEN") or None,
             todoist_project=os.getenv("INKBRIDGE_TODOIST_PROJECT") or None,
+            todoist_sections=_bool(os.getenv("INKBRIDGE_TODOIST_SECTIONS"), True),
+            calendar_id=(os.getenv("INKBRIDGE_CALENDAR_ID") or "").strip() or None,
+            calendar_appointments=_bool(os.getenv("INKBRIDGE_CALENDAR_APPOINTMENTS"), True),
+            weekly_day=(os.getenv("INKBRIDGE_WEEKLY_DAY") or "off").strip().lower(),
+            weekly_hour=min(23, max(0, int(os.getenv("INKBRIDGE_WEEKLY_HOUR") or "5"))),
             # Off by default under Home Assistant (sidebar only), on for docker-compose.
             lan_access=_bool(
                 os.getenv("INKBRIDGE_LAN_ACCESS"),

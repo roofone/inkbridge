@@ -18,7 +18,7 @@ from inkbridge.adapters.notion.publisher import ORIGINAL_COLUMN
 from inkbridge.adapters.supernote.loading import load_notebook
 from inkbridge.adapters.supernote.parser import parse_notebook
 from inkbridge.adapters.supernote.rewrite import replace_ink
-from inkbridge.models import RESTRUCTURE_MARK, split_marks
+from inkbridge.models import RESTRUCTURE_MARK, PageRecord, split_marks
 from inkbridge.rendering.png import render_page_png
 
 
@@ -130,3 +130,36 @@ def replay_record(publisher, record_id: str, transcriber, cleanup,
         raise ReplayError("couldn't download the archived original")
     name, data = unzip_note(archive)
     return replay_note(data, name, transcriber, cleanup, style)
+
+
+def replay_transcript(publisher, record_id: str, transcriber) -> dict:
+    """The record's scan (or, in a split notebook, each of its scans) transcribed again with
+    the current prompt. The tablet's own heading and star boxes aren't in a scan, so headings
+    may differ from a real sync."""
+    import httpx
+
+    page = publisher.client.pages.retrieve(page_id=record_id)
+    texts: list[str] = []
+    cursor = None
+    while True:
+        more = {"start_cursor": cursor} if cursor else {}
+        res = publisher.client.blocks.children.list(block_id=record_id, page_size=100, **more)
+        for b in res["results"]:
+            url = ((b.get("image") or {}).get("file") or {}).get("url")  # Notion's own files only
+            if not url:
+                continue
+            r = httpx.get(url, timeout=120, follow_redirects=True)
+            r.raise_for_status()
+            blank = PageRecord(
+                notebook_file_id="replay", notebook_name="", notebook_rel_path="replay.note",
+                page_id=b["id"], page_index=len(texts), headings=(), keywords=(),
+                recognized_text=None, content_hash="",
+            )
+            t = transcriber.transcribe(blank, r.content)
+            texts.append(t.markdown if t else "")
+        if not res.get("has_more"):
+            break
+        cursor = res["next_cursor"]
+    if not texts:
+        raise ReplayError("the record has no scan")
+    return {"record": page["id"], "transcripts": texts}

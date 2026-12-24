@@ -144,7 +144,12 @@ If anything goes wrong, stop the new app and start the old one: it is untouched 
 
 ## 4. Configure and start
 
-On the app's **Configuration** tab:
+On the app's **Configuration** tab, each option shows a plain name and a short explanation. The
+tables here use the option's key, which is what **⋮ → Edit in YAML** shows. Advanced options
+(`exclude`, `keyword`, `modified_after`, `split`, `page_limit`, `transcriber`, `preferences`,
+`clean_quiet_minutes`, `clean_line_rules`, `clean_keep_original`, `notify_url`, `lan_access`,
+`allowed_hosts`, `dev_replay`) stay hidden until set: turn on **Show unused optional configuration
+options** below the form.
 
 | Option | Value |
 | --- | --- |
@@ -548,8 +553,10 @@ Checkboxes already become rows in the **Tasks** database. With a Todoist token s
 row also becomes a Todoist task, and ticking it off on either side carries over.
 
 1. In Todoist, open Settings → Integrations → Developer and copy the API token.
-2. Paste it into the app's `todoist_token` option. Optionally set `todoist_project` (created
-   if it doesn't exist); empty sends tasks to the Inbox. Save and restart the app.
+2. Paste it into the app's `todoist_token` option and save. Tasks go to a project called
+   **InkBridge** (created if it doesn't exist), with one section per notebook. Set
+   `todoist_project` for another project ("Inbox" for the Inbox), or turn
+   `todoist_sections` off for no sections.
 3. On the next poll, open checkbox tasks written from now on appear in Todoist. Each task's
    description links to its Tasks row and the page it was written on, and the Tasks row gets a
    **Todoist** link column.
@@ -561,10 +568,88 @@ How it behaves:
   Todoist task (unticking reopens it). Completing a task in Todoist ticks Done in Notion. If
   both sides changed between polls, Notion wins.
 - **Backlog.** Open tasks from before the token was set are skipped. To add them once, run
-  `inkbridge todoist --backlog` (try `--dry-run` first to see the list).
+  `inkbridge todoist --backlog` (try `--dry-run` first to see the list), or
+  `POST /todoist?backlog=true` on the app.
+- A section is named after the notebook when the task is created. Moving a task to another
+  section or project in Todoist is kept; completion still syncs.
 - Tasks already done when first seen aren't added. A task deleted in Todoist stays deleted;
   a row deleted in Notion leaves its Todoist task alone. At most 50 new tasks per poll.
 - `/status` has a `todoist` section; `POST /todoist` runs a pass now.
+
+## 11. Appointments in Google Calendar
+
+With a calendar set, an appointment you write in a notebook ("Dentist Jan 5, 2pm") becomes an
+event that links back to its page (ADR 0016).
+
+1. In the Google Cloud project that holds your service account, enable the **Google Calendar
+   API** (APIs & Services → Library).
+2. In Google Calendar, open Settings → your calendar → **Shared with specific people**, and add
+   the service account's address (`client_email` in its key file) with **Make changes to
+   events**.
+3. Set the app's `calendar_id` option to the calendar's ID (Settings → your calendar →
+   Integrate calendar; for your main calendar it is your address). Save and restart the app.
+
+How it behaves:
+
+- **What counts:** something you'll attend, with a stated day. Page dates, due dates, to-dos,
+  repeating events and past days are left out.
+- With no time written it's an all-day event; with no end, an hour. Times are in the calendar's
+  time zone unless the page names another.
+- **Unsure readings** are added with " [?]" after the title.
+- **No duplicates.** An event already on the calendar at that time with a word of its title in
+  common is left alone.
+- **Changes.** Correct the day or time on the page and the event moves, unless you moved it
+  yourself. Nothing is ever deleted: delete the event in the calendar and it stays deleted.
+- `/status` has a `calendar` section; `POST /appointments` runs a pass now.
+  `calendar_appointments: false` keeps the calendar readable but adds nothing.
+
+## 12. Weekly review page
+
+Set `weekly_day` (and `weekly_hour`, default 5, local time) and restart the app. Sending must be
+set up (section 8), and reading pen marks needs section 9. On that day InkBridge writes a page
+under **Weekly reviews** in Notion and sends it to the tablet as a PDF. If you turn it on
+midweek, the first page is made at once.
+
+| On the page | What it does |
+| --- | --- |
+| Tick, or cross out, an action | Done on its row in Tasks |
+| Tick, or cross out, a question or follow-up | "✓ " before the line in the record's column |
+| Correct an action's wording | Renames its row in Tasks |
+| Write on a blank line under New actions | New row in Tasks, notebook "Weekly review" |
+| Anything else (margin notes, the Notes page) | Stays on the weekly page in Notion |
+
+Ticking the page in Notion works the same way; unticking, or Undo in Proposed edits, reopens.
+Deleting the page or a line by hand in Notion closes nothing. The last five pages are read.
+
+To keep a notebook off the page, tick **Leave out of weekly review** on its row in Notebooks.
+`POST /weekly` makes a page now; `/status` has a `weekly_review` section.
+
+## 13. Claude's notes on your pages
+
+Claude can add a few short notes at the bottom of a page, above the scan: another page of yours
+that answers a line, two pages that disagree, or the answer to a factual question, with its
+source. Most pages get none. It needs `anthropic_api_key`, and is off until you ask for it:
+
+- **For a notebook:** tick **Claude's notes** on its row in Notebooks. Pages you write or change
+  from then on are read, half an hour after you stop writing on them; the ones already there are
+  left alone.
+- **For one page:** draw a **?** with a circle around it in the page's bottom-right corner. It is
+  read at once, and its notebook needn't be ticked. While the mark is there the notes are kept up
+  to date. (A page with the tablet's own recognized text isn't read by Claude, so the mark isn't
+  seen there.)
+
+Good to know:
+
+- Your words aren't touched. The notes are in a grey "Claude's notes" box, only in Notion: they
+  aren't sent to the tablet, and don't reach Tasks, the weekly review or the calendar.
+- To compare pages, Claude is shown the newest pages of the ticked notebooks and of the page's
+  own notebook, never those of others. For a web search only the question is sent, worded without
+  private names.
+- Rewriting the page replaces its notes. If you edit the page in Notion, InkBridge leaves it
+  alone from then on, notes included.
+- Untick the box to stop. Notes already written stay until the page changes.
+- Cost: roughly 3 to 6 cents per page read, plus 1 to 3 cents when it searches the web.
+- `/status` has a `claude_notes` section; `POST /notes` runs a pass now.
 
 ## Clean up handwritten pages
 

@@ -69,6 +69,8 @@ class Watcher:
     def __init__(
         self, engine, state, poll_seconds: int, notifier: Notifier, outbox_factory=None,
         annotations_factory=None, todoist_factory=None, cleanup_factory=None,
+        appointments_factory=None,
+        weekly_factory=None, notes_factory=None,
     ) -> None:
         """`outbox_factory()` builds the Notion → Supernote sender (None: sending is off).
         It is rebuilt after a failure, so connecting Drive later needs no restart."""
@@ -84,16 +86,30 @@ class Watcher:
         self._todoist = None
         self.cleanup_factory = cleanup_factory
         self._cleanup = None
+        self.appointments_factory = appointments_factory
+        self._appointments = None
+        self.weekly_factory = weekly_factory
+        self._weekly = None
+        self.notes_factory = notes_factory
+        self._notes = None
         self.stop = threading.Event()
 
     def poll_once(self) -> None:
         errors = self._poll_notebooks()
+        if self.appointments_factory:  # before clean-up, which may reword a page
+            errors += self._poll_appointments()
         if self.cleanup_factory:
             errors += self._poll_cleanup()
+        if self.notes_factory:  # after clean-up, whose pages are read again first
+            errors += self._poll_notes()
+        if self.weekly_factory:
+            errors += self._poll_weekly("create")  # before sending, so it goes out now
         if self.outbox_factory:
             errors += self._poll_send()
         if self.annotations_factory:
             errors += self._poll_annotations()
+        if self.weekly_factory:
+            errors += self._poll_weekly("collect")  # after the pen marks are on the page
         if self.todoist_factory:
             errors += self._poll_todoist()
         self.notifier.report(errors)
@@ -184,6 +200,62 @@ class Watcher:
                 c.requested, c.cleaned, c.waiting, c.failed,
             )
         return [f"Clean-up: {m}" for m in c.messages]
+
+    def _poll_appointments(self) -> list[str]:
+        try:
+            if self._appointments is None:
+                self._appointments = self.appointments_factory()
+            a = self._appointments.run()
+        except Exception as exc:
+            log.exception("appointments pass failed")
+            self._appointments = None
+            self.state.set_meta(calendar_last_errors=str(exc)[:1000], calendar_last_at=_now())
+            return [f"Calendar: {exc}"]
+        self.state.set_meta(
+            calendar_last_at=_now(), calendar_last_errors="\n".join(a.messages[:10]) or None
+        )
+        if a.pages or a.errors:
+            log.info(
+                "calendar: pages=%d added=%d moved=%d existing=%d errors=%d",
+                a.pages, a.added, a.moved, a.existing, a.errors,
+            )
+        return [f"Calendar: {m}" for m in a.messages]
+
+    def _poll_notes(self) -> list[str]:
+        try:
+            if self._notes is None:
+                self._notes = self.notes_factory()
+            n = self._notes.run()
+        except Exception as exc:
+            log.exception("notes pass failed")
+            self._notes = None
+            self.state.set_meta(notes_last_errors=str(exc)[:1000], notes_last_at=_now())
+            return [f"Claude's notes: {exc}"]
+        self.state.set_meta(
+            notes_last_at=_now(), notes_last_errors="\n".join(n.messages[:10]) or None
+        )
+        if n.read or n.notes or n.errors:
+            log.info("notes: read=%d pages=%d notes=%d waiting=%d errors=%d",
+                     n.read, n.pages, n.notes, n.waiting, n.errors)
+        return [f"Claude's notes: {m}" for m in n.messages]
+
+    def _poll_weekly(self, step: str) -> list[str]:
+        try:
+            if self._weekly is None:
+                self._weekly = self.weekly_factory()
+            w = getattr(self._weekly, step)()
+        except Exception as exc:
+            log.exception("weekly review pass failed")
+            self._weekly = None
+            self.state.set_meta(**{f"weekly_{step}_errors": str(exc)[:1000]})
+            return [f"Weekly review: {exc}"]
+        # A calendar problem on the day the page is made stays visible until the next page.
+        if step == "collect" or w.created:
+            self.state.set_meta(**{f"weekly_{step}_errors": "\n".join(w.messages[:10]) or None})
+        if w.created or w.closed or w.reopened or w.renamed or w.added or w.errors:
+            log.info("weekly review: created=%d closed=%d reopened=%d renamed=%d added=%d errors=%d",
+                     w.created, w.closed, w.reopened, w.renamed, w.added, w.errors)
+        return [f"Weekly review: {m}" for m in w.messages]
 
     def _poll_todoist(self) -> list[str]:
         try:

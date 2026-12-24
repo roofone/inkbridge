@@ -14,9 +14,14 @@ class FakeTodoist:
         self.tasks: dict[str, dict] = {}  # id -> {content, description, checked, deleted}
         self.n = 0
         self.calls: list[str] = []
+        self.sections: dict[tuple[str, str], str] = {}
 
     def project_id(self, name):
-        return "inbox" if not name else f"p-{name}"
+        return "inbox" if name.lower() == "inbox" else f"p-{name}"
+
+    def section_id(self, project_id, name):
+        self.calls.append(f"section {name}")
+        return self.sections.setdefault((project_id, name.lower()), f"s-{name}")
 
     def open_tasks(self):
         return {
@@ -29,12 +34,12 @@ class FakeTodoist:
         t = self.tasks.get(tid)
         return None if not t or t["deleted"] else {"id": tid, **t}
 
-    def create(self, content, description, project_id):
+    def create(self, content, description, project_id, section_id=None):
         self.n += 1
         tid = f"td{self.n}"
         self.tasks[tid] = {
             "content": content, "description": description, "project_id": project_id,
-            "checked": False, "deleted": False,
+            "section_id": section_id, "checked": False, "deleted": False,
         }
         self.calls.append(f"create {content}")
         return {"id": tid}
@@ -55,9 +60,9 @@ class FakeNotion:
         self.rows: dict[str, dict] = {}
         self.links: dict[str, str] = {}
 
-    def add(self, row_id, title, done=False):
+    def add(self, row_id, title, done=False, notebook="My Notebook"):
         self.rows[row_id] = {
-            "title": title, "done": done, "source": "page-1", "notebook": "My Notebook",
+            "title": title, "done": done, "source": "page-1", "notebook": notebook,
             "url": f"https://www.notion.so/{row_id}",
         }
 
@@ -79,8 +84,8 @@ def env(tmp_path):
     return state, notion, todoist, TodoistSync(todoist, notion, state, project="Supernote")
 
 
-def _row(state, notion, row_id, title, done=False):
-    notion.add(row_id, title, done)
+def _row(state, notion, row_id, title, done=False, notebook="My Notebook"):
+    notion.add(row_id, title, done, notebook)
     state.save_task(f"key#{row_id}", "key", row_id, done)
 
 
@@ -168,7 +173,7 @@ def test_backlog_is_skipped_unless_asked(tmp_path):
     notion, todoist = FakeNotion(), FakeTodoist()
     _row(state, notion, "old", "Old task")
     state.db.execute("UPDATE tasks SET created_at = NULL")  # saved before this feature
-    sync = TodoistSync(todoist, notion, state)
+    sync = TodoistSync(todoist, notion, state, project="Inbox", sections=False)
     s = sync.run()
     assert (s.pushed, s.skipped) == (0, 1)
     assert state.get_meta()["todoist_since"]
@@ -179,6 +184,24 @@ def test_backlog_is_skipped_unless_asked(tmp_path):
     assert sync.run(backlog=True).pushed == 1
     assert sorted(t["content"] for t in todoist.tasks.values()) == ["New task", "Old task"]
     assert all(t["project_id"] == "inbox" for t in todoist.tasks.values())
+    assert all(t["section_id"] is None for t in todoist.tasks.values())
+
+
+def test_tasks_sorted_into_a_section_per_notebook(tmp_path):
+    state = StateStore(tmp_path / "s.db")
+    state.set_meta(todoist_since="2000-01-01T00:00:00+00:00")
+    notion, todoist = FakeNotion(), FakeTodoist()
+    _row(state, notion, "a", "Email Dana", notebook="Work")
+    _row(state, notion, "b", "Book flights", notebook="Travel")
+    _row(state, notion, "c", "Send minutes", notebook="work")
+    _row(state, notion, "d", "No notebook", notebook="")
+    TodoistSync(todoist, notion, state).run()  # default project
+    by = {t["content"]: t for t in todoist.tasks.values()}
+    assert {t["project_id"] for t in by.values()} == {"p-InkBridge"}
+    assert by["Email Dana"]["section_id"] == by["Send minutes"]["section_id"] == "s-Work"
+    assert by["Book flights"]["section_id"] == "s-Travel"
+    assert by["No notebook"]["section_id"] is None
+    assert todoist.calls.count("section Work") == 1  # looked up once per pass
 
 
 def test_limit_spreads_pushes_over_polls(env):
@@ -221,7 +244,7 @@ def test_client_calls_todoist_v1():
         seen.append((req.method, req.url.path, req.url.params.get("cursor")))
         assert req.headers["Authorization"] == "Bearer tok"
         path = req.url.path
-        if path == "/api/v1/projects":
+        if path == "/api/v1/projects" and req.method == "GET":
             return httpx.Response(200, json={"results": [
                 {"id": "in", "name": "Inbox", "inbox_project": True},
                 {"id": "p1", "name": "Supernote"},
@@ -232,8 +255,19 @@ def test_client_calls_todoist_v1():
             return httpx.Response(200, json={"results": [{"id": "t1"}], "next_cursor": "c2"})
         if path == "/api/v1/tasks" and req.method == "POST":
             body = json.loads(req.content)
-            assert body == {"content": "Hi", "description": "d", "project_id": "p1"}
+            assert body == {
+                "content": "Hi", "description": "d", "project_id": "p1", "section_id": "s1",
+            }
             return httpx.Response(200, json={"id": "t3"})
+        if path == "/api/v1/sections" and req.method == "GET":
+            assert req.url.params["project_id"] == "p1"
+            return httpx.Response(200, json={"results": [{"id": "s1", "name": "Work"}],
+                                             "next_cursor": None})
+        if path == "/api/v1/sections" and req.method == "POST":
+            assert json.loads(req.content) == {"name": "Travel", "project_id": "p1"}
+            return httpx.Response(200, json={"id": "s2"})
+        if path == "/api/v1/projects" and req.method == "POST":
+            return httpx.Response(200, json={"id": "p2"})
         if path == "/api/v1/tasks/t3/close":
             return httpx.Response(204)
         if path == "/api/v1/tasks/gone/reopen":
@@ -243,10 +277,13 @@ def test_client_calls_todoist_v1():
         return httpx.Response(404)
 
     c = TodoistClient("tok", transport=httpx.MockTransport(handler))
-    assert c.project_id(None) == "in"
+    assert c.project_id("Inbox") == "in"
     assert c.project_id("supernote") == "p1"
+    assert c.project_id("InkBridge") == "p2"
+    assert c.section_id("p1", "work") == "s1"
+    assert c.section_id("p1", "Travel") == "s2"
     assert set(c.open_tasks()) == {"t1", "t2"}
-    assert c.create("Hi", "d", "p1")["id"] == "t3"
+    assert c.create("Hi", "d", "p1", "s1")["id"] == "t3"
     assert c.set_done("t3", True) is True
     assert c.set_done("gone", False) is False
     assert c.get("t9")["checked"] is True

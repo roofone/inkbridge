@@ -9,6 +9,7 @@ from typing import Protocol
 from inkbridge.adapters.notion.preferences import prompt_section
 from inkbridge.models import (
     CLEAN_MARK,
+    NOTES_MARK,
     RESTRUCTURE_MARK,
     UNDO_MARK,
     PageRecord,
@@ -40,6 +41,11 @@ Rules:
   margin symbol are plain notes: transcribe them as usual.
 - A line that starts with a hooked, L-shaped arrow ("↳") is a sub-item of the list item just
   above it: write "  - ↳ text". It is not a follow-up arrow.
+- Crossed-out writing (a line, or several, drawn through the words): write what was crossed out
+  between ~~ marks and never as normal text. For a whole line, keep its list mark or checkbox in
+  front: "- ~~text~~", "- [ ] ~~text~~". Leave crossed-out words you can't read out altogether,
+  and a word crossed out only to write it again. A line under the words is an underline, not
+  this, and so is a "t" bar or a ruled line of the paper that touches them.
 - Keep emphasis: underlined words as <u>text</u>, and words the writer boxed, circled, or wrote
   heavier as **text**.
 - A hand-drawn five-pointed star (an outlined star shape, not an asterisk in the margin column)
@@ -58,6 +64,10 @@ Rules:
 - A small letter "r" with a circle around it there asks for the page to be reorganised. Don't
   transcribe it. When it is there, end your answer with one last line that reads exactly:
   [restructure]
+- A question mark with a circle around it in the bottom-right corner, away from the writing, asks
+  for notes on the page. Don't transcribe it. When it is there, end your answer with one last
+  line that reads exactly: [claude notes]
+  A question mark in the left margin or in the writing, circled or not, is not this.
 - A word you can't read with confidence (it may be transcribed wrong): write your best reading
   followed by " [?]", e.g. "Callum [?]". Use [illegible] only when you can't guess at all.
 Return only the Markdown."""
@@ -182,7 +192,7 @@ class ClaudeTranscriber:
         markdown, marks = split_marks(text.strip())
         return Transcript(markdown=markdown, source="claude", model=response.model,
                           clean_up=CLEAN_MARK in marks, undo_clean=UNDO_MARK in marks,
-                          restructure=RESTRUCTURE_MARK in marks)
+                          restructure=RESTRUCTURE_MARK in marks, ask_notes=NOTES_MARK in marks)
 
     def _preferences(self) -> str:
         return self.preferences() if self.preferences else ""

@@ -71,6 +71,21 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   reads their ink (`mark.read_filed`) when the notebook's md5 changes
 - Todoist (opt-in, ADR 0009): `adapters/todoist.py` (REST v1 client), `sync/todoist.py` (Tasks
   rows → Todoist tasks, completion both ways; runs after annotations when `todoist_token` is set)
+- Calendar (opt-in, ADR 0016, option `calendar_id`): `adapters/gcalendar.py` (one Google
+  calendar shared with the service account; `runtime.build_calendar`, None when unset),
+  `ai/appointments.py` (Claude lists a transcript's appointments), `sync/appointments.py`
+  (each becomes an event once; run by the watcher after the sync, before clean-up). Replay:
+  `POST /replay` with `"style": "appointments"`
+- Weekly review (opt-in, ADR 0017, options `weekly_day`, `weekly_hour`): `sync/weekly.py` (make
+  the page before sending; after annotations, carry ticks, strikes, renames and new actions
+  back to the originals), `adapters/notion/weekly.py`; state tables `weekly_pages`,
+  `weekly_items`. The outbox sends it once, always as a PDF (`extra`)
+- Claude's notes (ADR 0018, box "Claude's notes" on a Notebooks row, or a circled ? on the page):
+  `ai/notes.py` (which lines earn a note; a separate web search that sees only the question),
+  `sync/notes.py` (the pass, after clean-up and before sending), `adapters/notion/notes.py` (the
+  callout above the scan; `is_notes` keeps it out of everything read back from Notion); state
+  tables `note_pages`, `record_texts`. Never put notes in the saved transcript. Replay:
+  `POST /replay` with `"style": "notes"`
 - `fonts/handwriting.py` handwriting font: tablet writing sheets (one box per character) and
   `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet.
   Options `handwriting` + `handwriting_font` (Drive file, read by the service account) set
@@ -145,4 +160,7 @@ is `inkbridge/` (`config.yaml`, `DOCS.md`, `CHANGELOG.md`). HA pulls a prebuilt 
   Defaults: poll every 1800 s, 25 pages per poll, `split` empty (legacy; the "Split by heading"
   box in the Notebooks database is the way to choose notebooks, and the option only ticks it).
 - App options map to env vars (`x` → `INKBRIDGE_X`, `notion_*` → `NOTION_*`). A new option
-  needs `config.yaml` (options + schema) and a matching `Settings` field in `config.py`.
+  needs `config.yaml` (options + schema), a matching `Settings` field in `config.py`, and a name
+  and description in `inkbridge/translations/en.yaml`. An advanced option has no default in
+  `config.yaml` and goes in `ADVANCED_DEFAULTS`, so HA hides it until set. Never rename or nest
+  an option: HA drops saved values (tokens too) whose key left the schema.

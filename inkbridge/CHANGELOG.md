@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.27.1
+
+- Claude's notes: a question of public fact is looked up on the web wherever it stands, also in
+  the middle of work notes. Questions only you or your colleagues can answer still get nothing.
+- Development: `POST /replay` with style "notes" can try another prompt (`prompt`).
+
+## 0.27.0
+
+- Claude's notes: tick the new "Claude's notes" box on a notebook's row in Notebooks, and Claude
+  adds a few short notes at the bottom of its new and changed pages in Notion: another page of
+  yours that answers a line, two that disagree, or a looked-up fact with its source. Most pages
+  get none. For a single page, draw a ? with a circle around it in the bottom-right corner. Off
+  until you do either. The notes aren't sent to the tablet and don't reach Tasks, the weekly
+  review or the calendar.
+- Writing you crossed out shows struck through in Notion instead of as normal text, and stays
+  out of Tasks, Decisions, Open questions, Follow-ups and Highlights. Crossing out a checkbox
+  line that already has a Tasks row closes it. A restructured page leaves crossed-out writing
+  out. Pages already in Notion change the next time you write on them.
+- Development: `POST /replay` with style "transcript" reads a record's scan again, and with style
+  "notes" shows the notes a record would get. Neither changes the record.
+
+## 0.26.0
+
+- Configuration tab: every setting has a plain name and a one-line explanation, and settings are
+  in order by feature. The 14 advanced ones are at the end, hidden behind "Show unused optional
+  configuration options" unless you have set them. No setting was renamed, so saved values and
+  keys carry over.
+- `/status` lists which advanced settings are saved (`advanced_options`, names only).
+
+## 0.25.0
+
+- Todoist: tasks are sorted by notebook. They go to one project (`todoist_project`, now
+  "InkBridge" when empty; "Inbox" still means the Inbox), each in a section named after the
+  notebook it was written in. Turn the sections off with `todoist_sections`.
+- `POST /todoist?backlog=true` adds open tasks written before the token was set, once.
+
+## 0.24.0
+
+- Weekly review page (option `weekly_day`, off by default; `weekly_hour`). Once a week,
+  InkBridge gathers every open action, question and follow-up, plus the last seven days'
+  decisions and the week's calendar (with `calendar_id` set), by notebook, on a page under "Weekly reviews" in Notion and sends it to the
+  tablet as a PDF. Ticking or crossing out a line closes the original; corrected wording of
+  an action renames its task; writing on the blank lines makes new tasks.
+- New "Leave out of weekly review" box in the Notebooks database.
+- Sent PDFs: an empty checkbox prints as a line to write on, and a heading no longer sits
+  alone at the foot of a page above a checkbox list.
+
+## 0.23.0
+
+- Appointments you write in a notebook ("Dentist Jan 5, 2pm") become Google Calendar events
+  that link back to the page. Off until you set the new `calendar_id` option and share that
+  calendar with the service account (docs/DEPLOYMENT.md, section 11). Page dates, due dates and
+  repeating events are left out; unsure readings get " [?]" after the title. Correcting the
+  time on the page moves the event. Nothing is ever deleted.
+
+## 0.21.3
+
+- Pages with no heading are named from their first line instead of "<notebook> p<N>". Pages
+  already in Notion are renamed once, on the first check after the update, unless you edited
+  them there. Blank pages keep the notebook name and page number.
+
 ## 0.21.2
 
 - `POST /redo` also retries a page whose clean-up failed (say, one word read as

@@ -16,14 +16,19 @@ affiliated with Ratta or Notion.
   transcript and an image of the original page.
 - Uses the tablet's own recognized text when there is some, and Claude for the rest.
 - Turns hand-drawn checkboxes into rows in a Tasks database (and Todoist tasks, if you like).
+- Puts appointments you write ("Dentist Jan 5, 2pm") on your Google calendar, if you like.
 - Sorts meeting notes by the symbol you put in the margin: □ action, \* decision, ? open
   question, → follow-up.
+- Adds a few short notes from Claude under a page, if you like: another page that answers a line,
+  two that disagree, or a looked-up fact with its source.
 - Leaves a page alone if you edited it in Notion, and logs the conflict.
 
 **Notion → Supernote**
 
 - Sends the pages you choose to the tablet as PDFs sized for its screen, or adds them to the end
   of a matching notebook.
+- Sends a weekly review page, if you like: everything still open across your notebooks. Tick or
+  cross out a line and the original closes too.
 - Reads your pen marks on those pages and makes the edits in Notion. Edits it is unsure of are
   marked `[?]`, and every applied edit can be undone.
 

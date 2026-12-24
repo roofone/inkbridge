@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -169,6 +170,54 @@ CREATE TABLE IF NOT EXISTS split_pages (
     page_index         INTEGER NOT NULL,
     content_hash       TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS calendar_pages (
+    sync_key  TEXT PRIMARY KEY,                -- a page already looked at for appointments
+    text_hash TEXT NOT NULL                    -- of the transcript that was read (ADR 0016)
+);
+CREATE TABLE IF NOT EXISTS calendar_events (
+    event_id   TEXT NOT NULL,                  -- Google Calendar event ID
+    sync_key   TEXT NOT NULL,                  -- the page it is written on
+    title      TEXT NOT NULL,
+    start      TEXT NOT NULL,                  -- as InkBridge last wrote or found it
+    end        TEXT NOT NULL,
+    all_day    INTEGER NOT NULL,
+    status     TEXT NOT NULL,                  -- added | existing (not ours) | deleted
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (event_id, sync_key)
+);
+-- Weekly review pages (ADR 0017), and what each of their lines stands for: `sources` is a
+-- JSON list of Tasks rows (actions) or synced pages; `original` the line as first printed;
+-- `text` and `done` how it read when last carried back.
+CREATE TABLE IF NOT EXISTS weekly_pages (
+  page_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS weekly_items (
+  block_id TEXT PRIMARY KEY,
+  page_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  sources TEXT NOT NULL,
+  original TEXT NOT NULL,
+  text TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0
+);
+-- Claude's notes (ADR 0018): the version of each record already looked at, whether its page
+-- asks for notes with a circled ?, and the notes last written with a hash of the text they
+-- were written for.
+CREATE TABLE IF NOT EXISTS note_pages (
+  sync_key TEXT PRIMARY KEY,
+  seen_hash TEXT,
+  asked INTEGER NOT NULL DEFAULT 0,
+  text_hash TEXT,
+  notes TEXT NOT NULL DEFAULT '[]'
+);
+-- Record texts read back from Notion, for records whose transcript isn't kept here.
+CREATE TABLE IF NOT EXISTS record_texts (
+  sync_key TEXT PRIMARY KEY,
+  content_hash TEXT NOT NULL,
+  markdown TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -212,6 +261,10 @@ RETRY_MAX_SECONDS = 6 * 3600
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -425,7 +478,8 @@ class StateStore:
             (new_key, page.notebook_file_id, page.notebook_rel_path, page.page_index, old_key),
         )
         self.db.execute("UPDATE transcripts SET sync_key=? WHERE sync_key=?", (new_key, old_key))
-        for table in ("cleanups", "page_texts", "undos"):
+        for table in ("cleanups", "page_texts", "undos", "calendar_pages", "calendar_events",
+                      "note_pages", "record_texts"):
             self.db.execute(f"UPDATE {table} SET sync_key=? WHERE sync_key=?", (new_key, old_key))
         self.db.execute(
             "UPDATE tasks SET task_id = ? || substr(task_id, ?), sync_key = ? WHERE sync_key = ?",
@@ -454,7 +508,7 @@ class StateStore:
     def forget_page(self, sync_key: str) -> None:
         """Stop tracking a record (it stays in Notion), with its transcript and task rows."""
         for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts", "undos",
-                      "split_pages"):
+                      "split_pages", "calendar_pages", "note_pages", "record_texts"):
             self.db.execute(f"DELETE FROM {table} WHERE sync_key = ?", (sync_key,))
         self.db.commit()
 
@@ -766,6 +820,59 @@ class StateStore:
         )
         self.db.commit()
 
+    # --- weekly review pages (ADR 0017) -----------------------------------------------
+    def save_weekly_page(
+        self, page_id: str, title: str, items: list[tuple[str, str, list[str], str]]
+    ) -> None:
+        """`items`: (block ID, kind, source IDs, text) for each line that stands for something."""
+        self.db.execute("INSERT OR REPLACE INTO weekly_pages VALUES (?,?,?)",
+                        (page_id, title, _now()))
+        self.db.executemany(
+            "INSERT OR REPLACE INTO weekly_items VALUES (?,?,?,?,?,?,0)",
+            [(bid, page_id, kind, json.dumps(src), text, text) for bid, kind, src, text in items],
+        )
+        self.db.commit()
+
+    def weekly_pages(self, limit: int) -> list[dict]:
+        """Newest first."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM weekly_pages ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,))]
+
+    def weekly_items(self, page_id: str) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM weekly_items WHERE page_id = ?", (page_id,))
+        return [dict(r, sources=json.loads(r["sources"])) for r in rows]
+
+    def add_weekly_item(self, block_id: str, page_id: str, kind: str, sources: list[str],
+                        text: str, done: bool) -> None:
+        self.db.execute("INSERT OR REPLACE INTO weekly_items VALUES (?,?,?,?,?,?,?)",
+                        (block_id, page_id, kind, json.dumps(sources), text, text, int(done)))
+        self.db.commit()
+
+    def save_weekly_item(self, block_id: str, text: str, done: bool) -> None:
+        self.db.execute("UPDATE weekly_items SET text = ?, done = ? WHERE block_id = ?",
+                        (text, int(done), block_id))
+        self.db.commit()
+
+    def weekly_seen(self, kind: str, done: bool = False) -> set[tuple[str, str]]:
+        """(source ID, normalised line) of items already on a weekly page; with `done`, only
+        those closed there. A line re-read from the tablet still matches."""
+        from inkbridge.sync.weekly import same
+
+        out = set()
+        for r in self.db.execute(
+            "SELECT sources, original, text FROM weekly_items WHERE kind = ? AND done >= ?",
+            (kind, int(done)),
+        ):
+            for source in json.loads(r["sources"]):
+                out |= {(source, same(r["original"])), (source, same(r["text"]))}
+        return out
+
+    def pen_deleted(self, notion_page_id: str) -> set[str]:
+        """Blocks of a page crossed out by pen, unless that was undone."""
+        return {r[0] for r in self.db.execute(
+            "SELECT block_id FROM proposals WHERE notion_page_id = ? AND action = 'delete_block'"
+            " AND status IN ('Applied', 'Auto-applied')", (notion_page_id,))}
+
     # --- clean-up requests (ADR 0013) -------------------------------------------------
     def request_cleanup(self, sync_key: str, content_hash: str, via: str,
                         style: str = "layout", redo: bool = False) -> bool:
@@ -802,6 +909,12 @@ class StateStore:
         row = self.db.execute(
             "SELECT markdown FROM page_texts WHERE sync_key = ? AND content_hash = ?",
             (sync_key, content_hash),
+        ).fetchone()
+        return row[0] if row else None
+
+    def last_page_text(self, sync_key: str) -> str | None:
+        row = self.db.execute(
+            "SELECT markdown FROM page_texts WHERE sync_key = ?", (sync_key,)
         ).fetchone()
         return row[0] if row else None
 
@@ -980,6 +1093,152 @@ class StateStore:
             (notion_page_id.replace("-", ""),),
         ).fetchone()
         return row[0] if row else None
+
+    # --- appointments -> calendar (ADR 0016) --------------------------------------
+    def unread_for_calendar(self) -> list[dict]:
+        """Pages whose transcript changed since they were last looked at for appointments, each
+        with the Notion page to link to: its own record, else (in a notebook split by heading)
+        a section that starts on it, else the notebook's row."""
+        rows = self.db.execute(
+            """SELECT t.sync_key, t.markdown, p.notion_page_id, p.notebook_rel_path
+                 FROM page_texts t JOIN pages p ON p.sync_key = t.sync_key
+               UNION ALL
+               SELECT t.sync_key, t.markdown,
+                      COALESCE((SELECT notion_page_id FROM pages p
+                                 WHERE p.sync_key = t.sync_key || '#0'),
+                               (SELECT p.notion_page_id FROM pages p JOIN split_pages s
+                                    ON p.sync_key = s.section_key
+                                 WHERE s.sync_key = t.sync_key),
+                               n.notion_page_id),
+                      (SELECT notebook_rel_path FROM pages p
+                        WHERE p.notebook_file_id = n.file_id LIMIT 1)
+                 FROM transcripts t
+                 JOIN notebooks n ON n.file_id = substr(t.sync_key, 1, instr(t.sync_key, ':') - 1)
+                WHERE NOT EXISTS (SELECT 1 FROM pages p WHERE p.sync_key = t.sync_key)
+                  AND EXISTS (SELECT 1 FROM pages p WHERE p.notebook_file_id = n.file_id
+                                 AND (instr(p.sync_key, '#') OR p.sync_key LIKE '%:start'))"""
+        ).fetchall()
+        seen = dict(self.db.execute("SELECT sync_key, text_hash FROM calendar_pages").fetchall())
+        return [dict(r) for r in rows if seen.get(r["sync_key"]) != _text_hash(r["markdown"])]
+
+    def read_for_calendar(self, sync_key: str, markdown: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO calendar_pages VALUES (?,?)", (sync_key, _text_hash(markdown))
+        )
+        self.db.commit()
+
+    def calendar_events(self, sync_key: str) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM calendar_events WHERE sync_key = ? ORDER BY start, event_id", (sync_key,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_calendar_event(self, event_id: str, sync_key: str, title: str, slot, status: str):
+        self.db.execute(
+            "INSERT OR REPLACE INTO calendar_events VALUES (?,?,?,?,?,?,?,?)",
+            (event_id, sync_key, title, slot.start.isoformat(), slot.end.isoformat(),
+             int(slot.all_day), status, _now()),
+        )
+        self.db.commit()
+
+    def set_calendar_event_status(self, event_id: str, status: str) -> None:
+        self.db.execute("UPDATE calendar_events SET status = ?, updated_at = ? WHERE event_id = ?",
+                        (status, _now(), event_id))
+        self.db.commit()
+
+    def calendar_counts(self) -> dict[str, int]:
+        return dict(self.db.execute(
+            "SELECT status, COUNT(*) FROM calendar_events GROUP BY status").fetchall())
+
+    # --- Claude's notes (ADR 0018) --------------------------------------------------
+    def ask_notes(self, sync_key: str, on: bool) -> bool:
+        """The record's page has (or no longer has) the circled ?. True when that is new."""
+        row = self.db.execute(
+            "SELECT asked FROM note_pages WHERE sync_key = ?", (sync_key,)).fetchone()
+        if bool(row and row["asked"]) == on:
+            return False
+        self.db.execute(
+            "INSERT INTO note_pages (sync_key, asked) VALUES (?,?)"
+            " ON CONFLICT(sync_key) DO UPDATE SET asked=excluded.asked", (sync_key, int(on)))
+        self.db.commit()
+        return True
+
+    def note_records(self, notebook_ids) -> list[dict]:
+        """Every record of these notebooks (tablet FILE_IDs), in the order they were written."""
+        ids = list(notebook_ids)
+        rows = self.db.execute(
+            f"""SELECT sync_key, page_id, page_index, notebook_file_id, notebook_rel_path,
+                       content_hash, notion_page_id, notion_last_edited
+                  FROM pages WHERE notebook_file_id IN ({','.join('?' * len(ids))})
+                 ORDER BY page_id, sync_key""", ids).fetchall()
+        return [dict(r) for r in rows]
+
+    def notes_pending(self, notebook_ids, since: str, quiet_since: str) -> list[dict]:
+        """Records with a version not looked at yet, in these notebooks or asked for on the
+        page. One written after `quiet_since` waits, unless its page asks: more may be on its
+        way. A page waiting for its clean-up, or cleaned after `since` (this poll), waits: it
+        is about to be read again."""
+        ids = list(notebook_ids)
+        rows = self.db.execute(
+            f"""SELECT p.sync_key, p.page_id, p.notebook_file_id, p.notebook_rel_path,
+                       p.content_hash, p.notion_page_id, p.notion_last_edited,
+                       COALESCE(n.asked, 0) AS asked, n.text_hash, n.notes
+                  FROM pages p LEFT JOIN note_pages n ON n.sync_key = p.sync_key
+                 WHERE p.content_hash IS NOT n.seen_hash
+                   AND (n.asked = 1 OR (p.synced_at <= ?
+                        AND p.notebook_file_id IN ({','.join('?' * len(ids))})))
+                   AND NOT EXISTS (
+                     SELECT 1 FROM cleanups c LEFT JOIN split_pages s ON s.sync_key = c.sync_key
+                      WHERE COALESCE(s.section_key, c.sync_key) = p.sync_key
+                        AND (c.status = 'pending' OR c.updated_at >= ?))
+                 ORDER BY asked DESC, p.synced_at, p.sync_key""", [quiet_since, *ids, since]).fetchall()
+        return [dict(r) for r in rows]
+
+    def skip_notes(self, notebook_ids, since: str) -> None:
+        """Take the notebooks' records as looked at, except those written since then and those
+        whose page asks for notes."""
+        for r in self.note_records(notebook_ids):
+            self.db.execute(
+                """INSERT INTO note_pages (sync_key, seen_hash)
+                   SELECT ?, ? WHERE NOT EXISTS (
+                     SELECT 1 FROM events WHERE sync_key = ? AND at >= ?
+                        AND action IN ('created', 'updated'))
+                   ON CONFLICT(sync_key) DO UPDATE SET seen_hash=excluded.seen_hash
+                     WHERE asked = 0""",
+                (r["sync_key"], r["content_hash"], r["sync_key"], since))
+        self.db.commit()
+
+    def save_notes(self, sync_key: str, text_hash: str, notes: str) -> None:
+        self.db.execute(
+            "INSERT INTO note_pages (sync_key, text_hash, notes) VALUES (?,?,?)"
+            " ON CONFLICT(sync_key) DO UPDATE SET text_hash=excluded.text_hash,"
+            " notes=excluded.notes", (sync_key, text_hash, notes))
+        self.db.commit()
+
+    def notes_seen(self, sync_key: str, content_hash: str) -> None:
+        self.db.execute(
+            "INSERT INTO note_pages (sync_key, seen_hash) VALUES (?,?)"
+            " ON CONFLICT(sync_key) DO UPDATE SET seen_hash=excluded.seen_hash",
+            (sync_key, content_hash))
+        self.db.commit()
+
+    def note_counts(self) -> dict[str, int]:
+        notes = [len(json.loads(r[0])) for r in self.db.execute("SELECT notes FROM note_pages")]
+        asked = self.db.execute("SELECT COUNT(*) FROM note_pages WHERE asked = 1").fetchone()[0]
+        return {"pages_with_notes": sum(map(bool, notes)), "notes": sum(notes),
+                "asked_on_the_page": asked}
+
+    def record_text(self, sync_key: str, content_hash: str) -> str | None:
+        """The record's text at this version: its transcript, else a copy read from Notion."""
+        row = self.db.execute(
+            "SELECT markdown FROM record_texts WHERE sync_key = ? AND content_hash = ?",
+            (sync_key, content_hash)).fetchone()
+        return row[0] if row else self.page_text(sync_key, content_hash)
+
+    def save_record_text(self, sync_key: str, content_hash: str, markdown: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO record_texts VALUES (?,?,?)",
+                        (sync_key, content_hash, markdown))
+        self.db.commit()
 
     # --- status -------------------------------------------------------------------
     def set_meta(self, **values: str | None) -> None:

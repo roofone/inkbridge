@@ -32,7 +32,8 @@ type and its exact printed text):
 For each red annotation, say what change to the Notion document it asks for:
 - replace_text: words crossed out and/or new words written in or above a line (a caret, \
 a correction above a struck word). Give the block's full new text in "text": the printed \
-text with the change applied, everything else verbatim.
+text with the change applied, everything else verbatim. A to_do whose printed text is empty \
+is a blank line to write on: writing on it is replace_text with the writing as "text".
 - delete_block: the whole block is struck through or crossed out.
 - check / uncheck: a checkbox (☐ or ☑) was ticked, crossed, or filled / was struck out.
 - add_text: new text the reader wants added as its own paragraph after the block (an \
