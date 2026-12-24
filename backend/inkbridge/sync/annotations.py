@@ -37,6 +37,7 @@ import numpy as np
 from inkbridge.adapters.notion import review as rv
 from inkbridge.adapters.supernote.mark import MarkPage
 from inkbridge.sync import ink
+from inkbridge.sync.retry import Backoff
 
 log = logging.getLogger(__name__)
 
@@ -156,6 +157,10 @@ class Annotations:
             from inkbridge.adapters.supernote.mark import read_filed
         self._read_filed = read_filed
         self._board_ready = False
+        self.backoff = Backoff()  # files that keep failing to be read
+        # Pages whose edits were only partly recorded (Notion failed midway): (page, printed
+        # page, its regions, the edits left). Finished first, so none is made twice.
+        self._unfinished: dict[tuple[str, int], tuple] = {}
 
     def _board(self) -> None:
         if self._board_ready:
@@ -179,6 +184,8 @@ class Annotations:
                 fp = mark.get("md5Checksum") or mark.get("modifiedTime") or ""
                 if fp == self.state.mark_fingerprint(row["drive_file_id"]):
                     continue
+                if self.backoff.waiting((row["drive_file_id"], fp)):
+                    continue
                 try:
                     if not dry_run:
                         self._board()
@@ -186,7 +193,9 @@ class Annotations:
                     if not dry_run:
                         self.state.save_mark(row["drive_file_id"], mark["id"], fp)
                     s.files += 1
+                    self.backoff.ok((row["drive_file_id"], fp))
                 except Exception as exc:
+                    self.backoff.failed((row["drive_file_id"], fp))
                     log.exception("annotations on %s failed", row["file_name"])
                     s.errors += 1
                     s.messages.append(f"{row['file_name']}: {exc}")
@@ -206,6 +215,8 @@ class Annotations:
         filed = getattr(self.state, "filed_notebooks", None)
         for source_id, keys in (filed() if filed else {}).items():
             key = f"notebook:{source_id}"
+            if self.backoff.waiting(key):
+                continue
             try:
                 meta = self.folder.meta(source_id)
                 if meta is None or meta.get("trashed"):
@@ -231,7 +242,9 @@ class Annotations:
                 if not dry_run:
                     self.state.save_mark(key, source_id, fp)
                 s.files += 1
+                self.backoff.ok(key)
             except Exception as exc:
+                self.backoff.failed(key)
                 log.exception("annotations on filed pages in %s failed", source_id)
                 s.errors += 1
                 s.messages.append(f"filed pages in a notebook: {exc}")
@@ -254,6 +267,7 @@ class Annotations:
         page_map = {int(k): v for k, v in json.loads(row["page_map"]).items()}
         snapshot = {b[0]: (b[1], b[2]) for b in json.loads(row["snapshot"])}
         for mp in pages:
+            self._finish(row, mp.pdf_page, s)
             prev_png = self.state.mark_ink(row["drive_file_id"], mp.pdf_page)
             prev = ink.png_mask(prev_png) if prev_png else None
             fresh = ink.new_ink(mp.ink, prev)
@@ -271,10 +285,27 @@ class Annotations:
                                       f"{p.summary} [{p.confidence}]")
                 s.proposed += len(proposals)
                 continue
-            for p in proposals:
-                self._propose(row, mp, page_img, regs, p, s)
-                s.proposed += 1
-            self.state.save_mark_ink(row["drive_file_id"], mp.pdf_page, ink.mask_png(mp.ink))
+            self._unfinished[row["drive_file_id"], mp.pdf_page] = (
+                mp, page_img, regs, list(proposals))
+            self._finish(row, mp.pdf_page, s)
+
+    def _finish(self, row: dict, pdf_page: int, s: AnnotationSummary) -> None:
+        """Record a page's edits, then its ink as read. If Notion fails midway, the edits left
+        are recorded next time, without asking Claude again."""
+        job = self._unfinished.get((row["drive_file_id"], pdf_page))
+        if job is None:
+            return
+        mp, page_img, regs, left = job
+        while left:
+            row_id, prop = self._record(row, mp, page_img, regs, left[0])
+            p = left.pop(0)
+            s.proposed += 1
+            if rv.auto_ok(p.action, p.confidence, prop["proposed"], self.auto_apply):
+                self._apply(row_id, prop, p.action, prop["printed"], prop["proposed"], s,
+                            rv.AUTO_APPLIED,
+                            flag=rv.flagged(p.confidence, prop["proposed"], self.auto_apply))
+        self.state.save_mark_ink(row["drive_file_id"], pdf_page, ink.mask_png(mp.ink))
+        del self._unfinished[row["drive_file_id"], pdf_page]
 
     def _interpret(self, page_img, all_ink: np.ndarray, fresh: np.ndarray, regs):
         h, w = fresh.shape
@@ -285,7 +316,8 @@ class Annotations:
             p.box = [int(v / f) for v in p.box] if p.box else []
         return proposals
 
-    def _propose(self, row, mp, page_img, regs, p, s: AnnotationSummary) -> None:
+    def _record(self, row, mp, page_img, regs, p) -> tuple[str, dict]:
+        """Add the edit to the "Proposed edits" database and to state."""
         by_id = {r.block_id: r for r in regs}
         reg = by_id.get(p.block_id) if p.block_id else None
         printed = reg.text if reg else ""
@@ -309,10 +341,7 @@ class Annotations:
         )
         self.state.add_proposal(row_id, row["drive_file_id"], mp.pdf_page, row["notion_page_id"],
                                 p.block_id, p.action, printed)
-        if rv.auto_ok(p.action, p.confidence, proposed, self.auto_apply):
-            prop = self.state.get_proposal(row_id)
-            self._apply(row_id, prop, p.action, prop["printed"], proposed, s, rv.AUTO_APPLIED,
-                        flag=rv.flagged(p.confidence, proposed, self.auto_apply))
+        return row_id, {**self.state.get_proposal(row_id), "proposed": proposed}
 
     # --- the user's decisions ---------------------------------------------------------
     def _decisions(self, s: AnnotationSummary) -> None:
@@ -361,16 +390,17 @@ class Annotations:
             return False
         except Exception as exc:
             log.exception("applying %s failed", row_id)
-            self.board.set_status(row_id, rv.FAILED, f"Failed: {exc}"[:1900])
             self.state.set_proposal(row_id, rv.FAILED, str(exc)[:500])
+            self._show(row_id, rv.FAILED, f"Failed: {exc}"[:1900])
             s.errors += 1
             s.messages.append(f"Applying a proposed edit: {exc}")
             return False
         undo = dict(undo, action=action) if undo else {}
         if status == rv.AUTO_APPLIED:
             result += " Set Status to Undo to revert."
-        self.board.set_status(row_id, status, result)
+        # In state first: the page has the change now, whatever happens to its row.
         self.state.set_applied(row_id, status, result, undo, text)
+        self._show(row_id, status, result)
         if flag:
             s.flagged += 1
         if status == rv.AUTO_APPLIED:
@@ -379,9 +409,17 @@ class Annotations:
             s.applied += 1
         return True
 
+    def _show(self, row_id: str, status: str, result: str) -> None:
+        """Set the row's Status and Result. The change itself is done and in state, so a
+        failure here must not make it happen again."""
+        try:
+            self.board.set_status(row_id, status, result)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("couldn't update the Proposed edits row %s: %s", row_id, exc)
+
     def _conflict(self, row_id, prop, note: str, s: AnnotationSummary) -> None:
-        self.board.set_status(row_id, rv.CONFLICT, note)
         self.state.set_proposal(row_id, rv.CONFLICT, note)
+        self._show(row_id, rv.CONFLICT, note)
         self.state.event(prop["notion_page_id"], "conflict", f"proposed edit: {note}")
         s.conflicts += 1
 

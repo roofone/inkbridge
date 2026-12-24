@@ -434,6 +434,7 @@ def restore_page(data: bytes, page_id: str, original: bytes) -> bytes:
     page.recogn_text = src.recogn_text
     page.recogn_file = src.recogn_file
     page.metadata.recogn_status = src.metadata.recogn_status
+    page.metadata.five_star = src.metadata.five_star  # a restructure moves the stars
     work = author._notebook
     src_index = old.pages.index(src)
     for attr in ("titles", "keywords"):  # the page's own headings and keywords come back too

@@ -33,6 +33,11 @@ def _page_hash(page, recognized: str | None) -> str:
     return h.hexdigest()
 
 
+def page_hash(nb: Notebook, index: int) -> str:
+    """The content hash of one page, as `parse_notebook` gives it."""
+    return _page_hash(nb.page(index), _recognized_text(TextConverter(nb), index))
+
+
 def _has_star(page) -> bool:
     """Supernote records a hand-drawn five-pointed star as FIVESTAR page metadata."""
     try:

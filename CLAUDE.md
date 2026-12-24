@@ -27,7 +27,8 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
   owner finds exceptions by reading, not in the database (ADR 0015). Every change stores how
   to revert it; Undo reverts only if the block still reads as InkBridge left it (ADR 0012).
 - **On conflict, propose, don't overwrite.** If a Notion page was edited after InkBridge wrote
-  it (`last_edited_time` check in the publisher), leave it alone and log a `conflict` event.
+  it (`last_edited_time`, then `publisher.unedited`, since ticking a box moves that time too),
+  leave it alone and log a `conflict` event.
 - **No secrets in source.** Config comes from env vars (`.env`, git-ignored) or the HA app's
   options. `.env.example` lists names only.
 - **No personal data in the repo.** The repo is public. Never commit the owner's real notebook,
@@ -54,7 +55,7 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
 - `rendering/png.py` page → PNG (uploaded as the original image)
 - `storage/state.py` SQLite state. Bump `META_VERSION` to backfill tag/link columns without re-transcribing
 - `sync/engine.py` change detection and publish; `watcher.py` poll loop + webhook alerts;
-  `retry.py` backoff; `selection.py` include/exclude/keyword rules
+  `retry.py` backoff; `lock.py` one pass at a time (watcher and POST routes); `selection.py` include/exclude/keyword rules
 - `api/app.py` FastAPI `/health`, `/status`; `cli.py` entry point (`inkbridge inspect|render|sample|notion-setup|sync|list|watch|pdf|send|annotations|todoist|drive-connect|font-sheet|font-build`)
 - Phase 3 (Notion → Supernote): `adapters/notion/reader.py` (chosen pages, block tree),
   `rendering/pdf.py` (WeasyPrint e-ink PDF + block page map), `adapters/gdrive/writer.py`
