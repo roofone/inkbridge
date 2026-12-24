@@ -34,6 +34,7 @@ from datetime import datetime
 from PIL import Image
 
 from inkbridge.adapters.supernote.loading import load_notebook
+from inkbridge.adapters.supernote.parser import page_hash
 from inkbridge.adapters.supernote.rewrite import (
     PageMarks,
     RewriteError,
@@ -68,6 +69,8 @@ from inkbridge.rendering.relayout import (
     stroke_box,
     writing_rules,
 )
+from inkbridge.sync.engine import untouched
+from inkbridge.sync.retry import Backoff, is_transient
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +118,7 @@ class CleanupPass:
         self.notebooks = {n.lower().removesuffix(".note") for n in notebooks}
         self.keep_original = keep_original
         self.line_rules = line_rules  # ruled lines each written line takes (tidy, restructure)
+        self.backoff = Backoff(clock)  # notebooks whose clean-up keeps failing
         self.transcriber = transcriber  # reads a page again when a done clean-up is redone
 
     def run(self) -> CleanupSummary:
@@ -143,9 +147,16 @@ class CleanupPass:
         for req in pending:
             by_file.setdefault(req["notebook_file_id"], []).append(req)
         for reqs in by_file.values():
+            job = ("clean", reqs[0]["notebook_file_id"], reqs[0]["fingerprint"],
+                   tuple((r["sync_key"], r["requested_at"]) for r in reqs))
+            if self.backoff.waiting(job):
+                out.waiting += len(reqs)
+                continue
             try:
                 self._clean_file(writer, font, reqs, out)
+                self.backoff.ok(job)
             except Exception as exc:
+                self.backoff.failed(job)
                 log.exception("clean-up failed for %s", reqs[0]["notebook_rel_path"])
                 out.messages.append(f"{reqs[0]['notebook_rel_path']}: {exc}")
         return out
@@ -168,6 +179,11 @@ class CleanupPass:
         t = self.transcriber.transcribe(page, render_page_png(parsed.notebook, page.page_index))
         if t is None:
             return None
+        if not _on_section(req) and untouched(self.state, self.publisher, req["sync_key"],
+                                              req["notion_page_id"], page):
+            # only a box was ticked: said now, as the text it is compared with changes below
+            self.state.set_last_edited(
+                req["sync_key"], self.publisher.last_edited(req["notion_page_id"]))
         self.state.save_page_text(req["sync_key"], req["content_hash"], t.markdown)
         check = getattr(self.publisher, "set_check_words", None)
         if check is not None and not _on_section(req):
@@ -204,11 +220,31 @@ class CleanupPass:
                     box = "Restructure" if style == "restructure" else "Clean up"
                     self.state.event(key, "clean-requested", f"{box} ticked in Notion")
 
+    def _untick(self, record: str, notion_id: str, untick: Callable[[str], str]) -> None:
+        """Take a tick off a record's box, without that counting as an edit by the owner."""
+        before = self.state.get(record)
+        current = self.publisher.last_edited(notion_id)
+        edited = untick(notion_id)
+        if before and before.notion_last_edited == current:
+            self.state.set_last_edited(record, edited)
+
+    def _untick_failed(self, req: dict, method: str) -> None:
+        """A box that asked for something that can't be done is unticked, or it would ask again
+        (and pay Claude again) at every check."""
+        untick = getattr(self.publisher, method, None)
+        if req.get("via") != "notion" or untick is None:
+            return
+        try:
+            self._untick(_record(req), req["notion_page_id"], untick)
+        except Exception as exc:  # noqa: BLE001 - the failure itself is already recorded
+            log.warning("couldn't untick the box of %s: %s", req["sync_key"], exc)
+
     def _fail(self, req: dict, why: str, out: CleanupSummary) -> None:
         log.warning("clean-up of %s p%d failed: %s", req["notebook_rel_path"],
                     req["page_index"] + 1, why)
         self.state.finish_cleanup(req["sync_key"], "failed", why)
         self.state.event(req["sync_key"], "clean-failed", why)
+        self._untick_failed(req, "untick_clean")
         out.failed += 1
         out.messages.append(f"{req['notebook_rel_path']} p{req['page_index'] + 1}: {why}")
 
@@ -461,10 +497,18 @@ class CleanupPass:
                 self._fail(r, "the page changed after it was marked; mark it again", out)
                 continue
             text = self.state.page_text(r["sync_key"], r["content_hash"])
-            if r.get("retranscribe") and self.transcriber is not None:
+            # The saved text can be older than the page: a record edited in Notion isn't
+            # updated from the tablet. Writing it back would lose the newer handwriting.
+            older = self._is_older(nb, r)
+            if older and self.transcriber is None:
+                self._fail(r, "the page changed since InkBridge last read it", out)
+                continue
+            if (older or r.get("retranscribe")) and self.transcriber is not None:
                 try:
                     text = self._transcribe(data, r)
-                except Exception as exc:  # noqa: BLE001 - reported on the request
+                except Exception as exc:
+                    if _service_down(exc):
+                        raise  # the notebook is tried again later
                     self._fail(r, f"couldn't read the page again: {exc}", out)
                     continue
             if not text or not text.strip():
@@ -481,7 +525,10 @@ class CleanupPass:
             except (RewriteError, TooLong, LayoutError) as exc:
                 self._fail(r, str(exc), out)
                 continue
-            except Exception as exc:  # a bug: fail this page, or every poll would pay again
+            except Exception as exc:
+                if _service_down(exc):
+                    raise  # Claude is busy or unreachable: not this page's fault
+                # a bug: fail this page, or every poll would pay again
                 log.exception("clean-up of %s p%d crashed", r["notebook_rel_path"],
                               r["page_index"] + 1)
                 self._fail(r, f"unexpected error: {exc}", out)
@@ -519,11 +566,7 @@ class CleanupPass:
             if r["live"] and r["live"].get("archive"):  # the first original is already kept
                 archived[r["sync_key"]] = r["live"]["archive"]
                 if r["via"] == "notion":  # untick here too, or the box would ask again
-                    before = self.state.get(_record(r))
-                    current = self.publisher.last_edited(r["notion_page_id"])
-                    edited = self.publisher.untick_clean(r["notion_page_id"])
-                    if before and before.notion_last_edited == current:
-                        self.state.set_last_edited(_record(r), edited)
+                    self._untick(_record(r), r["notion_page_id"], self.publisher.untick_clean)
                 continue
             index = check_page(nb, r["page_id"])
             scan = render_page_png(nb, index)
@@ -563,6 +606,11 @@ class CleanupPass:
             self.state.event(r["sync_key"], "cleaned", f"page {r['page_index'] + 1} {done}")
             out.cleaned += 1
 
+    def _is_older(self, nb, req: dict) -> bool:
+        """Whether the page in the notebook has changed since it was read into state."""
+        index = next((i for i, p in enumerate(nb.pages) if p.page_id == req["page_id"]), None)
+        return index is not None and page_hash(nb, index) != req["content_hash"]
+
     def _record_key(self, sync_key: str) -> str:
         """The record a page is kept on (its section's in a split notebook)."""
         find = getattr(self.state, "record_key", None)
@@ -590,9 +638,16 @@ class CleanupPass:
         for req in pending:
             by_file.setdefault(req["notebook_file_id"], []).append(req)
         for reqs in by_file.values():
+            job = ("undo", reqs[0]["notebook_file_id"], reqs[0]["fingerprint"],
+                   tuple(r["sync_key"] for r in reqs))
+            if self.backoff.waiting(job):
+                out.waiting += len(reqs)
+                continue
             try:
                 self._undo_file(writer, reqs, out)
+                self.backoff.ok(job)
             except Exception as exc:
+                self.backoff.failed(job)
                 log.exception("undo failed for %s", reqs[0]["notebook_rel_path"])
                 out.messages.append(f"{reqs[0]['notebook_rel_path']}: undo: {exc}")
 
@@ -608,6 +663,7 @@ class CleanupPass:
     def _fail_undo(self, req: dict, why: str, out: CleanupSummary | None) -> None:
         self.state.finish_undo(req["sync_key"], "failed", why)
         self.state.event(req["sync_key"], "undo-failed", why)
+        self._untick_failed(req, "untick_undo")
         if out is not None:
             out.failed += 1
             out.messages.append(f"{req['notebook_rel_path']} p{req['page_index'] + 1}: {why}")
@@ -706,6 +762,12 @@ class CleanupPass:
             what = "clean page removed" if job["mode"] == "added" else "page put back as written"
             self.state.event(r["sync_key"], "clean-undone", what)
             out.undone += 1
+
+
+def _service_down(exc: Exception) -> bool:
+    """A failure of Claude's service or the network, not of this page: any reply with an HTTP
+    status (busy, out of credit, a bad key) or none at all."""
+    return isinstance(getattr(exc, "status_code", None), int) or is_transient(exc)
 
 
 def _record(req: dict) -> str:

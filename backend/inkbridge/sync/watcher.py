@@ -14,6 +14,8 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from inkbridge.sync.lock import PASS
+
 log = logging.getLogger(__name__)
 
 
@@ -95,6 +97,10 @@ class Watcher:
         self.stop = threading.Event()
 
     def poll_once(self) -> None:
+        with PASS:
+            self._poll()
+
+    def _poll(self) -> None:
         errors = self._poll_notebooks()
         if self.appointments_factory:  # before clean-up, which may reword a page
             errors += self._poll_appointments()
@@ -284,5 +290,8 @@ class Watcher:
         )
         while not self.stop.is_set():
             t0 = time.monotonic()
-            self.poll_once()
+            try:
+                self.poll_once()
+            except Exception:  # a full disk, a locked database: keep watching
+                log.exception("check failed")
             self.stop.wait(max(1.0, self.poll_seconds - (time.monotonic() - t0)))

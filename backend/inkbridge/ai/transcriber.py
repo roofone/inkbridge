@@ -192,6 +192,8 @@ class ClaudeTranscriber:
         if response.stop_reason == "refusal":
             return None
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
+        if response.stop_reason == "max_tokens":  # keep what there is, but never rewrite from it
+            text = text.rstrip() + "\n\n[illegible]"
         markdown, marks = split_marks(text.strip())
         return Transcript(markdown=markdown, source="claude", model=response.model,
                           clean_up=CLEAN_MARK in marks, undo_clean=UNDO_MARK in marks,

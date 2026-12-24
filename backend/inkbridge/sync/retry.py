@@ -48,3 +48,26 @@ def retry[T](
             if on_retry:
                 on_retry()
     raise AssertionError("unreachable")
+
+
+class Backoff:
+    """Work that keeps failing is tried again at once, then ever less often, so a problem that
+    lasts doesn't cost a Claude call at every check. Kept in memory: a restart tries again."""
+
+    BASE = 300.0
+    MAX = 6 * 3600.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self.clock = clock
+        self._failed: dict[object, tuple[int, float]] = {}
+
+    def waiting(self, key) -> bool:
+        return key in self._failed and self.clock() < self._failed[key][1]
+
+    def failed(self, key) -> None:
+        n = self._failed.get(key, (0, 0.0))[0] + 1
+        delay = min(self.BASE * 2 ** (n - 2), self.MAX) if n > 1 else 0.0
+        self._failed[key] = (n, self.clock() + delay)
+
+    def ok(self, key) -> None:
+        self._failed.pop(key, None)
