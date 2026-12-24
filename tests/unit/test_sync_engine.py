@@ -601,7 +601,7 @@ def test_a_crossed_out_checkbox_closes_its_task_and_makes_no_new_one(
 
 
 def _asks(engine):
-    return {r["sync_key"] for r in engine.state.notes_pending([], "")}
+    return {r["sync_key"] for r in engine.state.notes_pending([], "", "")}
 
 
 def test_the_circled_question_mark_asks_for_notes_until_it_is_rubbed_out(

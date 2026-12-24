@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace as NS
 
 import pytest
@@ -213,7 +213,7 @@ def env(tmp_path):
     old = save(state, notion, "F1:P20261201a", "Launch is March 3")
     state.db.execute("UPDATE events SET at = '2026-12-01T00:00:00+00:00'")
     state.set_meta(last_poll_at="2026-12-24T00:00:00+00:00")
-    notes = NotesPass(NotesBoard(notion), reader, state, retry_delay=0)
+    notes = NotesPass(NotesBoard(notion), reader, state, retry_delay=0, quiet=timedelta(0))
     return NS(state=state, notion=notion, reader=reader, notes=notes, old=old)
 
 
@@ -253,6 +253,15 @@ def test_a_rewritten_page_with_the_same_words_keeps_its_notes_for_free(env):
     env.notes.run()
     assert "notes" in env.notion.kinds(new)
     assert len(env.reader.calls) == 1
+
+
+def test_a_page_still_being_written_on_waits_unless_it_asks(env):
+    env.notes.quiet = timedelta(minutes=30)
+    save(env.state, env.notion, "F1:P20261224b", "When is the launch?")
+    env.notion.ticked = {"F1"}
+    assert env.notes.run().read == 0
+    env.state.ask_notes("F1:P20261224b", True)
+    assert env.notes.run().read == 1
 
 
 def test_a_page_edited_in_notion_is_left_alone(env):

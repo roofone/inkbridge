@@ -1173,9 +1173,10 @@ class StateStore:
                  ORDER BY page_id, sync_key""", ids).fetchall()
         return [dict(r) for r in rows]
 
-    def notes_pending(self, notebook_ids, since: str) -> list[dict]:
+    def notes_pending(self, notebook_ids, since: str, quiet_since: str) -> list[dict]:
         """Records with a version not looked at yet, in these notebooks or asked for on the
-        page. A page waiting for its clean-up, or cleaned after `since` (this poll), waits: it
+        page. One written after `quiet_since` waits, unless its page asks: more may be on its
+        way. A page waiting for its clean-up, or cleaned after `since` (this poll), waits: it
         is about to be read again."""
         ids = list(notebook_ids)
         rows = self.db.execute(
@@ -1184,12 +1185,13 @@ class StateStore:
                        COALESCE(n.asked, 0) AS asked, n.text_hash, n.notes
                   FROM pages p LEFT JOIN note_pages n ON n.sync_key = p.sync_key
                  WHERE p.content_hash IS NOT n.seen_hash
-                   AND (n.asked = 1 OR p.notebook_file_id IN ({','.join('?' * len(ids))}))
+                   AND (n.asked = 1 OR (p.synced_at <= ?
+                        AND p.notebook_file_id IN ({','.join('?' * len(ids))})))
                    AND NOT EXISTS (
                      SELECT 1 FROM cleanups c LEFT JOIN split_pages s ON s.sync_key = c.sync_key
                       WHERE COALESCE(s.section_key, c.sync_key) = p.sync_key
                         AND (c.status = 'pending' OR c.updated_at >= ?))
-                 ORDER BY asked DESC, p.synced_at, p.sync_key""", [*ids, since]).fetchall()
+                 ORDER BY asked DESC, p.synced_at, p.sync_key""", [quiet_since, *ids, since]).fetchall()
         return [dict(r) for r in rows]
 
     def skip_notes(self, notebook_ids, since: str) -> None:

@@ -38,6 +38,7 @@ time along, only when the owner hadn't edited the page.
 
 ## Consequences
 
-One more Claude call for each new or changed page in a ticked notebook. A page rewritten with the
+One more Claude call for each new or changed page in a ticked notebook, half an hour after it was
+last written on, so a page added to all day is read once. A page rewritten with the
 same words gets its notes back without one. A page edited in Notion gets no new notes. A note can
 still be wrong: it links what it rests on.

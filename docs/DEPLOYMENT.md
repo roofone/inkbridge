@@ -631,10 +631,12 @@ that answers a line, two pages that disagree, or the answer to a factual questio
 source. Most pages get none. It needs `anthropic_api_key`, and is off until you ask for it:
 
 - **For a notebook:** tick **Claude's notes** on its row in Notebooks. Pages you write or change
-  from then on are read; the ones already there are left alone.
-- **For one page:** draw a **?** with a circle around it in the page's bottom-right corner. Its
-  notebook needn't be ticked. While the mark is there the notes are kept up to date. (A page with
-  the tablet's own recognized text isn't read by Claude, so the mark isn't seen there.)
+  from then on are read, half an hour after you stop writing on them; the ones already there are
+  left alone.
+- **For one page:** draw a **?** with a circle around it in the page's bottom-right corner. It is
+  read at once, and its notebook needn't be ticked. While the mark is there the notes are kept up
+  to date. (A page with the tablet's own recognized text isn't read by Claude, so the mark isn't
+  seen there.)
 
 Good to know:
 

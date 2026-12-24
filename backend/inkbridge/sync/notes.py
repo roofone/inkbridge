@@ -4,6 +4,8 @@ A page gets notes when its notebook's "Claude's notes" box is ticked in Notion, 
 carries a circled ? in its bottom-right corner. Most pages earn none.
 
 - Only pages new or changed since the box was ticked; the ones already there are left alone.
+- A page is read half an hour after it last changed, so writing on it all day costs one reading.
+  One with the circled ? is read at once.
 - Claude is shown the page and the other pages of ticked notebooks (and of the page's own).
 - The notes live only in the page's body in Notion. The saved transcript, which Tasks, the
   weekly review and the calendar read, never holds them, and pages sent to the tablet leave
@@ -19,7 +21,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 
 from inkbridge.adapters.notion.publisher import notion_url
@@ -31,6 +33,7 @@ from inkbridge.sync.retry import retry
 log = logging.getLogger(__name__)
 
 PAGES_PER_PASS = 10  # that Claude reads; the rest wait for the next poll
+QUIET = timedelta(minutes=30)  # a page still being written on is read once, when it rests
 CONTEXT_CHARS = 30_000  # of other pages shown to Claude, the newest ones
 
 
@@ -45,11 +48,13 @@ class NotesSummary:
 
 
 class NotesPass:
-    def __init__(self, board, reader, state, retry_delay: float = 2.0, now=None) -> None:
+    def __init__(self, board, reader, state, retry_delay: float = 2.0, now=None,
+                 quiet: timedelta = QUIET) -> None:
         self.board = board  # NotesBoard
         self.reader = reader  # ClaudeNoteReader
         self.state = state
         self.retry_delay = retry_delay
+        self.quiet = quiet
         self._now = now or (lambda: datetime.now(UTC))
 
     def _retry(self, fn):
@@ -60,7 +65,8 @@ class NotesPass:
         meta = self.state.get_meta()
         since = meta.get("last_poll_at") or self._now().isoformat()
         ticked = self._ticked(meta, since)
-        pending = self.state.notes_pending(ticked, since)
+        pending = self.state.notes_pending(
+            ticked, since, (self._now() - self.quiet).isoformat())
         for n, row in enumerate(pending):
             if s.read >= PAGES_PER_PASS:
                 break
