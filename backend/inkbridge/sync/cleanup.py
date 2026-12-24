@@ -34,6 +34,7 @@ from datetime import datetime
 from PIL import Image
 
 from inkbridge.adapters.supernote.loading import load_notebook
+from inkbridge.adapters.supernote.notes_ink import hide_notes
 from inkbridge.adapters.supernote.parser import page_hash
 from inkbridge.adapters.supernote.rewrite import (
     PageMarks,
@@ -487,6 +488,7 @@ class CleanupPass:
             out.waiting += 1
             return
         nb = load_notebook(data)
+        noted = hide_notes(nb)  # Claude's notes aren't the owner's writing: not redrawn
 
         pages: dict[str, tuple] = {}
         marks: dict[str, PageMarks] = {}
@@ -499,7 +501,7 @@ class CleanupPass:
             text = self.state.page_text(r["sync_key"], r["content_hash"])
             # The saved text can be older than the page: a record edited in Notion isn't
             # updated from the tablet. Writing it back would lose the newer handwriting.
-            older = self._is_older(nb, r)
+            older = self._is_older(nb, r, noted)
             if older and self.transcriber is None:
                 self._fail(r, "the page changed since InkBridge last read it", out)
                 continue
@@ -606,10 +608,15 @@ class CleanupPass:
             self.state.event(r["sync_key"], "cleaned", f"page {r['page_index'] + 1} {done}")
             out.cleaned += 1
 
-    def _is_older(self, nb, req: dict) -> bool:
+    def _is_older(self, nb, req: dict, noted: dict[int, str]) -> bool:
         """Whether the page in the notebook has changed since it was read into state."""
         index = next((i for i, p in enumerate(nb.pages) if p.page_id == req["page_id"]), None)
-        return index is not None and page_hash(nb, index) != req["content_hash"]
+        if index is None:
+            return False
+        # A page with Claude's notes on it goes by the hash it had without them.
+        found = page_hash(nb, index, noted.get(index))
+        alias = getattr(self.state, "page_alias", None)
+        return (alias(found) if alias else found) != req["content_hash"]
 
     def _record_key(self, sync_key: str) -> str:
         """The record a page is kept on (its section's in a split notebook)."""

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.30.0
+
+- Claude's notes on the tablet too: a page with the circled ? gets them in its empty space, in
+  small type that stands apart from your handwriting, under a "Claude's notes" heading. Pages that already asked get theirs
+  after the update. They are ordinary ink you can move or rub out, and InkBridge leaves them out
+  when it reads the page. No room on the page: they stay in Notion. Needs Clean-up on, with
+  full Drive access. Notebooks you ticked keep their notes in Notion only, so InkBridge
+  doesn't write to a notebook you may be writing in.
+
 ## 0.29.0
 
 - The weekly review is now a notebook of its own in the Note folder, "Weekly review <date>",

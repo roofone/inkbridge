@@ -13,7 +13,7 @@ that disagree, or answer a question of fact.
 **At the bottom, in one marked box (owner's choice).** The owner's text stays as written. Each
 note quotes the line it is about.
 
-**The notes exist only in the page's body in Notion.** Tasks, the weekly review and the calendar
+**In Notion, the notes exist only in the page's body.** Tasks, the weekly review and the calendar
 read the saved transcript, which never holds them, and the reader that prints pages for the
 tablet drops the box. Otherwise Claude's words could come back as the owner's.
 
@@ -35,6 +35,16 @@ only. This also keeps text on a page from steering a search.
 **The notes pass runs after clean-up and before sending.** A page waiting for clean-up waits,
 since it is about to be read again. InkBridge's own edit moves the record's saved last-edited
 time along, only when the owner hadn't edited the page.
+
+**On the tablet too, when the page asks (added 2026-12-24, owner's request).** A page with the
+circled ? gets the notes in its empty space as pen strokes in small type (owner's choice: it stands
+apart from handwriting and saves room). Pages that get
+notes because their notebook is ticked don't: rewriting a notebook the owner may be writing in
+risks a sync conflict on the tablet, and drawing the mark is asking for it. The strokes carry one
+constant, unusual pen pressure, by which InkBridge takes them off a page whenever it reads one,
+so they never reach the transcript, the scan, a clean-up or the page's change hash. The
+owner's strokes, bitmap and headings are checked to be unchanged, and Drive's copy as it was is
+pinned. The notes are written once; rubbed out while the ? stays, they come back.
 
 ## Consequences
 

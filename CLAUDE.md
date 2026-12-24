@@ -12,10 +12,13 @@ integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase p
 - **Never modify a native `.note` notebook**, except pages the owner marks for clean-up
   (ADR 0013). Sources are read-only: Drive uses the `drive.readonly` scope, local files are
   opened `rb`, and a test asserts bytes and mtime are unchanged after a sync. Keep it that way.
-  Only `sync/cleanup.py` writes a notebook, only with `clean_up` on, only marked pages, and
+  Only `sync/cleanup.py` (and the additions below) writes a notebook, only with `clean_up` on, only marked pages, and
   only after archiving the original in Notion and passing its freshness and rewrite checks. Phase 3 writes to Drive only through OAuth
   `drive.file` (InkBridge's own folder and PDFs), and never replaces a PDF that has a `.mark`
   annotation file (ADR 0007).
+  Claude's notes (ADR 0018) are added as extra ink to pages with the circled ?, through
+  `adapters/supernote/notes_ink.py` (verifies the owner's ink is unchanged) and
+  `sync/tablet_notes.py` (quiet file, md5 recheck, Drive revision pinned first).
   Filing into notebooks (ADR 0014, option `send_to_notebooks`) only appends pages at the end
   of a notebook, through `adapters/supernote/append.py` (verifies every existing page is
   unchanged) and `sync/filing.py` (quiet file, md5 recheck, Drive revision pinned first).
@@ -86,7 +89,10 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   `ai/notes.py` (which lines earn a note; a separate web search that sees only the question),
   `sync/notes.py` (the pass, after clean-up and before sending), `adapters/notion/notes.py` (the
   callout above the scan; `is_notes` keeps it out of everything read back from Notion); state
-  tables `note_pages`, `record_texts`. Never put notes in the saved transcript. Replay:
+  tables `note_pages`, `record_texts`. Never put notes in the saved transcript.
+  On the tablet (circled ? only, needs `clean_up`): `sync/tablet_notes.py`, `rendering/notestrokes.py`;
+  note strokes carry the pen pressure `NOTE_PRESSURE`, and `hide_notes` takes them off in
+  `parse_notebook`; `page_aliases` maps the page's new hash to its old one. Replay:
   `POST /replay` with `"style": "notes"`
 - `fonts/handwriting.py` handwriting font: tablet writing sheets (one box per character) and
   `.note` pen layer → traced OpenType font (`font` extra). Never commit a real font or sheet.

@@ -212,6 +212,11 @@ CREATE TABLE IF NOT EXISTS note_pages (
   text_hash TEXT,
   notes TEXT NOT NULL DEFAULT '[]'
 );
+-- A page's hash once Claude's notes were added to it on the tablet, and the hash it had.
+CREATE TABLE IF NOT EXISTS page_aliases (
+  page_hash TEXT PRIMARY KEY,
+  same_as TEXT NOT NULL
+);
 -- Record texts read back from Notion, for records whose transcript isn't kept here.
 CREATE TABLE IF NOT EXISTS record_texts (
   sync_key TEXT PRIMARY KEY,
@@ -226,6 +231,9 @@ CREATE TABLE IF NOT EXISTS meta (
 
 # Columns added after the first release, applied to existing state DBs on open.
 MIGRATIONS = {
+    # Claude's notes on the tablet (ADR 0018): NULL (to do) | done | failed: <why>, and the PAGEID
+    # of the page with the circled ? (a section record can span pages).
+    "note_pages": {"tablet": "TEXT", "tablet_page": "TEXT"},
     # Clean-up style (ADR 0013): layout (keep the page's layout) | restructure (reorganise).
     "cleanups": {"style": "TEXT NOT NULL DEFAULT 'layout'",
                  "retranscribe": "INTEGER NOT NULL DEFAULT 0"},
@@ -1211,15 +1219,21 @@ class StateStore:
             "SELECT status, COUNT(*) FROM calendar_events GROUP BY status").fetchall())
 
     # --- Claude's notes (ADR 0018) --------------------------------------------------
-    def ask_notes(self, sync_key: str, on: bool) -> bool:
-        """The record's page has (or no longer has) the circled ?. True when that is new."""
+    def ask_notes(self, sync_key: str, on: bool, page_id: str | None = None) -> bool:
+        """The record's page (PAGEID `page_id`) has, or no longer has, the circled ?. True when
+        that is new."""
+        if page_id:
+            self.db.execute("UPDATE note_pages SET tablet_page = ? WHERE sync_key = ?",
+                            (page_id, sync_key))
+            self.db.commit()
         row = self.db.execute(
             "SELECT asked FROM note_pages WHERE sync_key = ?", (sync_key,)).fetchone()
         if bool(row and row["asked"]) == on:
             return False
         self.db.execute(
-            "INSERT INTO note_pages (sync_key, asked) VALUES (?,?)"
-            " ON CONFLICT(sync_key) DO UPDATE SET asked=excluded.asked", (sync_key, int(on)))
+            "INSERT INTO note_pages (sync_key, asked, tablet_page) VALUES (?,?,?)"
+            " ON CONFLICT(sync_key) DO UPDATE SET asked=excluded.asked, tablet=NULL,"
+            " tablet_page=excluded.tablet_page", (sync_key, int(on), page_id))
         self.db.commit()
         return True
 
@@ -1278,15 +1292,69 @@ class StateStore:
     def notes_seen(self, sync_key: str, content_hash: str) -> None:
         self.db.execute(
             "INSERT INTO note_pages (sync_key, seen_hash) VALUES (?,?)"
-            " ON CONFLICT(sync_key) DO UPDATE SET seen_hash=excluded.seen_hash",
+            " ON CONFLICT(sync_key) DO UPDATE SET seen_hash=excluded.seen_hash,"
+            # the page changed: one the notes couldn't be put on gets another try
+            " tablet=CASE WHEN tablet='done' THEN 'done' END",
             (sync_key, content_hash))
         self.db.commit()
+
+    def tablet_notes_pending(self) -> list[dict]:
+        """Pages that asked for notes with the circled ? and have some, but not yet on the
+        tablet, with their notebook's Drive file. Not while the page waits for a clean-up."""
+        rows = self.db.execute(
+            """SELECT p.sync_key, p.notebook_rel_path, n.notes, f.source_id, f.fingerprint,
+                      COALESCE(n.tablet_page, p.page_id) AS page_id
+                 FROM note_pages n JOIN pages p ON p.sync_key = n.sync_key
+                 JOIN files f ON f.rel_path = p.notebook_rel_path AND f.complete = 1
+                WHERE n.asked = 1 AND n.tablet IS NULL AND n.notes != '[]'
+                  AND n.seen_hash = p.content_hash
+                  AND NOT EXISTS (
+                    SELECT 1 FROM cleanups c LEFT JOIN split_pages s ON s.sync_key = c.sync_key
+                     WHERE COALESCE(s.section_key, c.sync_key) = p.sync_key
+                       AND c.status = 'pending')
+                ORDER BY p.notebook_rel_path, p.page_index""").fetchall()
+        return [dict(r) for r in rows]
+
+    def set_tablet_notes(self, sync_key: str, status: str, page_id: str) -> None:
+        self.db.execute("UPDATE note_pages SET tablet=?, tablet_page=? WHERE sync_key=?",
+                        (status, page_id, sync_key))
+        self.db.commit()
+
+    def forget_fingerprint(self, source_id: str) -> None:
+        """Read this notebook at the next sync, whichever version Drive holds."""
+        self.db.execute("UPDATE files SET fingerprint = '' WHERE source_id = ?", (source_id,))
+        self.db.commit()
+
+    def tablet_notes_seen(self, file_id: str, page_ids) -> None:
+        """A notebook was read, with notes on these pages: ones written elsewhere in it are
+        gone (rubbed out, cleaned up, or the tablet's older copy won), so they are due again."""
+        for r in self.db.execute(
+            """SELECT n.sync_key, n.tablet_page FROM note_pages n JOIN pages p USING (sync_key)
+                WHERE p.notebook_file_id = ? AND n.tablet = 'done'""", (file_id,)).fetchall():
+            if r["tablet_page"] not in page_ids:
+                self.db.execute("UPDATE note_pages SET tablet=NULL WHERE sync_key=?",
+                                (r["sync_key"],))
+        self.db.commit()
+
+    def save_page_alias(self, page_hash: str, same_as: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO page_aliases VALUES (?,?)", (page_hash, same_as))
+        self.db.commit()
+
+    def page_alias(self, page_hash: str) -> str:
+        """The hash a page is known by: the one it had before Claude's notes were added."""
+        row = self.db.execute("SELECT same_as FROM page_aliases WHERE page_hash = ?",
+                              (page_hash,)).fetchone()
+        return row[0] if row else page_hash
 
     def note_counts(self) -> dict[str, int]:
         notes = [len(json.loads(r[0])) for r in self.db.execute("SELECT notes FROM note_pages")]
         asked = self.db.execute("SELECT COUNT(*) FROM note_pages WHERE asked = 1").fetchone()[0]
         return {"pages_with_notes": sum(map(bool, notes)), "notes": sum(notes),
-                "asked_on_the_page": asked}
+                "asked_on_the_page": asked,
+                "on_the_tablet": self.db.execute(
+                    "SELECT COUNT(*) FROM note_pages WHERE tablet = 'done'").fetchone()[0],
+                "not_on_the_tablet": [r[0] for r in self.db.execute(
+                    "SELECT tablet FROM note_pages WHERE asked = 1 AND tablet LIKE 'failed%'")]}
 
     def record_text(self, sync_key: str, content_hash: str) -> str | None:
         """The record's text at this version: its transcript, else a copy read from Notion."""
