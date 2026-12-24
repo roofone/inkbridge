@@ -358,6 +358,14 @@ def test_replay_endpoint_previews_notes(monkeypatch, tmp_path):
     client = TestClient(app)
     body = {"record": "abc", "style": "notes", "notebooks": ["Other"]}
     assert client.post("/replay", json=body).json() == {"notes": []}
-    assert asked == [("abc", ["Other"], None)]
+    assert asked == [("abc", ["Other"], None, None)]
     assert client.post("/replay", json={**body, "notebooks": "Other"}).status_code == 400
     assert client.get("/status").json()["claude_notes"]["notes"] == 0
+
+
+def test_a_prompt_can_be_tried_without_a_release():
+    client = FakeClaude(found())
+    ClaudeNoteReader(client=client, prompt="Try {today} {most} {which}: {text}").read(
+        "Some page", None, [], TODAY)
+    asked = client.calls[0]["messages"][0]["content"][1]["text"]
+    assert asked.startswith("Try Thursday 2026-12-24 3") and asked.endswith("Some page")
