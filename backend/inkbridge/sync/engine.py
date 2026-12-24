@@ -863,7 +863,9 @@ def untouched(state, publisher, key: str, notion_id: str, page) -> bool:
     if compare is None or text is None:
         return False
     try:
-        return compare(notion_id, page, text)
+        closed = {line for kind in ("questions", "follow_ups")
+                  for rec, line in state.weekly_seen(kind, done=True) if rec == notion_id}
+        return compare(notion_id, page, text, **({"closed": closed} if closed else {}))
     except Exception as exc:  # noqa: BLE001 - leave the page alone when unsure
         log.warning("couldn't compare %s with its last version: %s", notion_id, exc)
         return False

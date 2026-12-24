@@ -139,6 +139,9 @@ def test_unedited_tells_a_tick_from_an_edit():
     assert edited(lambda p: next(b for b in p.body if b["type"] == "to_do")["to_do"].update(
         checked=False))
     assert edited(lambda p: p.props["Open questions"]["rich_text"][0].update(plain_text="x"))
+    page.props["Open questions"]["rich_text"][0].update(plain_text="✓ Who pays")
+    assert page.pub.unedited("n1", PAGE, MD, closed={"who pays"})  # ticked on a weekly review
+    assert not page.pub.unedited("n1", PAGE, MD)  # the owner's own ✓
     assert edited(lambda p: p.props.update(Starred={"checkbox": True}))
     assert edited(lambda p: None, keywords=("plan", "added in Notion"))
 

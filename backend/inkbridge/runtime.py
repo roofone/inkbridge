@@ -219,6 +219,7 @@ def build_filer(s: Settings, state):
         has_full_access=lambda: has_full_access(TokenStore(s.oauth_token_path).load()),
         matcher=matcher,
         quiet_seconds=s.clean_quiet_minutes * 60,
+        notes_folder=s.drive_folder_id if s.source == "gdrive" else None,
     )
 
 
@@ -316,7 +317,8 @@ def build_weekly(s: Settings, state):
 
     publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
     publisher.ensure_schema()
-    return Weekly(WeeklyBoard(publisher), state, s.weekly_day, s.weekly_hour, build_calendar(s))
+    return Weekly(WeeklyBoard(publisher), state, s.weekly_day, s.weekly_hour, build_calendar(s),
+                  notebooks=s.send_to_notebooks)
 
 
 def build_todoist(s: Settings, state):
