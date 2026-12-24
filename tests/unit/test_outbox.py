@@ -275,3 +275,53 @@ def test_clear_inbox_unlinks_sent_inbox_pages(tmp_path):
     ob = Outbox(reader, writer, StateStore(tmp_path / "s.db"), [], inbox_page="inbox",
                 render=fake_render, clear_inbox=True)
     assert ob.run().sent == 1 and unlinked == ["p1"]
+
+
+def _inbox_page_sent_and_released(tmp_path, sa_names):
+    reader, writer = FakeReader(), FakeWriter()
+    reader.pages["p1"] = {"title": "Note", "edited": reader.tick(), "text": "at the lake"}
+    inbox = ["p1"]
+    reader.inbox = lambda ref, errors=None: [
+        Candidate(p, "Note", reader.pages[p]["edited"], "inbox", False) for p in inbox]
+    reader.unlink = lambda pid: inbox.remove(pid) or 1
+    state = StateStore(tmp_path / "s.db")
+    ob = Outbox(reader, writer, state, [], inbox_page="inbox", render=fake_render,
+                clear_inbox=True, sa_names=sa_names)
+    assert ob.run().sent == 1
+    ob.run()
+    assert state.get_sent("p1").status == "released"
+    return reader, writer, state, ob
+
+
+def test_an_unsure_mark_sends_a_released_page_once_more(tmp_path):
+    reader, writer, state, ob = _inbox_page_sent_and_released(
+        tmp_path, lambda folder: {"Note.pdf", "Note.pdf.mark"})
+    reader.edit("p1", "at the river [?]")
+    assert ob.run().versioned == 0  # an ordinary edit stays in Notion
+    state.queue_resend("p1")
+    assert ob.run().versioned == 1  # beside the annotated PDF, which stays
+    assert {f["name"] for f in writer.files.values()} == {"Note.pdf", "Note (v2).pdf"}
+    assert state.resends() == {} and state.get_sent("p1").via == "inbox"
+    reader.edit("p1", "at the river")
+    s = ob.run()
+    assert (s.versioned, s.updated) == (0, 0)  # once only
+
+
+def test_a_resend_is_dropped_when_the_tablet_copy_is_gone_or_keeps_failing(tmp_path):
+    reader, writer, state, ob = _inbox_page_sent_and_released(tmp_path, lambda folder: set())
+    fetch = reader.fetch
+
+    def broken(pid):
+        raise RuntimeError("Notion is down")
+
+    reader.fetch = broken
+    state.queue_resend("p1")
+    for _ in range(4):
+        assert ob.run().errors == 1
+    assert state.resends() == {"p1": 4}
+    ob.run()
+    assert state.resends() == {}
+    reader.fetch = fetch
+    writer.files.clear()
+    state.queue_resend("p1")
+    assert ob.run().sent == 0 and state.resends() == {}

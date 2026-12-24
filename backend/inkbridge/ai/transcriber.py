@@ -70,6 +70,9 @@ Rules:
   A question mark in the left margin or in the writing, circled or not, is not this.
 - A word you can't read with confidence (it may be transcribed wrong): write your best reading
   followed by " [?]", e.g. "Callum [?]". Use [illegible] only when you can't guess at all.
+- A "[?]" (a question mark in square brackets) already written after a word is that same mark, from
+  an earlier reading: write it as " [?]" after the word, once. It is not a checkbox, an open
+  question or a request for notes.
 Return only the Markdown."""
 
 

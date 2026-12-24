@@ -28,6 +28,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, render
+from inkbridge.models import drop_unsure, words_with_marks
 from inkbridge.rendering.handstrokes import draw_text, ink_to_strokes, pen_width, text_length
 
 TURNED = 6.0  # degrees; a line tilted less than this is written level
@@ -268,7 +269,7 @@ def _split_rows(ids, text, cboxes):
     rights = [max(cboxes[c][2] for c in r) for r in rows]
     if all(lefts[k] >= rights[k - 1] - 0.5 * tall for k in range(1, len(rows))):
         return [(ids, text)]  # one line written sloping down the page, word by word
-    words = text.split()
+    words = words_with_marks(text)
     widths = [sum(cboxes[c][2] - cboxes[c][0] for c in r) for r in rows]
     counts = [sum(1 for c in r if c in big) for r in rows]
     if abs(sum(counts) - len(words)) <= max(2, len(words) // 4):
@@ -333,18 +334,23 @@ def every_other(rules: list[int], step: float, every: int = 1) -> tuple[list[int
     return rules[::every], step * every
 
 
+def _letters(text: str) -> int:
+    """How many letters the writer wrote: a " [?]" is InkBridge's own."""
+    return len(drop_unsure(text).replace(" ", ""))
+
+
 def _short_readings(plan) -> list[dict]:
     """Lines whose ink holds clearly more letters than their text: Claude left words out
     (a list number, a word it skipped). Measured in inked columns, so gaps between words
     don't count."""
     sized = [p["inked"] / n for p in plan
-             if (n := len(p["it"].text.replace(" ", ""))) >= 4 and p["angle"] == 0.0]
+             if (n := _letters(p["it"].text)) >= 4 and p["angle"] == 0.0]
     if len(sized) < 3:
         return []
     per = float(np.median(sized))
     out = []
     for p in plan:
-        n = len(p["it"].text.replace(" ", ""))
+        n = _letters(p["it"].text)
         want = max(1, n) * per
         if p["inked"] - want >= 2.0 * per and p["inked"] >= 1.35 * want:
             out.append(p)
@@ -564,10 +570,16 @@ def relayout(strokes: list[Stroke], items: list[Item], font_bytes: bytes,
                 base = near - 8
                 if tidy:  # the redrawn body sits on the rule, whatever its new size
                     centre = base - p["band"] * size / 200
-        def remake(scale, p=p, size=size, centre=centre):
+        # a " [?]" wasn't in the written line: it gets room of its own
+        plain = drop_unsure(p["it"].text)
+        f = fonts.font(100)
+        grown = text_length(p["it"].text, f) / max(1.0, text_length(plain, f)) if plain else 1.0
+
+        def remake(scale, p=p, size=size, centre=centre, grown=grown):
             image, anchor, at, _ = _text_line(fonts, p["it"].text, size * scale, p["angle"],
                                               p["left"], centre,
-                                              (p["right"] - p["left"]) * (TIDY_ROOM if tidy else 1.0),
+                                              (p["right"] - p["left"]) * grown
+                                              * (TIDY_ROOM if tidy else 1.0),
                                               min(size, MIN_SHRINK * usual) * scale)
             return image, anchor, at
 
@@ -775,7 +787,7 @@ def _sentence_lefts(plan) -> None:
     order = sorted(plan, key=lambda p: p["lo"])
     was = {id(p): (p["left"], p["right"]) for p in order}  # where each line was written
     for a, b in itertools.pairwise(order):
-        prev, text = a["it"].text.strip(), b["it"].text.strip()
+        prev, text = drop_unsure(a["it"].text).strip(), b["it"].text.strip()
         if not prev or not text or prev[-1] in ".!?:;" or not text[0].islower():
             continue
         (al, ar), (bl, _) = was[id(a)], was[id(b)]

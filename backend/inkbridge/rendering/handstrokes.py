@@ -18,6 +18,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, make_stroke, render
+from inkbridge.models import words_with_marks
 
 MARGIN_X, MARGIN_TOP, MARGIN_BOTTOM = 150, 200, 160
 HEADING_PEN = 1.8  # restructured headings: pen width, times the text's
@@ -42,7 +43,7 @@ class Line:
 # A date at the end of a title, however it is set off: "Title | 12/17/26", "Title - 12/17/26",
 # "Title (12/17/26)".
 _TITLE_DATE = re.compile(
-    r"\s*(?:[|\u2014\u2013-]\s*)?\(?\s*(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\s*\)?\s*$")
+    r"\s*(?:[|\u2014\u2013-]\s*)?\(?\s*(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?(?: \[\?\])?)\s*\)?\s*$")
 
 
 # --- marks the font may lack ------------------------------------------------------------
@@ -196,7 +197,7 @@ def _wrap(lines: list[Line], font_bytes: bytes, size: int,
         room = width - line.indent * size
         if line.date:  # the date keeps the right end of the title's first row
             room -= text_length(line.date, f) + size
-        words = line.text.split()
+        words = words_with_marks(line.text)
         if not words:
             out.append((line, "", f))
             continue

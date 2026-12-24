@@ -517,6 +517,7 @@ up; it needs nothing new beyond the service account key (already there) and
    - Margin notes are added as a paragraph after their line. Bare underlines or circles
      (no words) stay in the database only.
 
+   The page is then sent to the tablet once more, so the mark shows there too.
    Clear an exception by deleting the " [?]" or fixing the text. `high` or `medium` apply only
    edits at that confidence and leave the rest **New** for you; `off` reviews everything.
 5. For a New row, set **Status** to **Apply** or **Dismiss** (typing just "Apply" or

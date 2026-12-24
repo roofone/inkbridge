@@ -53,7 +53,7 @@ from inkbridge.adapters.supernote.strokes import (
     read_strokes,
 )
 from inkbridge.adapters.supernote.strokes import render as render_strokes
-from inkbridge.models import drop_crossed
+from inkbridge.models import drop_crossed, drop_unsure, keep_unsure
 from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
 from inkbridge.rendering.relayout import (
@@ -219,7 +219,6 @@ class CleanupPass:
         Claude, written top to bottom, its headings made the tablet's titles and the keywords
         Claude picks added."""
         own = page_marks(nb, index)
-        text = _drop_unsure(text)  # unsure words are listed in Notion ("Check words") instead
         kept = drop_crossed(text)  # rewritten notes leave out what was crossed out
         text = text.replace("~~", "")  # redrawn in place, it keeps the line drawn through it
         original = text
@@ -238,7 +237,9 @@ class CleanupPass:
                     text = reorganise(text, max_lines=room or 30, **extra)
                 except (ValueError, KeyError, TypeError) as exc:
                     raise LayoutError(f"couldn't reorganise the notes: {exc}") from exc
-                text, keywords = split_keywords(_drop_unsure(text))
+                text, keywords = split_keywords(text)
+                keywords = [drop_unsure(k) for k in keywords]
+            text = keep_unsure(kept, text)  # " [?]" on the words the reading was unsure of
             placed: list = []
             stars: list = []
             strokes, image = text_to_strokes(text, font, size=round(76 * self.line_rules),
@@ -260,19 +261,23 @@ class CleanupPass:
                     marks.keywords.append((word, _word_box(placed, word, font)))
             return strokes, image, marks
         if self.labeller is None:
-            return (*text_to_strokes(kept, font), None)
+            return (*text_to_strokes(keep_unsure(kept, kept), font), None)
         every = read_strokes(nb.pages[index].totalpath, strict=False)
         if not all(s.readable for s in every):
             # its ink would be lost from the page: leave the page as it is
             raise LayoutError("part of the page's ink is in a form InkBridge can't read yet")
         ink = [s for s in every if s.drawn]
         if not ink:
-            return (*text_to_strokes(kept, font), None)
+            return (*text_to_strokes(keep_unsure(kept, kept), font), None)
         scan = Image.open(io.BytesIO(render_page_png(nb, index)))
         try:
             items = read_layout(ink, scan, text, self.labeller)
         except (ValueError, KeyError, TypeError) as exc:
             raise LayoutError(f"couldn't read the page's layout: {exc}") from exc
+        lines = [it for it in items if it.kind == "text"]
+        marked = keep_unsure(text, "\n".join(" ".join(it.text.split()) for it in lines))
+        for it, line in zip(lines, marked.split("\n") if lines else (), strict=True):
+            it.text = line
         placed = []
         strokes, image = relayout(ink, items, font, scan, tidy=self.tidy,
                                   line_rules=self.line_rules if self.tidy else 1, placed=placed)
@@ -406,7 +411,8 @@ class CleanupPass:
             if strokes:
                 sb = [stroke_box(s) for s in strokes]
                 found.append((box_of(sb, range(len(sb))), strokes,
-                              [it.text.strip() for it in members if it.kind == "text"]))
+                              [drop_unsure(it.text).strip() for it in members
+                               if it.kind == "text"]))
         # As many as leave the notes five ruled lines, the smallest first; a sketch that
         # doesn't fit is left to the text (its words and the transcriber's description).
         fits, used = set(), 0
@@ -734,12 +740,6 @@ def _star_pixels(page) -> list[tuple]:
 
 
 _SKETCH_LINE = re.compile(r"^\[sketch:", re.MULTILINE)
-_UNSURE_MARK = re.compile(r" ?(?:\[\?\]|\(\?\))")
-
-
-def _drop_unsure(text: str) -> str:
-    """The text without its " [?]" (or older " (?)") marks: the clean page reads as plain notes."""
-    return _UNSURE_MARK.sub("", text)
 
 
 def _close(a, b, step: float) -> bool:

@@ -23,11 +23,13 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
+from inkbridge.adapters.notion.reader import Candidate
 from inkbridge.storage.state import SentPage, StateStore
 
 log = logging.getLogger(__name__)
 
 FOLDER_META = "send_folder_id"
+RESEND = "resend"  # Candidate.via of a page sent again to show a " [?]"
 
 
 @dataclass
@@ -170,6 +172,9 @@ class Outbox:
                 summary.messages.append(f"Send inbox page: {exc}")
         for c in self.extra() if self.extra else []:
             found.setdefault(c.page_id, c)
+        for page_id in self.state.resends():  # a new " [?]" to show (ADR 0015)
+            row = self.state.get_sent(page_id)
+            found.setdefault(page_id, Candidate(page_id, row.title if row else "", "", RESEND))
         return found, complete
 
     # --- run ----------------------------------------------------------------------
@@ -191,6 +196,9 @@ class Outbox:
             try:
                 did = self._one(c, ctx, summary)
                 work += did
+                now = self.state.get_sent(c.page_id)
+                if not (now and (now.last_error or "").startswith("waiting")):
+                    self.state.resend_done(c.page_id)
             except Exception as exc:
                 from inkbridge.adapters.gdrive.writer import DriveAuthError
 
@@ -199,6 +207,7 @@ class Outbox:
                 log.exception("sending %s failed", c.title)
                 summary.errors += 1
                 summary.messages.append(f"{c.title}: {exc}")
+                self.state.resend_done(c.page_id, failed=True)
                 prev = self.state.get_sent(c.page_id)
                 if prev:
                     self.state.save_sent(replace(prev, last_error=str(exc)[:500]))
@@ -241,6 +250,8 @@ class Outbox:
             self.state.save_sent(replace(row, status="removed", last_error=None))
             summary.removed += 1
             return 0
+        if c.via == RESEND and (row is None or not (on_drive or was_filed)):
+            return 0  # its copy is gone from the tablet: nothing to show the mark on
         if (
             row and (on_drive or was_filed) and row.status == "active"
             and row.notion_last_edited == c.last_edited and not row.last_error
@@ -391,9 +402,11 @@ class Outbox:
                     log.info("took %s off the send inbox", doc.title)
             except Exception as exc:  # noqa: BLE001 - the page is out; the inbox line stays
                 log.warning("couldn't take %s off the send inbox: %s", doc.title, exc)
+        prev = self.state.get_sent(doc.page_id)
         self.state.save_sent(
             SentPage(
-                notion_page_id=doc.page_id, title=doc.title, via=c.via, status="active",
+                notion_page_id=doc.page_id, title=doc.title,
+                via=prev.via if c.via == RESEND and prev else c.via, status="active",
                 drive_file_id=file_id, file_name=file_name, version=version,
                 content_hash=chash, notion_last_edited=edited, sent_at=sent_at,
                 last_error=None, target=dest,
