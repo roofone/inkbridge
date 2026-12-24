@@ -5,7 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 from inkbridge.adapters.notion.weekly import WeeklyBoard
+from inkbridge.adapters.supernote.loading import load_notebook
+from inkbridge.adapters.supernote.mark import read_filed
 from inkbridge.storage.state import StateStore
+from inkbridge.sync.filing import NotebookFiler
 from inkbridge.sync.outbox import Outbox
 from inkbridge.sync.watcher import Notifier, Watcher
 from inkbridge.sync.weekly import NEW_ACTIONS, Weekly, event_line, last_due, same
@@ -268,26 +271,81 @@ def test_same_ignores_marks_and_punctuation():
     assert same("Ask  Sam (?)") == same("ask Sam [?].") == "ask sam"
 
 
-def test_sent_once_as_pdf_even_when_filing_is_on(env):
+def _box(env, filing=True, full=True, marks=()):
+    from tests.unit.test_filing import fake_raster
     from tests.unit.test_outbox import FakeReader, FakeWriter, fake_render
 
     state, _, _, weekly = env
     weekly.create()
     reader, writer = FakeReader(), FakeWriter()
-    reader.pages["week1"] = {"title": "Weekly review", "edited": "t", "text": "x"}
+    reader.pages["week1"] = {"title": "Weekly review 2026-01-05", "edited": "t", "text": "x"}
 
-    class Filer:
-        def names(self):
-            return []
+    def box(filing=filing, full=full):
+        weekly.notebooks = filing
+        filer = NotebookFiler(state, lambda: writer, lambda: full, notes_folder="note-folder")
+        return Outbox(reader, writer, state, [], render=fake_render, render_page=fake_raster,
+                      filer=filer if filing else None, extra=weekly.to_send,
+                      sa_names=lambda _: writer.names_in("folder-1") | set(marks))
 
-        def choose(self, *a):
-            raise AssertionError("the weekly page isn't filed")
+    return state, reader, writer, box
 
-    box = Outbox(reader, writer, state, [], render=fake_render, filer=Filer(), extra=weekly.to_send)
-    assert box.run().sent == 1
+
+def test_sent_once_as_a_pdf_when_filing_is_off(env):
+    _, reader, writer, box = _box(env, filing=False)
+    assert box().run().sent == 1
     reader.edit("week1")  # ticks coming back edit the page
-    s = box.run()
+    s = box().run()
     assert (s.sent, s.updated, s.versioned) == (0, 0, 0) and len(writer.files) == 1
+
+
+def test_goes_into_the_note_folder_as_its_own_notebook_once(env):
+    state, reader, writer, box = _box(env)
+    writer.files["mine"] = {"name": "Weekly review 2026-01-05.note", "parent": "note-folder"}
+    assert box().run().filed == 1
+    f = writer.files["file-1"]
+    assert (f["name"], f["parent"]) == ("Weekly review 2026-01-05 (2).note", "note-folder")
+    assert not writer.folders  # no PDF folder needed
+    nb = load_notebook(f["data"])
+    assert nb.metadata.header.apply_equipment == "N5" and len(nb.pages) == 2
+    ids = {p.page_id for p in nb.pages}
+    assert state.filed_page_ids(nb.metadata.header.file_id) == ids  # never synced as notes
+    assert set(read_filed(f["data"], ids)) == ids
+    assert state.filed_notebooks() == {"file-1": [state.get_sent("week1").drive_file_id]}
+    reader.edit("week1")
+    s = box().run()
+    assert (s.filed, s.sent, s.errors) == (0, 0, 0) and len(writer.files) == 2
+
+    # The notebook isn't offered as a place to file other pages.
+    state.file_done(SimpleNamespace(key="file-1", rel_path=f["name"], fingerprint="x"))
+    state.file_done(SimpleNamespace(key="w", rel_path="Work.note", fingerprint="x"))
+    assert NotebookFiler(state, None, None).names() == ["Work"]
+
+
+@pytest.mark.parametrize("annotated", [False, True])
+def test_a_pdf_already_sent_moves_over_once(env, annotated):
+    name = "Weekly review 2026-01-05.pdf"
+    _, _, writer, box = _box(env, marks=[f"{name}.mark"] if annotated else [])
+    writer.trashed = []
+    writer.trash = writer.trashed.append
+    assert box(filing=False).run().sent == 1
+    assert box().run().filed == 1
+    assert len(writer.trashed) == (0 if annotated else 1)  # handwriting stays
+    assert box().run().filed == 0
+
+
+def test_without_full_access_it_is_a_pdf_and_stays_one(env):
+    _, _, writer, box = _box(env, full=False)
+    s = box().run()
+    assert (s.sent, s.filed, s.errors) == (1, 0, 0) and "full access" in s.messages[0]
+    assert box(full=True).run().filed == 0 and len(writer.files) == 1
+
+
+def test_a_sent_pdf_that_cant_move_is_left_alone(env):
+    _, _, writer, box = _box(env)
+    box(filing=False).run()
+    assert box(full=False).run().filed == 0
+    s = box(full=False).run()
+    assert not s.messages and len(writer.files) == 1
 
 
 def test_watcher_makes_before_sending_and_collects_after_marks(tmp_path):

@@ -746,6 +746,13 @@ class StateStore:
             out.setdefault(r["notebook_source_id"], []).append(r["file_key"])
         return out
 
+    def weekly_notebooks(self) -> set[str]:
+        """Drive file IDs of the notebooks made for weekly review pages."""
+        return {r["notebook_source_id"] for r in self.db.execute(
+            "SELECT DISTINCT f.notebook_source_id FROM filed_pages f"
+            " JOIN sent_files s ON s.drive_file_id = f.file_key"
+            " JOIN weekly_pages w ON w.page_id = s.notion_page_id")}
+
     # --- annotations (Phase 4) -----------------------------------------------------
     def mark_fingerprint(self, drive_file_id: str) -> str | None:
         row = self.db.execute(
