@@ -19,6 +19,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from inkbridge.adapters.notion.notes import is_notes
+
 log = logging.getLogger(__name__)
 
 SEND_PROP = "Send to Supernote"
@@ -310,7 +312,8 @@ class NotionReader:
     def _tree(self, block_id: str, depth: int, budget: list[int]) -> list[dict]:
         if budget[0] <= 0:
             return []
-        blocks = self._children(block_id)
+        # Claude's notes stay in Notion: on paper they would read, and come back, as the owner's.
+        blocks = [b for b in self._children(block_id) if not is_notes(b)]
         budget[0] -= len(blocks)
         for b in blocks:
             # Sub-pages and databases are printed as a title only, not expanded.

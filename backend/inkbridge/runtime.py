@@ -287,6 +287,18 @@ def run_replay(s: Settings, state, record_id: str, style: str | None = None,
     return post_result(publisher, post_to, out) if post_to else out
 
 
+def run_transcript_replay(s: Settings, state, record_id: str) -> dict:
+    """Development: a record's scan read again with the current prompt. Writes nothing."""
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.sync.replay import ReplayError, replay_transcript
+
+    reader = _cleanup_transcriber(s, state)
+    if reader is None:
+        raise ReplayError("set anthropic_api_key first")
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    return replay_transcript(publisher, record_id, reader)
+
+
 def _layout_reader(s: Settings):
     """Claude reading a page's layout, when clean-up should keep it."""
     if s.clean_layout == "reflow" or not s.anthropic_api_key:
@@ -341,3 +353,31 @@ def build_appointments(s: Settings, state):
         api_key=s.anthropic_api_key, model=s.claude_model, preferences=build_preferences(s, state)
     )
     return AppointmentSync(build_calendar(s), reader, state)
+
+
+def build_notes(s: Settings, state):
+    """Claude's notes at the bottom of pages (ADR 0018)."""
+    from inkbridge.adapters.notion.notes import NotesBoard
+    from inkbridge.adapters.notion.publisher import NotionPublisher
+    from inkbridge.ai.notes import ClaudeNoteReader
+    from inkbridge.sync.notes import NotesPass
+
+    publisher = NotionPublisher.from_token(s.notion_token, s.notion_data_source_id)
+    publisher.ensure_schema()
+    reader = ClaudeNoteReader(
+        api_key=s.anthropic_api_key, model=s.claude_model, preferences=build_preferences(s, state)
+    )
+    return NotesPass(NotesBoard(publisher), reader, state)
+
+
+def run_notes_replay(s: Settings, state, record_id: str, notebooks: list[str] | None = None,
+                     post_to: str | None = None) -> dict:
+    """Development: the notes a record would get. The record isn't touched; with `post_to`
+    they are added to that scratch page, as they would look."""
+    from inkbridge.ai.notes import Note
+
+    notes = build_notes(s, state)
+    out = notes.preview(record_id, notebooks)
+    if post_to and out["notes"]:
+        notes.board.append(post_to, [Note.from_dict(n) for n in out["notes"]])
+    return out

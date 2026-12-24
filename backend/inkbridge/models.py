@@ -89,6 +89,23 @@ def _plain(text: str) -> str:
     return re.sub(r"\*\*|~~|</?u>|\*|⭐", "", text).strip()
 
 
+_CROSSED = re.compile(r"~~(.+?)~~")
+
+
+def drop_crossed(markdown: str) -> str:
+    """The text without what the writer crossed out (~~text~~), and without the lines that
+    leaves with no words."""
+    out = []
+    for line in markdown.splitlines():
+        kept = _CROSSED.sub("", line)
+        if kept != line:
+            if not re.search(r"\w", re.sub(r"\[[ xX]\]|^\s*\d+[.)]", "", kept)):
+                continue
+            kept = re.sub(r"(?<=\S)[ \t]{2,}", " ", kept).rstrip()
+        out.append(kept)
+    return "\n".join(out)
+
+
 _NOT_TEXT = re.compile(  # the transcriber's own remarks: blank pages, margin notes, rules
     r"<!--.*?-->|^\[\s*(?:this\s+)?(?:blank|empty)\b[^\]]*\]|^>.*|^\|.*|^[-*_\s]+$",
     re.IGNORECASE)
@@ -103,7 +120,7 @@ def first_line_title(lines) -> str | None:
     a sentence or word end. A line that is only a date takes the next line with it. None when
     the page is blank."""
     date = ""
-    for line in lines:
+    for line in drop_crossed("\n".join(lines)).splitlines():
         s = _plain(_LINE_START.sub("", _NOT_TEXT.sub("", line.strip())))
         s = re.sub(r"\s*\[\?\]", "", s)
         if not re.search(r"\w", s.replace("[illegible]", "")):
@@ -133,7 +150,9 @@ CLEAN_MARK = "[clean up]"
 UNDO_MARK = "[undo clean up]"
 # ... and with this line for a circled "r": clean up, reorganised as a note-taker would.
 RESTRUCTURE_MARK = "[restructure]"
-_MARKS = (CLEAN_MARK, UNDO_MARK, RESTRUCTURE_MARK)
+# ... and with this line for a circled "?": add Claude's notes to the page (ADR 0018).
+NOTES_MARK = "[claude notes]"
+_MARKS = (CLEAN_MARK, UNDO_MARK, RESTRUCTURE_MARK, NOTES_MARK)
 
 
 def split_marks(markdown: str) -> tuple[str, set[str]]:
@@ -160,12 +179,17 @@ class Transcript:
     clean_up: bool = False  # the page carries the circled-c clean-up mark
     undo_clean: bool = False  # the page carries the circled-u undo mark
     restructure: bool = False  # the page carries the circled-r restructure mark
+    ask_notes: bool = False  # the page carries the circled-? mark: Claude's notes wanted
+
+    @property
+    def _kept(self) -> str:
+        return drop_crossed(self.markdown)
 
     @property
     def highlights(self) -> list[str]:
         """Passages the writer starred (the transcriber starts them with ⭐)."""
         out = []
-        for line in self.markdown.splitlines():
+        for line in self._kept.splitlines():
             s = re.sub(r"^\s*(?:[-*•]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|#+\s+)?", "", line)
             if s.startswith("⭐"):
                 out.append(_plain(s.lstrip("⭐").strip()))
@@ -175,7 +199,7 @@ class Transcript:
     def tasks(self) -> list[tuple[str, bool]]:
         """Checkboxes as (text, done), in page order."""
         out = []
-        for line in self.markdown.splitlines():
+        for line in self._kept.splitlines():
             if m := _TASK.match(line.strip()):
                 text = _plain(m.group(2).strip())
                 if text:
@@ -183,11 +207,21 @@ class Transcript:
         return out
 
     @property
+    def crossed_tasks(self) -> list[str]:
+        """Checkbox lines the writer crossed out, in page order: dropped, so no longer open."""
+        out = []
+        for line in self.markdown.splitlines():
+            m = _TASK.match(line.strip())
+            if m and "~~" in line and not drop_crossed(line):
+                out.append(_plain(m.group(2)))
+        return out
+
+    @property
     def margin_items(self) -> dict[str, list[str]]:
         """Lines marked in the margin, sorted by kind (decisions, questions, follow_ups), each
         in page order. Actions are checkboxes and live in `tasks`."""
         out: dict[str, list[str]] = {kind: [] for kind in MARGIN_KINDS.values()}
-        for line in self.markdown.splitlines():
+        for line in self._kept.splitlines():
             if m := _MARGIN.match(line.strip()):
                 text = _plain(m.group(2))
                 if text:
@@ -196,7 +230,7 @@ class Transcript:
 
     @property
     def title(self) -> str | None:
-        for line in self.markdown.splitlines():
+        for line in self._kept.splitlines():
             s = line.strip()
             if s.startswith("#"):
                 return _plain(s.lstrip("#")) or None

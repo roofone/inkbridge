@@ -27,7 +27,7 @@ Leave out:
   line counts only when it is itself an appointment at a set time ("[ ] Dentist Tue 2pm").
 - things that already happened, other people's plans, dates in general remarks or plans
   ("launch in March"), and ideas with no agreed day ("lunch next week?").
-- anything that repeats ("every Monday"), and anything cancelled or crossed out.
+- anything that repeats ("every Monday"), and anything cancelled or crossed out (~~like this~~).
 When it isn't clear that something is an appointment, leave it out.
 
 Dates: today is {today}. The page was started on {started}. Read "tomorrow", "Friday" or "next

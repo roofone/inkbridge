@@ -53,6 +53,7 @@ from inkbridge.adapters.supernote.strokes import (
     read_strokes,
 )
 from inkbridge.adapters.supernote.strokes import render as render_strokes
+from inkbridge.models import drop_crossed
 from inkbridge.rendering.handstrokes import TooLong, text_to_strokes
 from inkbridge.rendering.png import render_page_png
 from inkbridge.rendering.relayout import (
@@ -219,6 +220,8 @@ class CleanupPass:
         Claude picks added."""
         own = page_marks(nb, index)
         text = _drop_unsure(text)  # unsure words are listed in Notion ("Check words") instead
+        kept = drop_crossed(text)  # rewritten notes leave out what was crossed out
+        text = text.replace("~~", "")  # redrawn in place, it keeps the line drawn through it
         original = text
         if style == "restructure":
             scan = Image.open(io.BytesIO(render_page_png(nb, index)))
@@ -227,6 +230,7 @@ class CleanupPass:
             keywords: list[str] = []
             sketches, sketched = self._sketches(nb, index, scan, text, font, step, len(rules))
             room = len(rules) - sum(_rows(b, step) for b, _ in sketches)
+            text = kept
             reorganise = getattr(self.labeller, "restructure", None)
             if reorganise is not None:
                 extra = {"sketched": sketched} if sketches else {}
@@ -256,14 +260,14 @@ class CleanupPass:
                     marks.keywords.append((word, _word_box(placed, word, font)))
             return strokes, image, marks
         if self.labeller is None:
-            return (*text_to_strokes(text, font), None)
+            return (*text_to_strokes(kept, font), None)
         every = read_strokes(nb.pages[index].totalpath, strict=False)
         if not all(s.readable for s in every):
             # its ink would be lost from the page: leave the page as it is
             raise LayoutError("part of the page's ink is in a form InkBridge can't read yet")
         ink = [s for s in every if s.drawn]
         if not ink:
-            return (*text_to_strokes(text, font), None)
+            return (*text_to_strokes(kept, font), None)
         scan = Image.open(io.BytesIO(render_page_png(nb, index)))
         try:
             items = read_layout(ink, scan, text, self.labeller)

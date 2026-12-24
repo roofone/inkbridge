@@ -584,3 +584,65 @@ def test_a_recent_split_transcript_without_its_marks_is_read_again_once(tmp_path
     engine.state.db.execute("UPDATE files SET meta_version = 0")
     engine.run()
     assert engine.transcriber.calls == 3  # read once only
+
+
+def test_a_crossed_out_checkbox_closes_its_task_and_makes_no_new_one(
+    source_dir, publisher, notebook_v2
+):
+    tr = ScriptedTranscriber("- [ ] Email Dana\n- [ ] Ship parser")
+    engine = _engine(source_dir, publisher, tr)
+    engine.run()
+    tr.markdown = "- [ ] ~~Email Dana~~\n- [ ] Ship parser\n- [ ] ~~Never mind~~"
+    notebook_v2.write_to(source_dir / "Work" / "Meetings.note")
+    summary = engine.run()
+    assert summary.tasks == 0
+    assert {t["text"]: t["done"] for t in publisher.tasks.values()} == {
+        "Email Dana": True, "Ship parser": False}
+
+
+def _asks(engine):
+    return {r["sync_key"] for r in engine.state.notes_pending([], "", "")}
+
+
+def test_the_circled_question_mark_asks_for_notes_until_it_is_rubbed_out(
+    source_dir, publisher, notebook_v2
+):
+    from dataclasses import replace
+
+    class Asking(ScriptedTranscriber):
+        on = True
+
+        def transcribe(self, page, png):
+            t = super().transcribe(page, png)
+            return replace(t, ask_notes=self.on and page.page_index == 1)
+
+    tr = Asking("Some text")
+    engine = _engine(source_dir, publisher, tr)
+    engine.run()
+    assert len(_asks(engine)) == 1
+    assert all("claude notes" not in p["text"] for p in publisher.pages.values())
+    tr.on = False
+    engine.state.db.execute("UPDATE pages SET content_hash = 'old'")
+    engine.state.db.execute("UPDATE files SET meta_version = 0")
+    engine.run()
+    assert _asks(engine) == set()
+
+
+def test_the_question_mark_in_a_split_notebook_asks_for_the_pages_sections(tmp_path, publisher):
+    from dataclasses import replace
+
+    from supernote.testing.notebook_fixtures import build_synthetic_notebook
+
+    class Asking(PageScriptTranscriber):
+        def transcribe(self, page, png):
+            return replace(super().transcribe(page, png), ask_notes=page.page_index == 1)
+
+    src = tmp_path / "supernote"
+    build_synthetic_notebook(SPLIT_V1).write_to(src / "Work" / "My Notebook.note")
+    engine = _split_engine(src, publisher, Asking(SPLIT_V1))
+    engine.run()
+    asked = _asks(engine)
+    assert asked and all("#" in k for k in asked)
+    assert len(asked) < len(publisher.pages)
+    assert engine.state.pending_cleanups() == []  # it is no clean-up mark
+    assert all("claude notes" not in p["text"] for p in publisher.pages.values())

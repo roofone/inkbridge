@@ -250,6 +250,13 @@ def _watch(args) -> int:
         def clean():
             return build_cleanup(s, state)
 
+    notes = None
+    if s.notes_enabled:
+        from inkbridge.runtime import build_notes
+
+        def notes():
+            return build_notes(s, state)
+
     weekly = None
     if s.weekly_enabled:
         from inkbridge.runtime import build_weekly
@@ -261,7 +268,7 @@ def _watch(args) -> int:
         engine, state, s.poll_seconds, Notifier(s.notify_url), factory,
         annotations_factory=marks, todoist_factory=todo, cleanup_factory=clean,
         appointments_factory=dates,
-        weekly_factory=weekly,
+        weekly_factory=weekly, notes_factory=notes,
     ).run_forever()
     return 0
 

@@ -15,6 +15,7 @@ from inkbridge.adapters.supernote.parser import parse_notebook
 from inkbridge.ai.transcriber import Transcriber
 from inkbridge.models import (
     CLEAN_MARK,
+    NOTES_MARK,
     RESTRUCTURE_MARK,
     UNDO_MARK,
     NotebookFile,
@@ -467,7 +468,8 @@ class SyncEngine:
                 log.exception("failed to transcribe %s", page.sync_key)
                 return used, True
             found = {m for m, on in ((CLEAN_MARK, t.clean_up), (UNDO_MARK, t.undo_clean),
-                                     (RESTRUCTURE_MARK, t.restructure)) if on}
+                                     (RESTRUCTURE_MARK, t.restructure),
+                                     (NOTES_MARK, t.ask_notes)) if on}
             kept = t.markdown.rstrip() + "\n\n" + "\n".join(sorted(found)) if found \
                 else t.markdown
             self.state.save_transcript(page.sync_key, page.content_hash, kept, t.source,
@@ -519,6 +521,8 @@ class SyncEngine:
                     else:
                         summary.updated += 1
                 self.state.upsert(section, notion_id, edited, "sections", tag_hash)
+                self._notes_request(run_id, key, [m.sync_key for m in members],
+                                    any(NOTES_MARK in marks.get(m.sync_key, ()) for m in members))
                 self.state.log(run_id, key, action, notion_id)
                 summary.details.append(f"{action} {section.notebook_name}: {transcript.title}")
                 self._sync_tasks(section, notion_id, transcript, summary)
@@ -548,7 +552,7 @@ class SyncEngine:
             for m in members:
                 owner.setdefault(m.sync_key, section.sync_key)
         for page in pages:
-            found = marks.get(page.sync_key)
+            found = (marks.get(page.sync_key) or set()) - {NOTES_MARK}
             if not found or page.sync_key not in owner:
                 continue
             save(page, owner[page.sync_key])
@@ -650,6 +654,7 @@ class SyncEngine:
         # Kept for the clean-up pass, which writes this text back in the owner's font.
         self.state.save_page_text(key, page.content_hash, transcript.markdown)
         self._clean_request(run_id, key, page.content_hash, transcript)
+        self._notes_request(run_id, key, [key], transcript.ask_notes)
         try:
             self._sync_tasks(page, notion_id, transcript, summary)
         except Exception as exc:  # the page itself is saved; don't fail or redo it for this
@@ -681,17 +686,31 @@ class SyncEngine:
         if getattr(transcript, "undo_clean", False) and self.state.request_undo(key, "mark"):
             self.state.log(run_id, key, "undo-requested", "circled u on the page")
 
+    def _notes_request(self, run_id, key: str, pages: list[str], marked: bool) -> None:
+        """The page carries the circled-? mark: notes are wanted on this record for as long as
+        it does (ADR 0018). A clean-up takes the mark off the page, which isn't the owner
+        changing their mind."""
+        if marked:
+            if self.state.ask_notes(key, True):
+                self.state.log(run_id, key, "notes-requested", "circled ? on the page")
+        elif not any(self.state.cleaned_for(p) for p in pages):
+            self.state.ask_notes(key, False)
+
     def _sync_tasks(self, page, notion_id: str, transcript, summary: RunSummary) -> None:
         """One Tasks row per checkbox. New checkboxes get a row; a box ticked or unticked on the
-        tablet updates Done. Ticking it in Notion is never undone, and rows for checkboxes
+        tablet updates Done, and crossing out its line closes it. Ticking it in Notion is never undone, and rows for checkboxes
         removed from the page are left alone."""
         known = self.state.get_tasks(page.sync_key)
         seen: dict[str, int] = {}
-        for text, done in transcript.tasks:
+
+        def id_of(text: str) -> str:
             norm = " ".join(re.sub(r"[^\w\s]", "", text.lower()).split())
             base = hashlib.sha256(norm.encode()).hexdigest()[:16]
             seen[base] = seen.get(base, 0) + 1
-            task_id = f"{page.sync_key}#{base}" + (f"-{seen[base]}" if seen[base] > 1 else "")
+            return f"{page.sync_key}#{base}" + (f"-{seen[base]}" if seen[base] > 1 else "")
+
+        for text, done in transcript.tasks:
+            task_id = id_of(text)
             if task_id in known:
                 task_page, last_done = known[task_id]
                 if last_done != done:
@@ -707,6 +726,12 @@ class SyncEngine:
                 return  # no Tasks database: checkboxes stay as to-dos on the page only
             self.state.save_task(task_id, page.sync_key, task_page, done)
             summary.tasks += 1
+        for text in transcript.crossed_tasks:  # crossed out since it was added: closed
+            task_id = id_of(text)
+            if task_id in known and not known[task_id][1]:
+                task_page = known[task_id][0]
+                self._retry(lambda t=task_page: self.publisher.set_task_done(t, True))
+                self.state.save_task(task_id, page.sync_key, task_page, True)
 
     def _retag(self, run_id, page, prev, summary: RunSummary, notebook=None, tag_hash=None):
         key = page.sync_key

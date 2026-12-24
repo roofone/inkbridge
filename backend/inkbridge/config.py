@@ -199,6 +199,11 @@ class Settings:
         return bool(self.calendar_id and self.calendar_appointments and self.anthropic_api_key)
 
     @property
+    def notes_enabled(self) -> bool:
+        """Claude's notes can run; the "Claude's notes" boxes in Notion choose the notebooks."""
+        return bool(self.anthropic_api_key)
+
+    @property
     def send_enabled(self) -> bool:
         return bool(self.send_databases or self.send_inbox_page or self.weekly_enabled)
 

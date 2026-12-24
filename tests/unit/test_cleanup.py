@@ -13,6 +13,7 @@ from supernote.notebook import load
 from supernote.notebook.author import NotebookAuthor
 
 from inkbridge.adapters.supernote import strokes as S
+from inkbridge.adapters.supernote.loading import load_notebook
 from inkbridge.adapters.supernote.rewrite import RewriteError, replace_ink, restore_page
 from inkbridge.models import NotebookFile, Transcript, split_clean_mark, split_marks
 from inkbridge.rendering import handstrokes as hs
@@ -1352,3 +1353,17 @@ def test_a_word_with_a_big_arrow_is_rewritten_when_the_transcriber_saw_no_sketch
     strokes, _, _ = p._write(nb, 0, "the plan\n[sketch: an arrow to Collab]\nCollab", FONT,
                              style="restructure")
     assert any(s.bbox[3] - s.bbox[1] > 400 for s in strokes)
+
+
+def test_restructure_leaves_out_crossed_out_lines_and_no_marks_are_drawn():
+    seen = []
+
+    class Labeller:
+        def restructure(self, markdown, max_lines=30, **kw):
+            seen.append(markdown)
+            return markdown
+
+    p = CleanupPass(None, None, lambda: None, lambda: False, lambda: FONT, labeller=Labeller())
+    p._sketches = lambda *a: ([], [])
+    p._write(load_notebook(_notebook(1)), 0, "# T\n\n- keep\n- ~~gone~~", FONT, "restructure")
+    assert seen == ["# T\n\n- keep"]

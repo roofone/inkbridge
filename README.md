@@ -19,6 +19,8 @@ affiliated with Ratta or Notion.
 - Puts appointments you write ("Dentist Jan 5, 2pm") on your Google calendar, if you like.
 - Sorts meeting notes by the symbol you put in the margin: □ action, \* decision, ? open
   question, → follow-up.
+- Adds a few short notes from Claude under a page, if you like: another page that answers a line,
+  two that disagree, or a looked-up fact with its source.
 - Leaves a page alone if you edited it in Notion, and logs the conflict.
 
 **Notion → Supernote**

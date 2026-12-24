@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime
 from typing import Protocol
 
-from inkbridge.models import PageRecord, Transcript, first_line_title
+from inkbridge.models import PageRecord, Transcript, drop_crossed, first_line_title
 
 from .blocks import markdown_to_blocks, restyle_rich_text
 
@@ -51,7 +51,7 @@ _UNSURE = re.compile(r"([\w'’-]+(?:\s[\w'’-]+)?)\s(?:\[\?\]|\(\?\))")
 
 def unsure_words(markdown: str) -> list[str]:
     """Each word the transcriber marked " [?]" (older pages: " (?)"), once, in page order."""
-    return list(dict.fromkeys(m.group(1).split()[-1] for m in _UNSURE.finditer(markdown or "")))
+    return list(dict.fromkeys(m.group(1).split()[-1] for m in _UNSURE.finditer(drop_crossed(markdown or ""))))
 
 
 MARGIN_COLUMNS = {"decisions": "Decisions", "questions": "Open questions", "follow_ups": "Follow-ups"}
@@ -75,6 +75,7 @@ TASK_SCHEMA = {
 
 SPLIT_COLUMN = "Split by heading"
 SKIP_WEEKLY_COLUMN = "Leave out of weekly review"
+NOTES_COLUMN = "Claude's notes"
 
 # Views of a notebook's pages shown in the body of its Notebooks row, so the pages can be
 # browsed like sub-pages: a list in page order, and the scans as a gallery.
@@ -89,6 +90,8 @@ NOTEBOOK_SCHEMA = {
     SPLIT_COLUMN: {"checkbox": {}},
     # Ticked by the owner: this notebook's items stay off the weekly review page (ADR 0017).
     SKIP_WEEKLY_COLUMN: {"checkbox": {}},
+    # Ticked by the owner: Claude adds short notes under this notebook's new pages (ADR 0018).
+    NOTES_COLUMN: {"checkbox": {}},
 }
 
 
@@ -508,8 +511,16 @@ class NotionPublisher:
             cursor = res["next_cursor"]
 
     def split_notebooks(self) -> set[str] | None:
-        """Notebook IDs (the tablet's FILE_ID) whose "Split by heading" box is ticked.
-        None when there is no Notebooks database."""
+        """Notebook IDs whose "Split by heading" box is ticked."""
+        return self._ticked_notebooks(SPLIT_COLUMN)
+
+    def notes_notebooks(self) -> set[str] | None:
+        """Notebook IDs whose "Claude's notes" box is ticked."""
+        return self._ticked_notebooks(NOTES_COLUMN)
+
+    def _ticked_notebooks(self, column: str) -> set[str] | None:
+        """Notebook IDs (the tablet's FILE_ID) whose box is ticked in this column. None when
+        there is no Notebooks database."""
         if not self.notebooks_data_source_id:
             return None
         ids: set[str] = set()
@@ -518,7 +529,7 @@ class NotionPublisher:
             kwargs = {"start_cursor": cursor} if cursor else {}
             res = self.client.data_sources.query(
                 data_source_id=self.notebooks_data_source_id,
-                filter={"property": SPLIT_COLUMN, "checkbox": {"equals": True}},
+                filter={"property": column, "checkbox": {"equals": True}},
                 page_size=100,
                 **kwargs,
             )

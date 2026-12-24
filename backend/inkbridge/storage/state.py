@@ -202,6 +202,22 @@ CREATE TABLE IF NOT EXISTS weekly_items (
   text TEXT NOT NULL,
   done INTEGER NOT NULL DEFAULT 0
 );
+-- Claude's notes (ADR 0018): the version of each record already looked at, whether its page
+-- asks for notes with a circled ?, and the notes last written with a hash of the text they
+-- were written for.
+CREATE TABLE IF NOT EXISTS note_pages (
+  sync_key TEXT PRIMARY KEY,
+  seen_hash TEXT,
+  asked INTEGER NOT NULL DEFAULT 0,
+  text_hash TEXT,
+  notes TEXT NOT NULL DEFAULT '[]'
+);
+-- Record texts read back from Notion, for records whose transcript isn't kept here.
+CREATE TABLE IF NOT EXISTS record_texts (
+  sync_key TEXT PRIMARY KEY,
+  content_hash TEXT NOT NULL,
+  markdown TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -462,7 +478,8 @@ class StateStore:
             (new_key, page.notebook_file_id, page.notebook_rel_path, page.page_index, old_key),
         )
         self.db.execute("UPDATE transcripts SET sync_key=? WHERE sync_key=?", (new_key, old_key))
-        for table in ("cleanups", "page_texts", "undos", "calendar_pages", "calendar_events"):
+        for table in ("cleanups", "page_texts", "undos", "calendar_pages", "calendar_events",
+                      "note_pages", "record_texts"):
             self.db.execute(f"UPDATE {table} SET sync_key=? WHERE sync_key=?", (new_key, old_key))
         self.db.execute(
             "UPDATE tasks SET task_id = ? || substr(task_id, ?), sync_key = ? WHERE sync_key = ?",
@@ -491,7 +508,7 @@ class StateStore:
     def forget_page(self, sync_key: str) -> None:
         """Stop tracking a record (it stays in Notion), with its transcript and task rows."""
         for table in ("pages", "transcripts", "tasks", "cleanups", "page_texts", "undos",
-                      "split_pages", "calendar_pages"):
+                      "split_pages", "calendar_pages", "note_pages", "record_texts"):
             self.db.execute(f"DELETE FROM {table} WHERE sync_key = ?", (sync_key,))
         self.db.commit()
 
@@ -1132,6 +1149,96 @@ class StateStore:
     def calendar_counts(self) -> dict[str, int]:
         return dict(self.db.execute(
             "SELECT status, COUNT(*) FROM calendar_events GROUP BY status").fetchall())
+
+    # --- Claude's notes (ADR 0018) --------------------------------------------------
+    def ask_notes(self, sync_key: str, on: bool) -> bool:
+        """The record's page has (or no longer has) the circled ?. True when that is new."""
+        row = self.db.execute(
+            "SELECT asked FROM note_pages WHERE sync_key = ?", (sync_key,)).fetchone()
+        if bool(row and row["asked"]) == on:
+            return False
+        self.db.execute(
+            "INSERT INTO note_pages (sync_key, asked) VALUES (?,?)"
+            " ON CONFLICT(sync_key) DO UPDATE SET asked=excluded.asked", (sync_key, int(on)))
+        self.db.commit()
+        return True
+
+    def note_records(self, notebook_ids) -> list[dict]:
+        """Every record of these notebooks (tablet FILE_IDs), in the order they were written."""
+        ids = list(notebook_ids)
+        rows = self.db.execute(
+            f"""SELECT sync_key, page_id, page_index, notebook_file_id, notebook_rel_path,
+                       content_hash, notion_page_id, notion_last_edited
+                  FROM pages WHERE notebook_file_id IN ({','.join('?' * len(ids))})
+                 ORDER BY page_id, sync_key""", ids).fetchall()
+        return [dict(r) for r in rows]
+
+    def notes_pending(self, notebook_ids, since: str, quiet_since: str) -> list[dict]:
+        """Records with a version not looked at yet, in these notebooks or asked for on the
+        page. One written after `quiet_since` waits, unless its page asks: more may be on its
+        way. A page waiting for its clean-up, or cleaned after `since` (this poll), waits: it
+        is about to be read again."""
+        ids = list(notebook_ids)
+        rows = self.db.execute(
+            f"""SELECT p.sync_key, p.page_id, p.notebook_file_id, p.notebook_rel_path,
+                       p.content_hash, p.notion_page_id, p.notion_last_edited,
+                       COALESCE(n.asked, 0) AS asked, n.text_hash, n.notes
+                  FROM pages p LEFT JOIN note_pages n ON n.sync_key = p.sync_key
+                 WHERE p.content_hash IS NOT n.seen_hash
+                   AND (n.asked = 1 OR (p.synced_at <= ?
+                        AND p.notebook_file_id IN ({','.join('?' * len(ids))})))
+                   AND NOT EXISTS (
+                     SELECT 1 FROM cleanups c LEFT JOIN split_pages s ON s.sync_key = c.sync_key
+                      WHERE COALESCE(s.section_key, c.sync_key) = p.sync_key
+                        AND (c.status = 'pending' OR c.updated_at >= ?))
+                 ORDER BY asked DESC, p.synced_at, p.sync_key""", [quiet_since, *ids, since]).fetchall()
+        return [dict(r) for r in rows]
+
+    def skip_notes(self, notebook_ids, since: str) -> None:
+        """Take the notebooks' records as looked at, except those written since then and those
+        whose page asks for notes."""
+        for r in self.note_records(notebook_ids):
+            self.db.execute(
+                """INSERT INTO note_pages (sync_key, seen_hash)
+                   SELECT ?, ? WHERE NOT EXISTS (
+                     SELECT 1 FROM events WHERE sync_key = ? AND at >= ?
+                        AND action IN ('created', 'updated'))
+                   ON CONFLICT(sync_key) DO UPDATE SET seen_hash=excluded.seen_hash
+                     WHERE asked = 0""",
+                (r["sync_key"], r["content_hash"], r["sync_key"], since))
+        self.db.commit()
+
+    def save_notes(self, sync_key: str, text_hash: str, notes: str) -> None:
+        self.db.execute(
+            "INSERT INTO note_pages (sync_key, text_hash, notes) VALUES (?,?,?)"
+            " ON CONFLICT(sync_key) DO UPDATE SET text_hash=excluded.text_hash,"
+            " notes=excluded.notes", (sync_key, text_hash, notes))
+        self.db.commit()
+
+    def notes_seen(self, sync_key: str, content_hash: str) -> None:
+        self.db.execute(
+            "INSERT INTO note_pages (sync_key, seen_hash) VALUES (?,?)"
+            " ON CONFLICT(sync_key) DO UPDATE SET seen_hash=excluded.seen_hash",
+            (sync_key, content_hash))
+        self.db.commit()
+
+    def note_counts(self) -> dict[str, int]:
+        notes = [len(json.loads(r[0])) for r in self.db.execute("SELECT notes FROM note_pages")]
+        asked = self.db.execute("SELECT COUNT(*) FROM note_pages WHERE asked = 1").fetchone()[0]
+        return {"pages_with_notes": sum(map(bool, notes)), "notes": sum(notes),
+                "asked_on_the_page": asked}
+
+    def record_text(self, sync_key: str, content_hash: str) -> str | None:
+        """The record's text at this version: its transcript, else a copy read from Notion."""
+        row = self.db.execute(
+            "SELECT markdown FROM record_texts WHERE sync_key = ? AND content_hash = ?",
+            (sync_key, content_hash)).fetchone()
+        return row[0] if row else self.page_text(sync_key, content_hash)
+
+    def save_record_text(self, sync_key: str, content_hash: str, markdown: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO record_texts VALUES (?,?,?)",
+                        (sync_key, content_hash, markdown))
+        self.db.commit()
 
     # --- status -------------------------------------------------------------------
     def set_meta(self, **values: str | None) -> None:
