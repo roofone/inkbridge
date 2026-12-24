@@ -374,7 +374,7 @@ def build_notes(s: Settings, state):
 
 def _tablet_notes(s: Settings, state):
     """Writes the notes a page asked for onto the page; None without clean-up, whose Drive
-    access and font it uses."""
+    access it uses."""
     if not s.clean_up:
         return None
     from inkbridge.adapters.gdrive.writer import TokenStore, has_full_access
@@ -383,7 +383,7 @@ def _tablet_notes(s: Settings, state):
     return TabletNotes(
         state, lambda: build_drive_writer(s),
         lambda: has_full_access(TokenStore(s.oauth_token_path).load()),
-        handwriting_font_loader(s, needed=True), s.clean_quiet_minutes * 60,
+        s.clean_quiet_minutes * 60,
     )
 
 

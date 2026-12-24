@@ -645,8 +645,8 @@ source. Most pages get none. It needs `anthropic_api_key`, and is off until you 
 
 Good to know:
 
-- **On the tablet:** a page with the circled ? also gets its notes in its empty space, in your
-  handwriting font. This needs Clean-up on (its font and full Drive access; see below) and happens
+- **On the tablet:** a page with the circled ? also gets its notes in its empty space, in
+  small type. This needs Clean-up on (with full Drive access; see below) and happens
   once the notebook has been quiet for as long as Clean-up waits. As after a clean-up, sync the
   tablet before writing more in that notebook. Rub the notes out to be rid of them, and the ?
   too, or they come back. A page with no room keeps them in Notion only.

@@ -37,7 +37,8 @@ since it is about to be read again. InkBridge's own edit moves the record's save
 time along, only when the owner hadn't edited the page.
 
 **On the tablet too, when the page asks (added 2026-12-24, owner's request).** A page with the
-circled ? gets the notes in its empty space as pen strokes in the owner's font. Pages that get
+circled ? gets the notes in its empty space as pen strokes in small type (owner's choice: it stands
+apart from handwriting and saves room). Pages that get
 notes because their notebook is ticked don't: rewriting a notebook the owner may be writing in
 risks a sync conflict on the tablet, and drawing the mark is asking for it. The strokes carry one
 constant, unusual pen pressure, by which InkBridge takes them off a page whenever it reads one,

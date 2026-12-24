@@ -6,7 +6,7 @@ from datetime import datetime
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from inkbridge.adapters.supernote.loading import load_notebook
 from inkbridge.adapters.supernote.notes_ink import (
@@ -18,15 +18,15 @@ from inkbridge.adapters.supernote.notes_ink import (
 )
 from inkbridge.adapters.supernote.parser import parse_notebook
 from inkbridge.adapters.supernote.rewrite import RewriteError, replace_ink
-from inkbridge.adapters.supernote.strokes import PAGE_W, read_strokes, render, write_strokes
+from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, read_strokes, render, write_strokes
 from inkbridge.ai.notes import Note
 from inkbridge.models import Transcript
-from inkbridge.rendering.notestrokes import note_lines, notes_to_strokes
+from inkbridge.rendering.notestrokes import FONT_PATH, _typed, note_lines, notes_to_strokes
 from inkbridge.rendering.png import render_page_png
 from inkbridge.storage.state import StateStore
 from inkbridge.sync.engine import SyncEngine
 from inkbridge.sync.tablet_notes import TabletNotes
-from tests.unit.test_cleanup import FONT, DriveNotebooks, _line, _notebook
+from tests.unit.test_cleanup import DriveNotebooks, _line, _notebook
 
 NOTE = Note("- When is the **launch**?", "March 3, says the kick-off page.", "related",
             (("Kick-off", "https://x.test/a"),))
@@ -38,7 +38,7 @@ def _scan(nb, index=0):
 
 def _with_notes(data, notes=(NOTE,)):
     nb = load_notebook(data)
-    strokes, count = notes_to_strokes(list(notes), FONT, _scan(nb), page_ink(nb, 0))
+    strokes, count = notes_to_strokes(list(notes), _scan(nb), page_ink(nb, 0))
     assert count == len(notes)
     return add_notes(data, nb.pages[0].page_id, strokes)
 
@@ -83,7 +83,7 @@ def test_notes_keep_clear_of_the_owners_ink():
     ink = np.full((2560, 1920), 255, np.uint8)
     ink[100:1200, 150:1700] = 0  # writing down to 1200
     ink[2000:2200, 1500:1700] = 0  # a circled ? bottom right
-    strokes, count = notes_to_strokes([NOTE] * 3, FONT, _scan(nb), Image.fromarray(ink))
+    strokes, count = notes_to_strokes([NOTE] * 3, _scan(nb), Image.fromarray(ink))
     assert count == 3
     drawn = np.array(render(strokes)) < 128
     assert not (drawn & (ink == 0)).any()
@@ -93,10 +93,23 @@ def test_notes_keep_clear_of_the_owners_ink():
 def test_a_full_page_takes_no_notes_and_a_tight_one_says_there_are_more():
     nb = load_notebook(_notebook())
     ink = np.zeros((2560, 1920), np.uint8)
-    assert notes_to_strokes([NOTE], FONT, _scan(nb), Image.fromarray(ink)) == ([], 0)
+    assert notes_to_strokes([NOTE], _scan(nb), Image.fromarray(ink)) == ([], 0)
     ink[2100:] = 255
-    _, count = notes_to_strokes([NOTE] * 12, FONT, _scan(nb), Image.fromarray(ink))
-    assert 0 < count < 12
+    _, count = notes_to_strokes([NOTE] * 60, _scan(nb), Image.fromarray(ink))
+    assert 0 < count < 60
+
+
+def test_the_letters_are_drawn_as_the_type_has_them():
+    font = ImageFont.truetype(FONT_PATH, 38)
+    text = "Qe8 @g%: \"ijB\" é&"
+    typed = np.array(render(_typed(text, 100, 200, font, 1))) < 128
+    page = Image.new("L", (PAGE_W, PAGE_H), 0)
+    x = 100
+    for i, ch in enumerate(text):
+        x = 100 + round(font.getlength(text[:i + 1]) - font.getlength(ch))
+        ImageDraw.Draw(page).text((x, 200), ch, font=font, fill=255, anchor="ls")
+    real = np.array(page) > 127
+    assert (typed != real).sum() < 0.02 * real.sum()
 
 
 def test_what_is_written_for_a_note():
@@ -128,7 +141,7 @@ def env(publisher):
 
         def write(self, now="2026-12-01T10:30:00+00:00"):
             return TabletNotes(
-                self.state, lambda: self.drive, lambda: self.full, lambda: FONT, 600,
+                self.state, lambda: self.drive, lambda: self.full, 600,
                 lambda: datetime.fromisoformat(now).timestamp()).run()
 
         def noted(self):  # what the notes pass leaves behind
@@ -240,5 +253,5 @@ def test_notes_stay_right_of_a_margin_column():
     scan = _scan(nb).convert("L")
     scan.paste(0, (228, 0, 231, scan.height))
     blank = Image.new("L", scan.size, 255)
-    strokes, _ = notes_to_strokes([NOTE], FONT, scan, blank)
+    strokes, _ = notes_to_strokes([NOTE], scan, blank)
     assert min(s.bbox[0] for s in strokes) > 231

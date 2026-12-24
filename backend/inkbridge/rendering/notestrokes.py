@@ -1,16 +1,16 @@
-"""Claude's notes set in the owner's handwriting font, in the empty part of a page (ADR 0018)."""
+"""Claude's notes in small type in the empty part of a page (ADR 0018): typed, so they are told
+from the owner's handwriting at a glance and take little room."""
 
 from __future__ import annotations
 
-import io
 import re
 import unicodedata
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke
-from inkbridge.rendering.handstrokes import _has, draw_text, ink_to_strokes, text_length
+from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, make_stroke
+from inkbridge.rendering.handstrokes import _boundary, _has, thin, trace
 from inkbridge.rendering.relayout import margin_line, ruled_lines, writing_rules
 
 TITLE = "Claude's notes"
@@ -19,8 +19,10 @@ LEFT, RIGHT = 130, PAGE_W - 110
 NARROW = 800  # a row with less room than this isn't written on
 GAP = 40  # kept clear between a note and the owner's ink
 STEP = 106  # row height on a page without ruled lines
-# (font size as a share of the row height, rows per ruled line), the first that fits
-SIZES = ((0.58, 1), (0.88, 2), (0.76, 2))
+FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"  # fonts-dejavu-core (Dockerfile)
+# (font size, about how high a row is) in pixels at 300 to the inch, the first that fits:
+# a whole number of rows goes in each ruled line
+SIZES = ((38, 53), (32, 42))
 _SWAPS = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-", "…": "...",
                         "·": "-", "•": "-", "\u00a0": " ", "\u202f": " "})
 
@@ -80,15 +82,15 @@ def _fit(lines: list[str], rows, font, start: int) -> tuple[list[tuple[str, int,
     at = 0
     for done, line in enumerate(lines):
         words, first, piece = line.split(), True, []
-        hang = text_length("- ", font) if line.startswith("- ") else 0
+        hang = font.getlength("- ") if line.startswith("- ") else 0
         while words:
             if at >= len(rows):
                 return out, done
             base, right = rows[at]
             left = start + (0 if first else round(hang))
             taken = 1
-            while taken < len(words) and left + text_length(
-                    " ".join(words[:taken + 1]), font) <= right:
+            while taken < len(words) and left + font.getlength(
+                    " ".join(words[:taken + 1])) <= right:
                 taken += 1
             piece.append((" ".join(words[:taken]), left, base))
             words, first, at = words[taken:], False, at + 1
@@ -96,9 +98,8 @@ def _fit(lines: list[str], rows, font, start: int) -> tuple[list[tuple[str, int,
     return out, len(lines)
 
 
-def notes_to_strokes(notes, font_bytes: bytes, scan: Image.Image, ink: Image.Image
-                     ) -> tuple[list[Stroke], int]:
-    """Strokes writing the notes on the page's free rows, under a heading with a line above it,
+def notes_to_strokes(notes, scan: Image.Image, ink: Image.Image) -> tuple[list[Stroke], int]:
+    """Strokes typing the notes on the page's free rows, under a heading with a line above it,
     and how many of the notes they hold (0: the page has no room). `scan` is the page with its
     ruled lines, `ink` only what is written on it."""
     rules, step = writing_rules(ruled_lines(scan))
@@ -108,10 +109,11 @@ def notes_to_strokes(notes, font_bytes: bytes, scan: Image.Image, ink: Image.Ima
     start = LEFT if margin is None else margin + 28
     dark = np.array(ink.convert("L")) < 128
     best: tuple[int, list, object, float] = (0, [], None, step)
-    for share, per_rule in SIZES:
+    for size, row in SIZES:
+        per_rule = max(1, round(step / row))
         pitch = step / per_rule
         bases = [round(r - pitch * k) for r in rules for k in reversed(range(per_rule))]
-        font = ImageFont.truetype(io.BytesIO(font_bytes), round(share * pitch))
+        font = ImageFont.truetype(FONT_PATH, min(size, round(0.8 * pitch)))
         lines = [TITLE, *(_writable(t, font) for t in note_lines(notes))]
         for rows in _runs(_rows(dark, bases, pitch, start)):
             pieces, fitted = _fit(lines, rows, font, start)
@@ -127,13 +129,81 @@ def notes_to_strokes(notes, font_bytes: bytes, scan: Image.Image, ink: Image.Ima
     count, pieces, font, pitch = best
     if not count:
         return [], 0
-    page = Image.new("L", (PAGE_W, PAGE_H), 0)
-    draw = ImageDraw.Draw(page)
-    ascent = font.getmetrics()[0]
-    pen = max(3, round(font.size / 16))
-    top = pieces[0][2] - round(0.95 * pitch)
-    draw.line((start, top, start + 420, top), fill=255, width=pen)
+    top = pieces[0][2] - round(1.1 * pitch)
+    out = [_bar(start, top, 420)]
     for text, left, base in pieces:
-        draw_text(draw, (left, base - round(0.08 * pitch) - ascent), text, font)
-    strokes, _ = ink_to_strokes(np.array(page) > 127)
-    return strokes, count
+        out += _typed(text, left, base - round(0.12 * pitch), font, len(out) + 1)
+    return out, count
+
+
+# --- typed letters ------------------------------------------------------------------------
+def _bar(x: int, y: int, length: int) -> Stroke:
+    ring = [(x, y), (x + length, y), (x + length, y + 2), (x, y + 2)]
+    return make_stroke([(x, y + 1), (x + length, y + 1)], ring, 3, 1)
+
+
+def _typed(text: str, left: int, base: int, font, seq: int) -> list[Stroke]:
+    """The text as strokes filled to the letters' own shapes, unlike handwriting, which is
+    drawn along its centre lines."""
+    out = []
+    shapes: dict[str, list] = {}
+    for i, ch in enumerate(text):
+        if ch == " ":
+            continue
+        if ch not in shapes:
+            shapes[ch] = _letter(ch, font)
+        x = left + round(font.getlength(text[:i + 1]) - font.getlength(ch))
+        for centre, ring in shapes[ch]:
+            out.append(make_stroke([(x + a, base + b) for a, b in centre],
+                                   [(x + a, base + b) for a, b in ring], 3, seq + len(out)))
+    return out
+
+
+def _letter(ch: str, font) -> list[tuple[list, list]]:
+    """(centre line, outline) of each part of a letter, from its left end and baseline."""
+    pad, ascent = 4, font.getmetrics()[0]
+    im = Image.new("L", (round(font.getlength(ch)) + 4 * pad, sum(font.getmetrics()) + 2 * pad), 0)
+    ImageDraw.Draw(im).text((2 * pad, pad), ch, font=font, fill=255)
+    out = []
+    for part in _solid_parts(np.array(im) > 127):
+        ring = _boundary(part)
+        if len(ring) < 3:  # a dot or a hairline one pixel wide
+            (x0, y0), (x1, y1) = min(ring), max(ring)
+            ring = [(x0, y0), (x1 + 1, y0), (x1 + 1, y1 + 1), (x0, y1 + 1)]
+        paths = trace(thin(part))
+        centre = max(paths, key=len)[::2] if paths else [ring[0], ring[len(ring) // 2]]
+        out.append(([(x - 2 * pad, y - pad - ascent) for x, y in centre],
+                    [(x - 2 * pad, y - pad - ascent) for x, y in ring]))
+    return out
+
+
+def _solid_parts(mask: np.ndarray) -> list[np.ndarray]:
+    """The connected parts of a letter, those with a hole (o, e, a) cut in two through it: a
+    stroke has a single outline."""
+    out = []
+    left = mask.copy()
+    while left.any():
+        y, x = np.argwhere(left)[0]
+        part = np.zeros_like(left)
+        part[y, x] = True
+        while True:  # grow to all that touches
+            grown = np.pad(part, 1)
+            grown = sum(grown[1 + dy:grown.shape[0] - 1 + dy, 1 + dx:grown.shape[1] - 1 + dx]
+                        for dy in (-1, 0, 1) for dx in (-1, 0, 1)) > 0
+            grown &= left
+            if (grown == part).all():
+                break
+            part = grown
+        left &= ~part
+        outside = Image.fromarray(np.where(part, 255, 0).astype(np.uint8), "L").copy()
+        ImageDraw.floodfill(outside, (0, 0), 128)
+        hole = np.argwhere(np.array(outside) == 0)
+        if not len(hole):
+            out.append(part)
+            continue
+        cut = int(np.median(hole[:, 1]))
+        for side in (np.s_[:, cut + 1:], np.s_[:, :cut]):  # both keep the column of the cut
+            half = part.copy()
+            half[side] = False
+            out += _solid_parts(half)
+    return out
