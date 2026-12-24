@@ -171,7 +171,7 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
         if not isinstance(it, dict):
             continue
         kind = it.get("kind")
-        ids = [c for c in it.get("ids", []) if isinstance(c, int) and 0 <= c < len(clusters)
+        ids = [c for c in it.get("ids") or [] if isinstance(c, int) and 0 <= c < len(clusters)
                and c not in used]
         if not ids or kind not in ("text", "drawing", "mark"):
             continue
@@ -191,7 +191,7 @@ def read_layout(strokes: list[Stroke], scan: Image.Image, transcript: str,
             item = Item(kind, [i for c in p_ids for i in clusters[c]], p_text,
                         angle=angle if kind == "text" else 0.0)
             if kind == "text":
-                for c in (m for m in it.get("mixed", []) if m in p_ids):
+                for c in (m for m in it.get("mixed") or [] if m in p_ids):
                     item.drawn += _drawn_in(clusters[c], boxes, scan, labeller)
                 if k == 0:
                     item.box = [i for c, owner in boxed.items() if owner == n for i in clusters[c]]

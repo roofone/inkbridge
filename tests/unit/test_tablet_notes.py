@@ -183,6 +183,29 @@ def test_the_owners_next_writing_is_read_without_the_notes(env):
     assert (seen & own).sum() > 0.9 * own.sum()
 
 
+def test_a_clean_up_does_not_take_a_page_with_notes_for_a_changed_one(env):
+    from inkbridge.sync.cleanup import CleanupPass
+
+    pass_ = CleanupPass.__new__(CleanupPass)
+    pass_.state = env.state
+    page_id = load_notebook(env.drive.data).pages[0].page_id
+    saved = next(p.content_hash for p in parse_notebook(env.drive.data, "x.note").pages
+                 if p.page_id == page_id)
+    req = {"page_id": page_id, "content_hash": saved}
+
+    def older():
+        nb = load_notebook(env.drive.data)
+        return pass_._is_older(nb, req, hide_notes(nb))
+
+    assert not older()
+    assert env.write().written == 1
+    assert not older()  # only the notes were added
+    nb = load_notebook(env.drive.data)
+    strokes = [*read_strokes(nb.pages[0].totalpath), _line(200, 2300, 700, 9999)]
+    env.drive.data = replace_ink(env.drive.data, {page_id: (strokes, render(strokes))})
+    assert older()
+
+
 def test_notes_lost_to_an_older_copy_are_written_again(env):
     env.write()
     env.drive.data = env.drive.original  # the tablet's own version won the sync
