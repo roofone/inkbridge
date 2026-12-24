@@ -13,8 +13,10 @@ They are the same marks you can draw by hand, so InkBridge needs no changes and 
 offline: the page reaches InkBridge with the tablet's next sync. Drawing them by hand still works.
 To take a mark back before syncing, erase it.
 
-Status: Restructure works on a Manta (A5 X2). The others use the same code but haven't been tried on
-a tablet yet.
+Status: all four buttons work on a Manta (A5 X2).
+
+After an undo, the page has its old circled c or r back, and InkBridge ignores it. Erase it before
+tapping Clean up or Restructure again: a second mark lands exactly on the first and isn't noticed.
 
 ## Install
 
