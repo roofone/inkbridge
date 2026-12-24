@@ -1,9 +1,9 @@
 {
   "name": "InkBridge buttons",
-  "desc": "Marks the open page for InkBridge to clean up or restructure",
+  "desc": "Marks the open page for InkBridge: clean up, restructure, undo a clean-up or add notes",
   "iconPath": "assets/clean.png",
-  "versionName": "0.1.0",
-  "versionCode": "1",
+  "versionName": "0.2.0",
+  "versionCode": "2",
   "pluginID": "inkbridgebuttons",
   "pluginKey": "InkBridgeButtons",
   "jsMainPath": "index",

@@ -10,6 +10,8 @@ PluginManager.init();
 const BUTTONS = {
   100: {letter: 'c', name: 'Clean up', icon: require('./assets/clean.png')},
   101: {letter: 'r', name: 'Restructure', icon: require('./assets/restructure.png')},
+  102: {letter: 'u', name: 'Undo clean-up', icon: require('./assets/undo.png')},
+  103: {letter: '?', name: "Claude's notes", icon: require('./assets/notes.png')},
 };
 
 for (const [id, {name, icon}] of Object.entries(BUTTONS)) {

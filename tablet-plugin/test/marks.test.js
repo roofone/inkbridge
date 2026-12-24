@@ -31,12 +31,12 @@ function tablet({size = {success: true, result: page}, insert = () => ok, answer
 
 test('each mark is a letter inside a circle, in the corner InkBridge clears', () => {
   for (const letter of MARKS) {
-    const [circle, line] = markShapes(letter, page);
+    const [circle, ...lines] = markShapes(letter, page);
     const {x, y} = circle.ellipseCenterPoint;
     const r = circle.ellipseMajorAxisRadius;
     assert.ok(x - r > 1920 * 0.6 && x + r < 1920);
     assert.ok(y - r > 2560 * 0.75 && y + r < 2560);
-    for (const p of line.points) {
+    for (const p of lines.flatMap(l => l.points)) {
       assert.ok(Math.hypot(p.x - x, p.y - y) < r - 8);
     }
   }
@@ -44,17 +44,22 @@ test('each mark is a letter inside a circle, in the corner InkBridge clears', ()
 
 test('the letter ends where it starts, so closing the polygon adds no line', () => {
   for (const letter of MARKS) {
-    const {points} = markShapes(letter, page)[1];
-    assert.deepEqual(points[0], points.at(-1));
+    for (const {points} of markShapes(letter, page).slice(1)) {
+      assert.deepEqual(points[0], points.at(-1));
+    }
   }
 });
 
-test('the two marks do not overlap', () => {
-  const [c, r] = ['c', 'r'].map(l => markShapes(l, page)[0]);
-  assert.ok(
-    c.ellipseCenterPoint.x - r.ellipseCenterPoint.x >
-      c.ellipseMajorAxisRadius + r.ellipseMajorAxisRadius,
-  );
+test('no two marks overlap', () => {
+  const circles = MARKS.map(l => markShapes(l, page)[0]);
+  circles.sort((a, b) => a.ellipseCenterPoint.x - b.ellipseCenterPoint.x);
+  for (const [i, b] of circles.slice(1).entries()) {
+    const a = circles[i];
+    assert.ok(
+      b.ellipseCenterPoint.x - a.ellipseCenterPoint.x >
+        a.ellipseMajorAxisRadius + b.ellipseMajorAxisRadius,
+    );
+  }
 });
 
 test('a landscape page is refused', () => {
@@ -66,6 +71,12 @@ test('a tap draws the circle and the letter and asks for nothing', async () => {
   await drawMark('c', t);
   assert.deepEqual(t.drawn.map(g => g.type), ['GEO_circle', 'GEO_polygon']);
   assert.deepEqual(t.asked, []);
+});
+
+test('the question mark gets its dot', async () => {
+  const t = tablet();
+  await drawMark('?', t);
+  assert.deepEqual(t.drawn.map(g => g.type), ['GEO_circle', 'GEO_polygon', 'GEO_polygon']);
 });
 
 test('write permission is asked for only when the tablet wants it', async () => {

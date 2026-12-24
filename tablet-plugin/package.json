@@ -1,7 +1,7 @@
 {
   "name": "InkBridgeButtons",
-  "version": "0.1.0",
-  "description": "Toolbar buttons that mark a page for InkBridge to clean up or restructure",
+  "version": "0.2.0",
+  "description": "Toolbar buttons that mark a page for InkBridge: clean up, restructure, undo a clean-up or add notes",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
