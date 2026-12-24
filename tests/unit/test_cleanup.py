@@ -954,6 +954,21 @@ def _unreadable():
     return S.Stroke(bytes(raw))
 
 
+def test_ink_drawn_with_a_toolbar_open_is_read_like_any_other():
+    import struct
+
+    plain = _line(100, 100, 300, 9)
+    # the tablet lists the areas closed to the pen before the points
+    areas = [(0, 0, 1920, 116, 0, 0), (128, 2444, 371, 116, 0, 0)]
+    raw = (plain.raw[:0xD0] + struct.pack("<I", len(areas))
+           + b"".join(struct.pack("<6I", *a) for a in areas) + plain.raw[0xD4:])
+    s = S.read_strokes(S.write_strokes([S.Stroke(raw)]))[0]
+    assert s.drawn and s.seq == plain.seq
+    assert s.points == plain.points and s.rings == plain.rings
+    assert s.moved(10, 20).points == plain.moved(10, 20).points
+    assert s.moved(10, 20).rings == plain.moved(10, 20).rings
+
+
 def test_a_stroke_record_of_another_kind_is_skipped_by_restructure_and_stops_a_clean_up():
     from inkbridge.rendering.relayout import LayoutError
 

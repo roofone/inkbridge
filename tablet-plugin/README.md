@@ -9,7 +9,8 @@ They are the same marks you can draw by hand, so InkBridge needs no changes and 
 offline: the page reaches InkBridge with the tablet's next sync. Drawing them by hand still works.
 To take a mark back before syncing, erase it.
 
-Status: checked against a simulated plugin host, not yet on a tablet.
+Status: Restructure works on a Manta (A5 X2). Clean up uses the same code but hasn't been tried on a
+tablet yet.
 
 ## Install
 
