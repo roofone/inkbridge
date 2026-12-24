@@ -1,12 +1,19 @@
 # Changelog
 
-## 0.26.1
+## 0.27.0
 
+- Claude's notes: tick the new "Claude's notes" box on a notebook's row in Notebooks, and Claude
+  adds a few short notes at the bottom of its new and changed pages in Notion: another page of
+  yours that answers a line, two that disagree, or a looked-up fact with its source. Most pages
+  get none. For a single page, draw a ? with a circle around it in the bottom-right corner. Off
+  until you do either. The notes aren't sent to the tablet and don't reach Tasks, the weekly
+  review or the calendar.
 - Writing you crossed out shows struck through in Notion instead of as normal text, and stays
   out of Tasks, Decisions, Open questions, Follow-ups and Highlights. Crossing out a checkbox
   line that already has a Tasks row closes it. A restructured page leaves crossed-out writing
   out. Pages already in Notion change the next time you write on them.
-- Development: `POST /replay` with style "transcript" reads a record's scan again.
+- Development: `POST /replay` with style "transcript" reads a record's scan again, and with style
+  "notes" shows the notes a record would get. Neither changes the record.
 
 ## 0.26.0
 

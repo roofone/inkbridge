@@ -116,3 +116,10 @@ def test_crossed_out_writing_stays_out_of_lists_and_titles():
     assert t.highlights == []
     assert drop_crossed("  - a  b\n\n~~x~~\nend") == "  - a  b\n\nend"  # the rest untouched
     assert first_line_title(["~~Old name~~", "New name"]) == "New name"
+
+
+def test_the_circled_question_mark_line_is_a_request_not_text():
+    from inkbridge.models import split_marks
+
+    assert split_marks("- ? who pays\n\n[claude notes]\n[clean up]") == (
+        "- ? who pays", {"[claude notes]", "[clean up]"})

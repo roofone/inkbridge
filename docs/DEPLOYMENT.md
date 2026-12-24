@@ -624,6 +624,31 @@ Deleting the page or a line by hand in Notion closes nothing. The last five page
 To keep a notebook off the page, tick **Leave out of weekly review** on its row in Notebooks.
 `POST /weekly` makes a page now; `/status` has a `weekly_review` section.
 
+## 13. Claude's notes on your pages
+
+Claude can add a few short notes at the bottom of a page, above the scan: another page of yours
+that answers a line, two pages that disagree, or the answer to a factual question, with its
+source. Most pages get none. It needs `anthropic_api_key`, and is off until you ask for it:
+
+- **For a notebook:** tick **Claude's notes** on its row in Notebooks. Pages you write or change
+  from then on are read; the ones already there are left alone.
+- **For one page:** draw a **?** with a circle around it in the page's bottom-right corner. Its
+  notebook needn't be ticked. While the mark is there the notes are kept up to date. (A page with
+  the tablet's own recognized text isn't read by Claude, so the mark isn't seen there.)
+
+Good to know:
+
+- Your words aren't touched. The notes are in a grey "Claude's notes" box, only in Notion: they
+  aren't sent to the tablet, and don't reach Tasks, the weekly review or the calendar.
+- To compare pages, Claude is shown the newest pages of the ticked notebooks and of the page's
+  own notebook, never those of others. For a web search only the question is sent, worded without
+  private names.
+- Rewriting the page replaces its notes. If you edit the page in Notion, InkBridge leaves it
+  alone from then on, notes included.
+- Untick the box to stop. Notes already written stay until the page changes.
+- Cost: roughly 3 to 6 cents per page read, plus 1 to 3 cents when it searches the web.
+- `/status` has a `claude_notes` section; `POST /notes` runs a pass now.
+
 ## Clean up handwritten pages
 
 With `clean_up: true`, InkBridge can rewrite a page neatly in your handwriting font, inside

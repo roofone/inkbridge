@@ -150,7 +150,9 @@ CLEAN_MARK = "[clean up]"
 UNDO_MARK = "[undo clean up]"
 # ... and with this line for a circled "r": clean up, reorganised as a note-taker would.
 RESTRUCTURE_MARK = "[restructure]"
-_MARKS = (CLEAN_MARK, UNDO_MARK, RESTRUCTURE_MARK)
+# ... and with this line for a circled "?": add Claude's notes to the page (ADR 0018).
+NOTES_MARK = "[claude notes]"
+_MARKS = (CLEAN_MARK, UNDO_MARK, RESTRUCTURE_MARK, NOTES_MARK)
 
 
 def split_marks(markdown: str) -> tuple[str, set[str]]:
@@ -177,6 +179,7 @@ class Transcript:
     clean_up: bool = False  # the page carries the circled-c clean-up mark
     undo_clean: bool = False  # the page carries the circled-u undo mark
     restructure: bool = False  # the page carries the circled-r restructure mark
+    ask_notes: bool = False  # the page carries the circled-? mark: Claude's notes wanted
 
     @property
     def _kept(self) -> str:

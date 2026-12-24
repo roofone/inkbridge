@@ -32,7 +32,8 @@ Sort every numbered box into items. Reply with JSON only: a list of
   was written is 0; give an angle only for writing deliberately turned. Turned writing is also one item per line:
   each column of sideways writing is its own item.
 - "drawing": arrows, lines, brackets, boxes, checkboxes, underlines, sketches. No "text".
-- "mark": only the circled c in the bottom-right corner (the clean-up mark). No "text".
+- "mark": only the circled c in the bottom-right corner (the clean-up mark), and a circled
+  question mark there too, if there is one. No "text".
 - A text line that is a to-do with a drawn checkbox in front of it: give the checkbox's box
   number in "checkbox" (and leave it out of every other item).
 - A box holding both words and an arrow, line or other drawing goes under text, with its
