@@ -210,3 +210,12 @@ def test_other_tablets_are_refused():
     with pytest.raises(RewriteError):
         add_notes(data, "nope", [_line(100, 100, PAGE_W - 100, 1)])
     assert nb.pages[0].page_id != "nope"
+
+
+def test_notes_stay_right_of_a_margin_column():
+    nb = load_notebook(_notebook())
+    scan = _scan(nb).convert("L")
+    scan.paste(0, (228, 0, 231, scan.height))
+    blank = Image.new("L", scan.size, 255)
+    strokes, _ = notes_to_strokes([NOTE], FONT, scan, blank)
+    assert min(s.bbox[0] for s in strokes) > 231
