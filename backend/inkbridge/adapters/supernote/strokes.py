@@ -20,8 +20,9 @@ github.com/philips/supernote-typescript `plans/vector-format-spec.md`):
             u32 n, n x u16 pressure; u32 n, n x u32 tilt; u32 n, n x u8 flags
       then  74 bytes: i32 status at +8 (0 drawn; -99 erased, -16 deleted, -3 moved, ...),
             u32 sequence number at +16
-            u32 ring count, then per ring u32 m + m x (f32 x, f32 y): the filled outline the
-            tablet draws, in page pixels
+            u32 ring count, then per ring u32 m + m x (f32 x, f32 y): the filled outline, in
+            page pixels. A stroke moved with the lasso is drawn again from its points and
+            thickness instead, so those must make the same shape
             a fixed trailer
 
 Only Manta portrait pages (1920 x 2560) are written; anything else is refused.

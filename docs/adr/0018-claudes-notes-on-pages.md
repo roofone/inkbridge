@@ -44,7 +44,8 @@ risks a sync conflict on the tablet, and drawing the mark is asking for it. The 
 constant, unusual pen pressure, by which InkBridge takes them off a page whenever it reads one,
 so they never reach the transcript, the scan, a clean-up or the page's change hash. The
 owner's strokes, bitmap and headings are checked to be unchanged, and Drive's copy as it was is
-pinned. The notes are written once; rubbed out while the ? stays, they come back.
+pinned. The letters are drawn whole by their centre lines, because the tablet redraws a stroke from
+those when it is moved (their outlines alone lost parts of letters). The notes are written once; rubbed out while the ? stays, they come back.
 
 ## Consequences
 
