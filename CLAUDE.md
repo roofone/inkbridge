@@ -106,7 +106,7 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   `clean_keep_original` add a clean page after it; verify the rest is unchanged), `sync/cleanup.py` (the pass, run by the watcher after each sync).
   `clean_notebooks` limits which notebooks are cleaned. Undo: circled u
   (`[undo clean up]`) or the "Undo clean-up" box; `rewrite.remove_page` / `restore_page`, the
-  `cleaned` + `undos` state tables.
+  `cleaned` + `undos` state tables; `corner_mark.py` then takes the old c / r off the page.
   Restructure: circled r (`[restructure]`) or the "Restructure" box queues style
   `restructure`: `ClaudeLayout.restructure` reorganises the transcript, written one line per ruled line (`layout_ruled`).
   Sketches (big drawings with the words around them) stay drawn, moved under the notes (`CleanupPass._sketches`).

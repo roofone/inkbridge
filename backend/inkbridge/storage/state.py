@@ -1050,6 +1050,12 @@ class StateStore:
         )
         self.db.commit()
 
+    def cleanup_via(self, sync_key: str) -> str | None:
+        """What last asked for the page's clean-up: its mark, or a box in Notion."""
+        row = self.db.execute(
+            "SELECT via FROM cleanups WHERE sync_key = ?", (sync_key,)).fetchone()
+        return row[0] if row else None
+
     def forget_cleanup(self, sync_key: str) -> None:
         """The page's clean-up request is forgotten, so its mark asks again (a redo)."""
         self.db.execute("DELETE FROM cleanups WHERE sync_key = ?", (sync_key,))
@@ -1087,6 +1093,10 @@ class StateStore:
             "UPDATE cleaned SET status='undone-cleared' WHERE original_key = ? AND status='undone'",
             (original_key,),
         )
+        # The plugin draws its mark in one fixed place, so the page can look just as it did
+        # when it was cleaned before: that request must not count as this one, done.
+        self.db.execute("DELETE FROM cleanups WHERE sync_key = ? AND status = 'done'",
+                        (original_key,))
         self.db.commit()
 
     def cleaned_for(self, sync_key: str) -> dict | None:

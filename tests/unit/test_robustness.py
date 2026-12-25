@@ -22,7 +22,7 @@ from inkbridge.ai.transcriber import ClaudeTranscriber
 from inkbridge.api import app as api
 from inkbridge.models import NotebookFile, PageRecord, Transcript
 from inkbridge.storage.state import StateStore
-from inkbridge.sync.engine import _same_task, conflict_copies
+from inkbridge.sync.engine import _same_but_remark, _same_task, conflict_copies
 from inkbridge.sync.lock import PASS
 from inkbridge.sync.retry import Backoff
 
@@ -401,6 +401,30 @@ def test_same_task():
     assert not _same_task("Call Sam", "Call Sara")
     assert not _same_task("Pay invoice 12", "Pay invoice 13")
     assert not _same_task("Email Dana", "Book the room")
+
+
+def test_same_but_remark():
+    assert _same_but_remark("Check results — should be on the list [?]", "Check results")
+    assert _same_but_remark("Call Sam", "Call Sam (before lunch)")
+    assert not _same_but_remark("Call Sam about lunch", "Call Sam")  # no break: other words
+    assert not _same_but_remark("Email - Dana", "Email")  # one word says too little
+    assert not _same_but_remark("Call Sam — then Dana", "Call Dana")
+
+
+def test_a_line_split_by_a_restructure_keeps_one_task(publisher):
+    state = StateStore(":memory:")
+    eng = _engine(moves.TabletSource({}), publisher, None)
+    eng.state = state
+    publisher.task_state = lambda t: (publisher.tasks[t]["text"], publisher.tasks[t]["done"])
+    publisher.reword_task = lambda tid, task_id, text: publisher.tasks[tid].update(
+        id=task_id, text=text)
+
+    def sync(md):
+        eng._sync_tasks(PAGE, "n1", Transcript(md, "test"), SimpleNamespace(tasks=0))
+
+    sync("- [ ] Check results — should be on the list\n- [ ] Check result")
+    sync("- [ ] Check results\n  - Should be on the list\n- [ ] Check result")
+    assert sorted(t["text"] for t in publisher.tasks.values()) == ["Check result", "Check results"]
 
 
 def test_a_checkbox_read_differently_keeps_its_task(publisher):

@@ -15,8 +15,8 @@ To take a mark back before syncing, erase it.
 
 Status: all four buttons work on a Manta (A5 X2).
 
-After an undo, the page has its old circled c or r back, and InkBridge ignores it. Erase it before
-tapping Clean up or Restructure again: a second mark lands exactly on the first and isn't noticed.
+An undo takes the old circled c or r off the page (InkBridge 0.30.2 or later), so the buttons can be
+used on it again.
 
 ## Install
 

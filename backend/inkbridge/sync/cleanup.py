@@ -33,6 +33,7 @@ from datetime import datetime
 
 from PIL import Image
 
+from inkbridge.adapters.supernote.corner_mark import take_off_mark
 from inkbridge.adapters.supernote.loading import load_notebook
 from inkbridge.adapters.supernote.notes_ink import hide_notes
 from inkbridge.adapters.supernote.parser import page_hash
@@ -716,6 +717,13 @@ class CleanupPass:
                     with zipfile.ZipFile(io.BytesIO(original)) as z:
                         note = next(n for n in z.namelist() if n.endswith(".note"))
                         new = restore_page(new, page_id, z.read(note))
+                job["mark_off"] = False
+                if r["via"] != "redo":  # after a redo the mark has to ask again
+                    marked = job["original_key"]
+                    bare = _without_mark(new, marked.split(":", 1)[1],
+                                         by_hand=self.state.cleanup_via(marked) == "mark")
+                    if bare is not None:
+                        new, job["mark_off"] = bare, True
             except (RewriteError, StopIteration, zipfile.BadZipFile) as exc:
                 self._fail_undo(r, f"not undone: {exc or 'archive holds no notebook'}", out)
                 continue
@@ -766,9 +774,19 @@ class CleanupPass:
             self.state.set_cleaned_status(job["out_key"], "undone")
             if hasattr(self.state, "drop_mark_request"):  # the old circled c asks no more
                 self.state.drop_mark_request(job["original_key"])
+            if job["mark_off"]:
+                self.state.mark_taken_off(job["original_key"])
             what = "clean page removed" if job["mode"] == "added" else "page put back as written"
             self.state.event(r["sync_key"], "clean-undone", what)
             out.undone += 1
+
+
+def _without_mark(data: bytes, page_id: str, by_hand: bool) -> bytes | None:
+    try:
+        return take_off_mark(data, page_id, by_hand)
+    except Exception as exc:  # noqa: BLE001 - the undo itself matters more
+        log.warning("undo: the circled mark stays on the page: %s", exc)
+        return None
 
 
 def _service_down(exc: Exception) -> bool:
