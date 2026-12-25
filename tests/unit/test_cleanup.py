@@ -4,6 +4,7 @@ Everything here is synthetic: generated strokes and a stock font, never real han
 
 import hashlib
 import io
+import math
 from datetime import datetime
 
 import numpy as np
@@ -13,7 +14,9 @@ from supernote.notebook import load
 from supernote.notebook.author import NotebookAuthor
 
 from inkbridge.adapters.supernote import strokes as S
+from inkbridge.adapters.supernote.corner_mark import take_off_mark
 from inkbridge.adapters.supernote.loading import load_notebook
+from inkbridge.adapters.supernote.notes_ink import ink_codes
 from inkbridge.adapters.supernote.rewrite import RewriteError, replace_ink, restore_page
 from inkbridge.models import NotebookFile, Transcript, split_clean_mark, split_marks
 from inkbridge.rendering import handstrokes as hs
@@ -465,6 +468,104 @@ def test_undo_puts_an_in_place_page_back_from_the_archive(publisher):
     after = load(io.BytesIO(drive.data))
     assert after.pages[0].totalpath == before.pages[0].totalpath
     assert after.pages[1].totalpath == before.pages[1].totalpath
+
+
+def _shape(pts, seq, button=False):
+    """A closed or open pen line through `pts`; `button` names it like a shape the tablet
+    inserts for the plugin."""
+    x, y = zip(*pts, strict=True)
+    ring = [*((a + 2.0, b) for a, b in pts), *((a - 2.0, b) for a, b in reversed(pts))]
+    s = S.make_stroke(list(zip(map(float, x), map(float, y), strict=True)), ring, 4, seq)
+    if not button:
+        return s
+    raw = bytearray(s.raw)
+    raw[48:58] = b"GEO_circle"
+    return S.Stroke(bytes(raw))
+
+
+def _circled(x, y, r, seq, button=False):
+    def arc(q, a, b):
+        return [(x + q * math.cos(math.radians(t)), y + q * math.sin(math.radians(t)))
+                for t in range(a, b + 1, 6)]
+    return [_shape(arc(r, 0, 360), seq, button), _shape(arc(r / 2, 50, 310), seq + 1, button)]
+
+
+def _marked_notebook(*marks) -> bytes:
+    a = NotebookAuthor(equipment="N5", seed=3)
+    st = [_line(200, 300, 900, 1), *(s for m in marks for s in m)]
+    a.add_page(background="white", main_image=S.render(st))
+    a._notebook.pages[-1].totalpath = S.write_strokes(st)
+    return a.to_bytes()
+
+
+BUTTON_C = _circled(1780, 2430, 56, 10, button=True)
+BUTTON_ASK = _circled(1480, 2430, 56, 20, button=True)
+HAND_C = _circled(1500, 2300, 80, 30)
+
+
+def _off(data, by_hand=False):
+    out = take_off_mark(data, load(io.BytesIO(data)).pages[0].page_id, by_hand)
+    return out and load(io.BytesIO(out)).pages[0]
+
+
+def test_the_buttons_mark_is_taken_off_however_often_it_was_tapped():
+    line = _marked_notebook()
+    page = _off(_marked_notebook(BUTTON_C, BUTTON_C))
+    assert page.totalpath == load(io.BytesIO(line)).pages[0].totalpath
+    assert np.array_equal(ink_codes(page), ink_codes(load(io.BytesIO(line)).pages[0]))
+    # the circled ? beside it asks for something else and stays
+    assert len(S.read_strokes(_off(_marked_notebook(BUTTON_C, BUTTON_ASK)).totalpath)) == 3
+    assert _off(_marked_notebook(BUTTON_ASK), by_hand=False) is None
+
+
+def test_a_hand_drawn_mark_is_taken_off_only_when_it_is_the_only_circle():
+    assert len(S.read_strokes(_off(_marked_notebook(HAND_C), by_hand=True).totalpath)) == 1
+    assert _off(_marked_notebook(HAND_C)) is None  # the page wasn't cleaned for its mark
+    other = _circled(1300, 2100, 70, 40)
+    assert _off(_marked_notebook(HAND_C, other), by_hand=True) is None
+    box = [_shape([(1400, 2200), (1500, 2200), (1500, 2300), (1400, 2300), (1400, 2200)], 50),
+           _shape([(1430, 2240), (1450, 2270), (1480, 2220)], 51)]
+    assert _off(_marked_notebook(box), by_hand=True) is None  # a ticked checkbox
+    middle = _circled(900, 1200, 80, 60)
+    assert _off(_marked_notebook(middle), by_hand=True) is None
+
+
+class SeeingTranscriber:
+    """Reads the clean-up mark when it is on the page."""
+
+    def transcribe(self, page, png):
+        ink = np.array(Image.open(io.BytesIO(png)).convert("L"))[2370:2490, 1720:1840] < 128
+        return Transcript("clean me", "test", clean_up=bool(ink.any()))
+
+
+def test_a_page_can_be_cleaned_again_with_the_button_after_an_undo(publisher):
+    drive = DriveNotebooks(_marked_notebook(BUTTON_C))
+    original = drive.data
+    state, archived = _setup(publisher, drive)
+
+    def sync():
+        SyncEngine(drive, publisher, SeeingTranscriber(), state).run()
+
+    state.db.execute("DELETE FROM cleanups")
+    state.db.execute("DELETE FROM pages")
+    state.db.execute("DELETE FROM files")
+    sync()
+    p = _pass(state, publisher, drive)
+    assert p.run().cleaned == 1
+    sync()
+    files = {name: data for _, name, data, _ in archived}
+    publisher.original_file = lambda nid, name: files.get(name)
+    key = next(k for k, *_ in state.page_files())
+    state.request_undo(key, "mark")
+    assert p.run().undone == 1
+    assert len(S.read_strokes(load(io.BytesIO(drive.data)).pages[0].totalpath)) == 1
+    sync()
+    assert not state.pending_cleanups()
+
+    drive.data = original  # the button draws the same mark in the same place
+    sync()
+    assert len(state.pending_cleanups()) == 1
+    assert p.run().cleaned == 1
 
 
 def test_a_crash_fails_the_page_once(publisher, monkeypatch):

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.30.2
+
+- Clean up and Restructure work again on a page after an undo. The undo now takes the old
+  circled c or r off the page; before, a new one drawn by the tablet button landed exactly on it
+  and wasn't noticed.
+- A checkbox line that Restructure splits in two ("Call Sam — before lunch") keeps its one task.
+  It used to get a second one in Tasks and Todoist.
+
 ## 0.30.0
 
 - Claude's notes on the tablet too: a page with the circled ? gets them in its empty space, in

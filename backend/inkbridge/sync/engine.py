@@ -113,6 +113,20 @@ def _same_task(old: str, new: str) -> bool:
                for x, y in ((a, b), (sorted(a), sorted(b)))) >= 0.85
 
 
+# What sets a remark off from the task before it. A hyphen or colon inside a word or time isn't one.
+_REMARK = re.compile(r"\s+[-–—]+\s+|\s*[—;(]\s*|[,:.]\s+")
+
+
+def _same_but_remark(old: str, new: str) -> bool:
+    """Whether one text is the other plus a remark after it ("Call Sam — before lunch"), as when
+    a restructure puts the remark on a line of its own."""
+    a, b = (" ".join(re.sub(r"[^\w\s]", "", t.lower()).split()) for t in (old, new))
+    long, short = (old, b) if len(a) > len(b) else (new, a)
+    return len(short.split()) >= 2 and any(
+        " ".join(re.sub(r"[^\w\s]", "", long[:m.start()].lower()).split()) == short
+        for m in _REMARK.finditer(long))
+
+
 def _tag_hash(page, notebook: str | None) -> str:
     """What the page's Notion tag columns should hold, including its notebook link and page
     number (pages are renumbered when one is moved out, added or reordered)."""
@@ -815,10 +829,16 @@ class SyncEngine:
             row = self._retry(lambda p=known[old_id][0]: look(p))
             if row and not row[1]:  # deleted or done: a new checkbox is a new task
                 rows[old_id] = row[0]
-        for task_id, text, _ in new:
-            old_id = next((k for k in rows if _same_task(texts.get(k) or rows[k], text)), None)
-            if old_id is None:
-                continue
+        pairs, free = [], list(rows)
+        for same in (_same_task, _same_but_remark):  # the closest readings pair up first
+            for t in new:
+                if any(t is p[0] for p in pairs):
+                    continue
+                old_id = next((k for k in free if same(texts.get(k) or rows[k], t[1])), None)
+                if old_id is not None:
+                    free.remove(old_id)
+                    pairs.append((t, old_id))
+        for (task_id, text, _), old_id in pairs:
             title = rows.pop(old_id)
             # A title changed in Notion since is the owner's: it stays.
             renamed = texts.get(old_id) is not None and title != texts[old_id]
