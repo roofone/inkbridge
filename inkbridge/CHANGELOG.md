@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.1
+
+- Claude's notes on the tablet stay readable when you move them with the lasso. Letters such as d, p
+  and k lost parts. To replace a damaged note, rub it out and leave the circled ?: it is written
+  again after the next sync.
+
 ## 0.30.0
 
 - Claude's notes on the tablet too: a page with the circled ? gets them in its empty space, in

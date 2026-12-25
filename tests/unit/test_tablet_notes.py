@@ -2,11 +2,12 @@
 
 import io
 import json
+import struct
 from datetime import datetime
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from inkbridge.adapters.supernote.loading import load_notebook
 from inkbridge.adapters.supernote.notes_ink import (
@@ -18,7 +19,15 @@ from inkbridge.adapters.supernote.notes_ink import (
 )
 from inkbridge.adapters.supernote.parser import parse_notebook
 from inkbridge.adapters.supernote.rewrite import RewriteError, replace_ink
-from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, read_strokes, render, write_strokes
+from inkbridge.adapters.supernote.strokes import (
+    PAGE_H,
+    PAGE_W,
+    SCALE,
+    SPACE_W,
+    read_strokes,
+    render,
+    write_strokes,
+)
 from inkbridge.ai.notes import Note
 from inkbridge.models import Transcript
 from inkbridge.rendering.notestrokes import FONT_PATH, _typed, note_lines, notes_to_strokes
@@ -99,17 +108,36 @@ def test_a_full_page_takes_no_notes_and_a_tight_one_says_there_are_more():
     assert 0 < count < 60
 
 
-def test_the_letters_are_drawn_as_the_type_has_them():
-    font = ImageFont.truetype(FONT_PATH, 38)
-    text = "Qe8 @g%: \"ijB\" é&"
-    typed = np.array(render(_typed(text, 100, 200, font, 1))) < 128
+def _redrawn(strokes):
+    """The page as the tablet draws strokes that were moved: from the points and thickness,
+    without the outline."""
+    page = Image.new("L", (PAGE_W, PAGE_H), 255)
+    draw = ImageDraw.Draw(page)
+    for s in strokes:
+        n = struct.unpack_from("<I", s.raw, s._points_at)[0]
+        at = struct.unpack_from(f"<{2 * n}i", s.raw, s._points_at + 4)
+        width = struct.unpack_from("<I", s.raw, 8)[0] / 100
+        draw.line([((SPACE_W - x) / SCALE, y / SCALE) for y, x in zip(at[::2], at[1::2], strict=True)],
+                  fill=0, width=round(width))
+    return np.array(page) < 128
+
+
+def _near(ink):
+    return np.array(Image.fromarray(np.where(ink, 255, 0).astype(np.uint8))
+                    .filter(ImageFilter.MaxFilter(5))) > 0
+
+
+@pytest.mark.parametrize("size", [38, 32])
+def test_the_letters_are_whole_also_when_the_tablet_draws_them_again(size):
+    font = ImageFont.truetype(FONT_PATH, size)
+    text = "Rentokil describes peak Qe8 @g%: ijB ftAx?"
+    strokes = _typed(text, 100, 200, font, 1)
     page = Image.new("L", (PAGE_W, PAGE_H), 0)
-    x = 100
-    for i, ch in enumerate(text):
-        x = 100 + round(font.getlength(text[:i + 1]) - font.getlength(ch))
-        ImageDraw.Draw(page).text((x, 200), ch, font=font, fill=255, anchor="ls")
+    ImageDraw.Draw(page).text((100, 200), text, font=font, fill=255, anchor="ls")
     real = np.array(page) > 127
-    assert (typed != real).sum() < 0.02 * real.sum()
+    for drawn in (np.array(render(strokes)) < 128, _redrawn(strokes)):
+        assert (real & ~_near(drawn)).sum() < 0.005 * real.sum()  # nothing missing
+        assert (drawn & ~_near(real)).sum() < 0.005 * drawn.sum()  # nothing added
 
 
 def test_what_is_written_for_a_note():

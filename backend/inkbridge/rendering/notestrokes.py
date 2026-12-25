@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from inkbridge.adapters.supernote.strokes import PAGE_H, PAGE_W, Stroke, make_stroke
-from inkbridge.rendering.handstrokes import _boundary, _has, thin, trace
+from inkbridge.rendering.handstrokes import _has, _outline, thin, trace
 from inkbridge.rendering.relayout import margin_line, ruled_lines, writing_rules
 
 TITLE = "Claude's notes"
@@ -137,14 +137,22 @@ def notes_to_strokes(notes, scan: Image.Image, ink: Image.Image) -> tuple[list[S
 
 
 # --- typed letters ------------------------------------------------------------------------
+# The tablet shows a stroke by its outline until the stroke is moved, and then draws it again
+# along its centre line at its thickness. So the centre lines alone must make the whole letter.
+FINE = 6  # letters are traced this many times larger, for smooth lines
+
+
 def _bar(x: int, y: int, length: int) -> Stroke:
     ring = [(x, y), (x + length, y), (x + length, y + 2), (x, y + 2)]
     return make_stroke([(x, y + 1), (x + length, y + 1)], ring, 3, 1)
 
 
+def _pen(font) -> float:
+    return max(2.4, font.size / 13)
+
+
 def _typed(text: str, left: int, base: int, font, seq: int) -> list[Stroke]:
-    """The text as strokes filled to the letters' own shapes, unlike handwriting, which is
-    drawn along its centre lines."""
+    """The text as strokes, its baseline at `base`."""
     out = []
     shapes: dict[str, list] = {}
     for i, ch in enumerate(text):
@@ -155,55 +163,73 @@ def _typed(text: str, left: int, base: int, font, seq: int) -> list[Stroke]:
         x = left + round(font.getlength(text[:i + 1]) - font.getlength(ch))
         for centre, ring in shapes[ch]:
             out.append(make_stroke([(x + a, base + b) for a, b in centre],
-                                   [(x + a, base + b) for a, b in ring], 3, seq + len(out)))
+                                   [(x + a, base + b) for a, b in ring], _pen(font),
+                                   seq + len(out)))
     return out
 
 
 def _letter(ch: str, font) -> list[tuple[list, list]]:
-    """(centre line, outline) of each part of a letter, from its left end and baseline."""
-    pad, ascent = 4, font.getmetrics()[0]
-    im = Image.new("L", (round(font.getlength(ch)) + 4 * pad, sum(font.getmetrics()) + 2 * pad), 0)
-    ImageDraw.Draw(im).text((2 * pad, pad), ch, font=font, fill=255)
+    """(centre line, outline) of each stroke of a letter, from its left end and baseline."""
+    large = font.font_variant(size=font.size * FINE)
+    pad, ascent = 4 * FINE, large.getmetrics()[0]
+    im = Image.new("L", (round(large.getlength(ch)) + 4 * pad, sum(large.getmetrics()) + 2 * pad))
+    ImageDraw.Draw(im).text((2 * pad, pad), ch, font=large, fill=255)
+    pen = round(_pen(font) * FINE)
     out = []
-    for part in _solid_parts(np.array(im) > 127):
-        ring = _boundary(part)
-        if len(ring) < 3:  # a dot or a hairline one pixel wide
-            (x0, y0), (x1, y1) = min(ring), max(ring)
-            ring = [(x0, y0), (x1 + 1, y0), (x1 + 1, y1 + 1), (x0, y1 + 1)]
+
+    def place(points):
+        return [((x - 2 * pad) / FINE, (y - pad - ascent) / FINE) for x, y in points]
+
+    def emit(path):
+        ring, hole = _outline(path, pen)
+        if hole and len(path) >= 6:  # a stroke has a single outline: an o is drawn in two
+            half = len(path) // 2
+            emit(path[:half + 1])
+            emit(path[half:])
+            return
+        out.append((place(_simpler(path, 1.0)), place(_simpler(ring, 0.8))))
+
+    for part in _parts_of(np.array(im) > 127):
+        ys, xs = np.nonzero(part)
+        x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+        if max(x1 - x0, y1 - y0) < 1.8 * pen:  # a dot
+            x, y = (x0 + x1) // 2, (y0 + y1) // 2
+            emit([(x, y - FINE // 2), (x, y + FINE // 2)])
+            continue
         paths = trace(thin(part))
-        centre = max(paths, key=len)[::2] if paths else [ring[0], ring[len(ring) // 2]]
-        out.append(([(x - 2 * pad, y - pad - ascent) for x, y in centre],
-                    [(x - 2 * pad, y - pad - ascent) for x, y in ring]))
+        for path in paths:
+            if len(path) > pen or len(paths) == 1:  # not a spur at the corner of a line's end
+                emit(path)
     return out
 
 
-def _solid_parts(mask: np.ndarray) -> list[np.ndarray]:
-    """The connected parts of a letter, those with a hole (o, e, a) cut in two through it: a
-    stroke has a single outline."""
-    out = []
-    left = mask.copy()
-    while left.any():
-        y, x = np.argwhere(left)[0]
-        part = np.zeros_like(left)
-        part[y, x] = True
-        while True:  # grow to all that touches
-            grown = np.pad(part, 1)
-            grown = sum(grown[1 + dy:grown.shape[0] - 1 + dy, 1 + dx:grown.shape[1] - 1 + dx]
-                        for dy in (-1, 0, 1) for dx in (-1, 0, 1)) > 0
-            grown &= left
-            if (grown == part).all():
-                break
-            part = grown
-        left &= ~part
-        outside = Image.fromarray(np.where(part, 255, 0).astype(np.uint8), "L").copy()
-        ImageDraw.floodfill(outside, (0, 0), 128)
-        hole = np.argwhere(np.array(outside) == 0)
-        if not len(hole):
-            out.append(part)
+def _simpler(points: list, off: float) -> list:
+    """The line with the points left out that lie within `off` of it (Douglas-Peucker)."""
+    keep, spans = {0, len(points) - 1}, [(0, len(points) - 1)]
+    at = np.array(points, float)
+    while spans:
+        a, b = spans.pop()
+        if b - a < 2:
             continue
-        cut = int(np.median(hole[:, 1]))
-        for side in (np.s_[:, cut + 1:], np.s_[:, :cut]):  # both keep the column of the cut
-            half = part.copy()
-            half[side] = False
-            out += _solid_parts(half)
+        along, rest = at[b] - at[a], at[a + 1:b] - at[a]
+        length = float(np.hypot(*along))
+        far = (np.abs(along[0] * rest[:, 1] - along[1] * rest[:, 0]) / length if length
+               else np.hypot(rest[:, 0], rest[:, 1]))
+        k = int(far.argmax())
+        if far[k] > off:
+            keep.add(a + 1 + k)
+            spans += [(a, a + 1 + k), (a + 1 + k, b)]
+    return [points[i] for i in sorted(keep)]
+
+
+def _parts_of(mask: np.ndarray) -> list[np.ndarray]:
+    """The connected parts of a letter (an i has two)."""
+    out = []
+    left = Image.fromarray(np.where(mask, 255, 0).astype(np.uint8), "L").copy()
+    while (rest := np.argwhere(np.array(left) == 255)).size:
+        y, x = rest[0]
+        ImageDraw.floodfill(left, (int(x), int(y)), 128)
+        part = np.array(left) == 128
+        out.append(part)
+        left.paste(0, mask=Image.fromarray(np.where(part, 255, 0).astype(np.uint8), "L"))
     return out
