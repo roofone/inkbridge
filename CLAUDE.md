@@ -117,7 +117,7 @@ Drive watcher → parse .note → hash pages → transcribe → publish to Notio
   Trigger: circled c bottom-right (transcriber ends with `[clean up]`) or the record's
   "Clean up" box; original zipped into the "Original" column first. Needs full `drive` OAuth (asked for on /drive only while `clean_up` is on)
 - `tablet-plugin/` Supernote plugin (React Native, JS only, trial): toolbar buttons that draw the
-  circled c / r on the open page. Not part of the app image, so no version bump. Tests:
+  circled c / r / u / ? on the open page. Not part of the app image, so no version bump. Tests:
   `npm test` there
 - `config.py` settings from env, overridden by HA options in `/data/options.json`
 
