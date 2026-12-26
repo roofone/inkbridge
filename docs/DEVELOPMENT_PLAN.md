@@ -4,16 +4,17 @@
 | --- | --- | --- |
 | 0 | Parse real notebook, transcribe one page, publish to test DB, idempotent reruns | done |
 | 1 | Outbound MVP: watch Drive/Cloud folder, schedule, retries, all pages | done; running on the HA Green |
-| 2 | Structured metadata: split by heading, stars, checkboxes → tasks, routing rules | Keywords/folder/star columns, Notebooks DB, marked headings, starred passages → Highlights, checkboxes → Tasks DB, meeting margin symbols → Decisions/Open questions/Follow-ups done. Split-by-heading records and routing rules not yet. |
-| 3 | Notion → Supernote e-ink PDF | built (ADR 0007); needs one-time Google OAuth setup and a device check |
-| 4 | Annotation extraction → proposed Notion edits | built (ADR 0008): `.mark` → Claude → "Proposed edits" DB → Apply; auto-apply with Undo (ADR 0012); review by exception, unsure edits marked [?] on the page (ADR 0015); needs a check with a real `.mark` |
-| 5 | Native plugin | |
+| 2 | Structured metadata: split by heading, stars, checkboxes → tasks, routing rules | done, except routing rules: keywords/folder/star columns, Notebooks DB, marked headings, one record per heading, starred passages → Highlights, checkboxes → Tasks DB, meeting margin symbols → Decisions/Open questions/Follow-ups |
+| 3 | Notion → Supernote e-ink PDF | done, in use (ADR 0007); pages can also be filed into notebooks (ADR 0014) |
+| 4 | Annotation extraction → proposed Notion edits | built (ADR 0008): `.mark` → Claude → "Proposed edits" DB → Apply; auto-apply with Undo (ADR 0012); review by exception, unsure edits marked [?] on the page (ADR 0015); checked with real pen marks 2026-12-01 |
+| 5 | Native plugin | trial: toolbar buttons for the four circled marks (`tablet-plugin/`) |
+| – | Clean-up and restructure of marked pages (opt-in) | built, in use (ADR 0013) |
 | – | Checkbox tasks → Todoist (opt-in) | built (ADR 0009): Tasks rows → Todoist tasks, completion both ways |
 | – | Weekly review page (opt-in) | built (ADR 0017): open items of every notebook in one weekly notebook, pen marks close the originals; pen marks checked on a real tablet 2026-12-24 (as a PDF) |
 | – | Writing preferences | built (ADR 0010): a Notion page of handwriting quirks, languages, name, added to Claude's prompts |
 | – | Handwritten appointments → Google Calendar (opt-in) | built (ADR 0016) |
-| – | Claude's notes at the bottom of pages (opt-in per notebook or page) | built (ADR 0018) |
-| 6 | Security, dashboard, docs, hardening | |
+| – | Claude's notes at the bottom of pages (opt-in per notebook or page) | built (ADR 0018); on the tablet too when the page asks |
+| 6 | Security, dashboard, docs, hardening | under way: security review, status page and public docs done |
 
 ## Phase 0 exit checklist
 
