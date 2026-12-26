@@ -5,7 +5,8 @@ Notion. Phase 1 (Drive watcher) runs in production on the owner's Home Assistant
 
 Spec (source of truth for scope and phases): Notion page "InkBridge — Supernote and Notion
 integration", https://app.notion.com/p/425cf5ee5faf81448b8bf7b7675f9362. Phase plan:
-`docs/DEVELOPMENT_PLAN.md`. Decisions: `docs/adr/`.
+`docs/DEVELOPMENT_PLAN.md`. Claude calls and their checks: `docs/AI.md` (update it when a prompt or
+check changes). Decisions: `docs/adr/`.
 
 ## Rules
 
