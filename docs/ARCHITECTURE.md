@@ -6,7 +6,7 @@ does nothing.
 ```mermaid
 flowchart TD
     P["Poll Google Drive"] --> S["Sync: parse, hash, transcribe, publish"]
-    S --> C["Appointments, clean-up, Claude's notes"]
+    S --> C["Appointments, clean-up, AI notes"]
     C --> O["Send: weekly review, PDFs, filed pages"]
     O --> A["Pen edits: read new ink, apply to Notion"]
     A --> T["Todoist"]

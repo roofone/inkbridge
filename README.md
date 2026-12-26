@@ -7,7 +7,7 @@
 **Write on paper-like e-ink. Find it, act on it and edit it in Notion.**
 
 InkBridge is a two-way sync between a [Ratta Supernote](https://supernote.com) e-ink tablet and
-Notion. Claude reads the handwriting. Ordinary code decides what may be written, checks it, and
+Notion. An AI model reads the handwriting. Ordinary code decides what may be written, checks it, and
 keeps a way back.
 
 Handwritten notes are easy to make and hard to use: they can't be searched, their to-dos go
@@ -17,7 +17,7 @@ you keep the pen.
 ![A printed Notion page with red pen marks: a date replaced, a bullet struck out, a box ticked, a number changed and a margin note](docs/images/pen-edits.png)
 
 *Mark up a Notion page on the tablet and InkBridge turns each mark into an edit of the right block.
-This is the image Claude is given: new ink in red, on a made-up page.*
+This is the image the model is given: new ink in red, on a made-up page.*
 
 It runs every day on its owner's home server. It is self-hosted, built for one person's setup and
 shared as is, and not affiliated with Ratta or Notion.
@@ -48,7 +48,7 @@ shared as is, and not affiliated with Ratta or Notion.
 
 - Draw a circled **c** in the corner to have the page rewritten neatly where you wrote it, a circled
   **r** to have it reorganized under headings, or a circled **u** to go back.
-- A circled **?** asks Claude for up to three short notes: another page that answers a line, two pages
+- A circled **?** asks the model for up to three short notes: another page that answers a line, two pages
   that disagree, or a looked-up fact with its source.
 - A [tablet plugin](tablet-plugin/README.md) (trial) puts the four marks on toolbar buttons.
 
@@ -60,16 +60,16 @@ color on the right is one stroke. This sample is typed text in an open font; Ink
 
 ## How it uses AI
 
-Claude does the jobs that need judgment. Each has a narrow task, a way to say "not sure", and checks
+AI does the jobs that need judgment. Each has a narrow task, a way to say "not sure", and checks
 in code before anything is written.
 
-| Claude's job | What keeps it honest |
+| The model's job | What keeps it honest |
 | --- | --- |
 | Transcribe a page | Unsure words are marked `[?]` and unreadable ones `[illegible]`. A page with unreadable words isn't rewritten by clean-up |
 | Turn pen marks into edits | Answers follow a JSON schema and name a printed block. Unsure edits show `[?]`; an unsure delete only strikes the text through; a block you changed meanwhile is never overwritten |
-| Sort ink into text, drawings and marks | Ink that Claude doesn't account for stays exactly as drawn |
+| Sort ink into text, drawings and marks | Ink that the model doesn't account for stays exactly as drawn |
 | Reorganize a page | Code looks for points that went missing and asks once more, naming them |
-| Write notes on a page | The quoted line must be on the page, and each note must cite a page Claude was shown or a web source. Anything else is dropped |
+| Write notes on a page | The quoted line must be on the page, and each note must cite a page the model was shown or a web source. Anything else is dropped |
 | Find appointments | Events already added are recognized, so each goes on the calendar once. Nothing is ever deleted |
 
 Four choices run through all of it:
@@ -83,6 +83,9 @@ Four choices run through all of it:
   archived page in memory and shows the result, without touching the notebook or its record.
 - **Pay only for change.** Pages are hashed, so an unchanged page costs no model call.
 
+InkBridge currently runs on Anthropic's Claude models. The approach isn't tied to them: each job sits
+behind a small class, so another vision model could be added there, though none has been yet.
+
 [docs/AI.md](docs/AI.md) covers each model call, its checks and what can still go wrong.
 
 ## How it works
@@ -92,7 +95,7 @@ flowchart LR
     T["Supernote tablet"] <--> D["Google Drive"]
     D -->|"changed notebooks and pen marks"| E["InkBridge<br/>checks, conflicts, undo"]
     E -->|"PDFs, filed and clean pages"| D
-    E <-->|"images and text in,<br/>proposals out"| C["Claude"]
+    E <-->|"images and text in,<br/>proposals out"| C["AI model"]
     E <-->|"pages, tasks, edits"| N["Notion"]
     E <--> S[("SQLite<br/>sync state")]
     E <-.->|optional| O["Todoist, Google Calendar"]
@@ -117,7 +120,7 @@ you to grant it full Google Drive access first.
 
 | Option | What it writes | Safeguards |
 | --- | --- | --- |
-| `clean_up` | Replaces the ink on pages you mark, or adds a clean copy after them (`clean_keep_original`). Adds Claude's notes to pages with a circled ? | Waits until the notebook has been left alone, keeps the original first (in Notion, or for notes as a pinned Drive version), and checks that your other ink is unchanged |
+| `clean_up` | Replaces the ink on pages you mark, or adds a clean copy after them (`clean_keep_original`). Adds short AI notes to pages with a circled ? | Waits until the notebook has been left alone, keeps the original first (in Notion, or for notes as a pinned Drive version), and checks that your other ink is unchanged |
 | `send_to_notebooks` | Adds pages at the end of a notebook, and the weekly review as a new one | Never edits existing pages, and pins Drive's previous version so you can go back |
 
 These write an unofficial file format. Keep your own backup, and try them on a test notebook first.

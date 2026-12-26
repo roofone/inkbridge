@@ -34,7 +34,7 @@
   in `/data/options.json`; the service-account key sits in the app's config folder and the Drive
   refresh token in `/data`. All are in HA backups: keep backups encrypted, and rotate the
   service-account key yearly.
-- Text from handwriting and Notion pages reaches Claude prompts and can try to steer them. With
+- Text from handwriting and Notion pages reaches AI prompts and can try to steer them. With
   `auto_apply: all` (the default), edits read from pen marks go on the Notion page without review.
   Each is logged with how to undo it, and a block that changed since it was printed is never
   overwritten. Set `auto_apply: off` to approve every edit first.
